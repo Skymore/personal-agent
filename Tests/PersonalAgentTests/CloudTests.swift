@@ -4,6 +4,14 @@ import os
 // Run the test process itself as the worker. No credentials or service calls are involved.
 func syntheticCloudWorker() {
     let args = Array(CommandLine.arguments.dropFirst())
+    if args.first == "-region", args[3] == "recover" {
+        let first = FileHandle.standardInput.readData(ofLength: 2)
+        if first == Data([0, 4]) { exit(7) }
+        let tail = FileHandle.standardInput.readDataToEndOfFile()
+        precondition(first == Data([0, 16]) && tail.count == 1598)
+        print(#"{"start":0,"end":0.05,"text":"已恢复","final":true}"#)
+        return
+    }
     let data = FileHandle.standardInput.readDataToEndOfFile()
     if args.first == "-region", let code = Int32(args[3]) { exit(code) }
     if args.last == "assemblyai" {
@@ -114,6 +122,29 @@ func cloudPipelineChecks() async throws {
         precondition(failures.withLock { $0 } == [speechError.localizedDescription])
     }
     print("PASS AWS authentication, service limits and timeouts on speech and text pipes")
+    var reconnect = options
+    reconnect.profile = "recover"
+    let resumed = OSAllocatedUnfairLock(initialState: [String]())
+    let interrupted = SpeechStream(.system, config: reconnect) { result, final, start in
+        switch result {
+        case .failure(let error):
+            precondition(start == 0 && error.localizedDescription.contains("超时"))
+            resumed.withLock { $0.append("timeout") }
+        case .success(let cue):
+            precondition(final && start == 0.1 && cue.time == 0.1 && cue.track == .system)
+            resumed.withLock { $0.append(cue.text) }
+        }
+    }
+    interrupted.append(Array(repeating: Int16(1024), count: 800), at: 0)
+    await interrupted.drain()
+    interrupted.append(pcm, at: 0.05) // The first child has closed its input.
+    interrupted.reconnect()
+    interrupted.append(pcm, at: 0.1)
+    interrupted.close()
+    await interrupted.drain()
+    precondition(resumed.withLock { $0 } == ["timeout", "已恢复"])
+    print("PASS manual Transcribe reconnect after a broken pipe starts at fresh audio without replay")
+
     var assembly = options
     assembly.speechProvider = .assemblyAI
     assembly.readKey = { precondition($0 == .assemblyAI); return "synthetic-assembly" }
@@ -139,6 +170,30 @@ func cloudPipelineChecks() async throws {
         precondition(failures.withLock { $0 } == [expected.localizedDescription])
         assembly.readKey = { throw CloudError.missingKey($0) }
     }
+    let reads = OSAllocatedUnfairLock(initialState: 0)
+    assembly.readKey = { key in
+        let attempt = reads.withLock { $0 += 1; return $0 }
+        if attempt == 1 { throw CloudError.missingKey(key) }
+        return "synthetic-assembly"
+    }
+    let retry = SpeechStream(.system, config: assembly) { result, final, start in
+        if start == 1 {
+            guard case .failure = result else { preconditionFailure("expected missing key") }
+        } else {
+            precondition(start == 2)
+            received.withLock { $0.append((try! result.get(), final)) }
+        }
+    }
+    retry.append(pcm, at: 1)
+    retry.append(pcm, at: 1.05)
+    await retry.drain()
+    precondition(reads.withLock { $0 } == 1)
+    retry.reconnect()
+    retry.append(pcm, at: 2)
+    retry.close()
+    await retry.drain()
+    precondition(reads.withLock { $0 } == 2 && received.withLock { $0 }.last?.0.time == 2)
+    print("PASS manual AssemblyAI reconnect reads the updated key only on new input")
     print("PASS AssemblyAI dual-track arguments, key isolation, PCM alignment, captions and authorization errors")
     var alternate = options
     alternate.provider = .openAI
@@ -265,13 +320,22 @@ func captionOutageChecks() throws {
     store.receive(.success(remote), final: true, id: meeting.id, source: .system, streamStart: 1)
     let saved = try db.catalog.cue(remote.id, in: meeting.id)
     precondition(saved == remote && store.captionWarning == "系统字幕异常")
+    precondition(store.reconnectableTracks == [.system])
+    store.reconnectCaptions()
+    precondition(store.reconnectableTracks.isEmpty && store.captionWarning == "字幕重连中" && store.error.isEmpty)
+    store.receive(.failure(CloudError.awsAuth), final: true, id: meeting.id, source: .system, streamStart: 5)
+    precondition(store.captionWarning == "字幕重连中" && store.previews[mic.id] == mic)
+    store.receive(.failure(CloudError.speechTimeout(.transcribe)), final: true, id: meeting.id,
+                  source: .system, streamStart: 6)
+    precondition(store.reconnectableTracks == [.system] && store.captionWarning == "系统字幕异常")
+    store.reconnectCaptions()
     let resumed = Cue(id: "new", time: 8, end: 9, track: .system, text: "继续")
     store.receive(.success(resumed), final: false, id: meeting.id, source: .system, streamStart: 8)
     store.receive(.failure(CloudError.awsAuth), final: true, id: meeting.id, source: .system, streamStart: 1)
     precondition(store.captionWarning == nil && store.latest.last == resumed && !store.error.contains("AWS"))
     print("PASS late cloud finals reach SQLite without changing the resumed stream status")
     store.receive(.failure(RecognitionError.failed), final: true, id: meeting.id, source: nil)
-    precondition(store.captionWarning == "字幕异常")
+    precondition(store.captionWarning == "字幕异常" && store.reconnectableTracks.isEmpty)
     store.liveID = nil
     precondition(store.captionWarning == nil)
     print("PASS per-track caption outage, private error details, stale callbacks and resumed speech")

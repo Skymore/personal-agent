@@ -28,7 +28,8 @@ final class Store: ObservableObject {
     @Published var elapsed = 0.0
     @Published var error = ""
     @Published var previews: [String: Cue] = [:]
-    @Published private var captionFailures = Set<Track?>()
+    @Published private var captionFailures = [Track?: String]()
+    @Published private var reconnecting = Set<Track>()
     private var streamStarts: [Track: Double] = [:]
     @Published var position = 0.0
     @Published var playing = false
@@ -78,9 +79,24 @@ final class Store: ObservableObject {
     var live: Meeting? { meetings.first { $0.id == liveID } }
     var captionWarning: String? {
         guard liveID != nil, !captionFailures.isEmpty else { return nil }
-        if captionFailures == [.mic] { return "麦克风字幕异常" }
-        if captionFailures == [.system] { return "系统字幕异常" }
+        if reconnecting.count == captionFailures.count { return "字幕重连中" }
+        if captionFailures.count == 1, captionFailures[.mic] != nil { return "麦克风字幕异常" }
+        if captionFailures.count == 1, captionFailures[.system] != nil { return "系统字幕异常" }
         return "字幕异常"
+    }
+
+    var reconnectableTracks: [Track] {
+        guard liveID != nil, !busy else { return [] }
+        return Track.allCases.filter { captionFailures[$0] != nil && !reconnecting.contains($0) }
+    }
+
+    func reconnectCaptions() {
+        let tracks = reconnectableTracks
+        guard !tracks.isEmpty else { return }
+        reconnecting.formUnion(tracks)
+        previews = previews.filter { _, cue in !tracks.contains { $0 == cue.track } }
+        if captionFailures.values.contains(error) { error = "" }
+        recorder?.reconnectCaptions(tracks)
     }
 
     var recordingStatus: String {
@@ -266,6 +282,7 @@ final class Store: ObservableObject {
         startingID = id
         defer { startingID = nil }
         captionFailures.removeAll()
+        reconnecting.removeAll()
         streamStarts.removeAll()
         func delivery(_ source: Track?) -> SpeechStream.Delivery {
             { [weak self] result, final, start in
@@ -310,8 +327,8 @@ final class Store: ObservableObject {
             RunLoop.main.add(clockTimer, forMode: .common)
             timer = clockTimer
             if !options.speech && !Whisper.bundled.available {
-                captionFailures.insert(nil)
                 error = "未安装 Whisper，本次仅录音。"
+                captionFailures[nil] = error
             }
         } catch {
             self.error = RecordingError.startMessage(error)
@@ -337,7 +354,7 @@ final class Store: ObservableObject {
         var currentStream = active == id
         if currentStream, let source {
             let previous = streamStarts[source] ?? -1
-            currentStream = streamStart >= previous
+            currentStream = streamStart > previous || (streamStart == previous && !reconnecting.contains(source))
             if streamStart > previous {
                 streamStarts[source] = streamStart
                 previews = previews.filter { $0.value.track != source }
@@ -345,11 +362,16 @@ final class Store: ObservableObject {
         }
         switch result {
         case .failure(let reason):
-            if currentStream { captionFailures.insert(source) }
+            if currentStream {
+                if let source { reconnecting.remove(source) }
+                captionFailures[source] = reason.localizedDescription
+            }
             if active == nil || currentStream { error = reason.localizedDescription }
         case .success(let cue):
-            if currentStream, !cue.text.isEmpty, captionFailures.contains(source) {
-                captionFailures.remove(source)
+            if currentStream, !cue.text.isEmpty, let previous = captionFailures[source] {
+                captionFailures[source] = nil
+                if let source { reconnecting.remove(source) }
+                if error == previous { error = captionFailures.values.first ?? "" }
             }
             if final {
                 if liveID == id { previews[cue.id] = nil }

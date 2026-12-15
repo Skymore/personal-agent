@@ -210,6 +210,13 @@ final class SpeechStream {
         if let key { try handle?.write(contentsOf: Data((key + "\n").utf8)) }
     }
 
+    // Only an explicit reconnect clears a failed write or an overloaded producer.
+    func reconnect() {
+        overloaded = false
+        close()
+        queue.async { [self] in failed = false }
+    }
+
     func close() {
         queue.async { [self] in
             try? handle?.close()

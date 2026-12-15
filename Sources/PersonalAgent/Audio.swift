@@ -263,6 +263,13 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         timer.resume()
     }
 
+    func reconnectCaptions(_ tracks: [Track]) {
+        queue.async { [self] in
+            guard accepting else { return }
+            for track in tracks { streams[track]?.reconnect() }
+        }
+    }
+
     func togglePause(at time: Double) {
         let paused = timeline.withLock { $0.toggle(time); return $0.paused }
         if paused { flush(Track.allCases) }

@@ -35,6 +35,9 @@ struct PersonalAgent: App {
                     .disabled(store.busy || store.videoBusy || store.paused || store.picking)
                 Button("标记重点") { store.mark() }.disabled(store.busy)
                 Toggle("显示字幕", isOn: $store.captionVisible)
+                if !store.reconnectableTracks.isEmpty {
+                    Button("重连异常字幕音轨") { store.reconnectCaptions() }
+                }
             }
             Divider()
             SettingsLink { Text("设置…") }
@@ -510,6 +513,10 @@ struct LibraryView: View {
                 Button { store.mark() } label: { Image(systemName: "bookmark") }
                     .help("在当前录制中标记重点").accessibilityLabel("标记重点")
                 Toggle("字幕", isOn: $store.captionVisible).toggleStyle(.switch)
+                if !store.reconnectableTracks.isEmpty {
+                    Button("重连字幕") { store.reconnectCaptions() }
+                        .help("仅为异常音轨重新连接云端，从下一包音频继续识别")
+                }
                 Spacer()
             }
             HStack(spacing: 12) {
