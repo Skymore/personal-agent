@@ -221,6 +221,7 @@ struct Checks {
         try convertCaptureBuffers()
         searchAndSubtitles()
         transcriptTimelineChecks()
+        captionLayoutChecks()
         try catalogChecks()
         try speakerChecks()
         try await transcriptSelectionChecks()

@@ -8,6 +8,7 @@ final class Windows {
     weak var main: NSWindow?
     var reopen: (() -> Void)?
     private var visibility: AnyCancellable?
+    private var displays: AnyCancellable?
     private var panel: NSPanel?
     private var keys: [EventHotKeyRef] = []
     private weak var store: Store?
@@ -27,17 +28,45 @@ final class Windows {
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.sharingType = .none
-        panel.contentView = NSHostingView(rootView: CaptionPanel(store: store))
+        let captions = NSHostingView(rootView: CaptionPanel(store: store))
+        captions.sizingOptions = []
+        panel.contentView = captions
+        panel.contentMinSize = NSSize(width: 360, height: 150)
         if let screen = NSScreen.main {
             panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.midX - 360, y: screen.visibleFrame.minY + 65))
         }
         panel.setFrameAutosaveName("Captions")
         self.panel = panel
+        fitCaptions()
+        displays = NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.fitCaptions() }
         register()
         visibility = store.$liveID.combineLatest(store.$captionVisible)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.update() }
         update()
+    }
+
+    private func fitCaptions() {
+        guard let panel else { return }
+        let frame = Self.visibleFrame(panel.frame, on: NSScreen.screens.map(\.visibleFrame))
+        if frame != panel.frame { panel.setFrame(frame, display: true) }
+    }
+
+    static func visibleFrame(_ frame: CGRect, on displays: [CGRect]) -> CGRect {
+        func area(_ display: CGRect) -> CGFloat {
+            let overlap = frame.intersection(display)
+            return overlap.isNull ? 0 : overlap.width * overlap.height
+        }
+        guard let screen = displays.max(by: { area($0) < area($1) }) else { return frame }
+        let width = min(frame.width, screen.width)
+        let height = min(frame.height, screen.height)
+        let detached = area(screen) == 0
+        let x = detached ? screen.midX - width / 2 : frame.minX
+        let y = detached ? screen.minY + 65 : frame.minY
+        return CGRect(x: min(max(x, screen.minX), screen.maxX - width),
+                      y: min(max(y, screen.minY), screen.maxY - height), width: width, height: height)
     }
 
     func update() {
@@ -145,20 +174,46 @@ struct CaptionPanel: View {
             if latest.isEmpty {
                 Text("等待语音…").foregroundStyle(.secondary)
             }
-            ForEach(latest.suffix(mode == "both" && latest.last?.translation != nil ? 1 : 2)) { cue in
-                HStack(alignment: .firstTextBaseline) {
-                    Text(cue.label).font(.caption).foregroundStyle(.mint)
-                    VStack(alignment: .leading) {
-                        if mode != "target" || cue.translation == nil { Text(cue.text) }
-                        if mode != "source", let translation = cue.translation {
-                            Text(translation).foregroundStyle(.mint)
-                        }
-                    }.font(.system(size: size)).lineLimit(2)
-                }
+            if !latest.isEmpty {
+                CaptionLines(cues: latest, mode: mode, size: size)
             }
         }
         .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .foregroundStyle(.white).background(.black.opacity(opacity), in: RoundedRectangle(cornerRadius: 16))
         .preferredColorScheme(.dark)
+    }
+}
+
+struct CaptionLines: View {
+    let cues: [Cue]
+    let mode: String
+    let size: CGFloat
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            lines(2, limit: 2)
+            lines(2, limit: 1)
+            lines(1, limit: 2)
+            lines(1, limit: 1)
+        }
+    }
+
+    private func lines(_ count: Int, limit: Int) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(cues.suffix(count)) { cue in
+                HStack(alignment: .firstTextBaseline) {
+                    Text(cue.label).font(.caption).foregroundStyle(.mint)
+                        .lineLimit(1).frame(maxWidth: 92, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 2) {
+                        if mode != "target" || cue.translation == nil { Text(cue.text) }
+                        if mode != "source", let translation = cue.translation {
+                            Text(translation).foregroundStyle(.mint)
+                        }
+                    }
+                    .font(.system(size: size)).lineLimit(limit).truncationMode(.head)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }.fixedSize(horizontal: false, vertical: true)
     }
 }
