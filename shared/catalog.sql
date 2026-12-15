@@ -20,3 +20,10 @@ CREATE TRIGGER IF NOT EXISTS cue_update AFTER UPDATE OF body ON cues BEGIN
   INSERT INTO transcripts(transcripts,rowid,body) VALUES('delete',old.rowid,old.body);
   INSERT INTO transcripts(rowid,body) VALUES(new.rowid,new.body);
 END;
+CREATE TABLE IF NOT EXISTS answers(id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS meeting_remove_answers AFTER DELETE ON meetings BEGIN
+  DELETE FROM answers WHERE EXISTS (
+    SELECT 1 FROM json_each(answers.payload, '$.sources')
+    WHERE json_extract(value, '$.meeting')=old.id
+  );
+END;

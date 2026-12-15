@@ -9,6 +9,10 @@ struct RecallView: View {
     @State private var answer = ""
     @State private var project: String?
     @State private var scope = 0
+    @State private var history: [SavedAnswer] = []
+    @State private var selectedAnswer: UUID?
+    @State private var deleting = false
+    @State private var job: Task<Void, Never>?
     @State private var working = false
     @State private var searched = false
     @State private var error = ""
@@ -26,6 +30,19 @@ struct RecallView: View {
             HStack {
                 Label("跨会议问答", systemImage: "text.bubble").font(.title2.bold())
                 Spacer()
+                if !history.isEmpty {
+                    Menu("历史问答") {
+                        ForEach(history) { saved in
+                            Button(saved.created.formatted(date: .numeric, time: .shortened) + " · " +
+                                   String(saved.question.prefix(40))) { restore(saved) }
+                        }
+                    }.fixedSize().disabled(working)
+                }
+                if selectedAnswer != nil {
+                    Button(role: .destructive) { deleting = true } label: {
+                        Image(systemName: "trash")
+                    }.help("删除这条问答")
+                }
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             HStack {
@@ -43,7 +60,8 @@ struct RecallView: View {
                 }
             }.disabled(working)
             HStack {
-                TextField("例如：为什么决定使用 SQLite？", text: $question)
+                TextField("例如，为什么决定使用 SQLite？", text: Binding(
+                    get: { question }, set: { question = $0; clear() }))
                     .textFieldStyle(.roundedBorder).onSubmit { search() }
                 Button("本地查找") { search() }.disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.disabled(working)
@@ -76,20 +94,50 @@ struct RecallView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack {
-                Text("只发送问题与上方列出的会议片段。按 AWS 用量计费。")
+                Text(selectedAnswer == nil ? "只发送问题与所列片段。按 AWS 用量计费。回答与来源索引保存在本机。" :
+                     "显示已保存的回答。来源展示当前逐字稿，校正后可能与原回答有出入。")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 if working { ProgressView().controlSize(.small) }
                 Button("发送给 Bedrock 回答") { ask() }.buttonStyle(.borderedProminent)
-                    .disabled(sources.isEmpty || working)
+                    .disabled(sources.isEmpty || working || selectedAnswer != nil)
             }
         }.frame(width: 630, height: 520).padding(24)
-            .onChange(of: question) { clear() }
+            .onAppear {
+                do { history = try Library.local.catalog.answers() }
+                catch { self.error = error.localizedDescription }
+            }
+            .onDisappear { job?.cancel() }
+            .alert("删除这条问答？", isPresented: $deleting) {
+                Button("取消", role: .cancel) {}
+                Button("删除", role: .destructive) { removeAnswer() }
+            } message: { Text("将永久删除问题和回答。来源会议及逐字稿会保留。") }
             .onChange(of: project) { clear() }
             .onChange(of: scope) { clear() }
     }
 
+    private func restore(_ entry: SavedAnswer) {
+        clear()
+        do {
+            sources = try entry.resolve(in: Library.local.catalog, meetings: meetings)
+            question = entry.question
+            answer = entry.text
+            selectedAnswer = entry.id
+        } catch { self.error = "无法读取这条回答的来源会议。" }
+    }
+
+    private func removeAnswer() {
+        guard let selectedAnswer else { return }
+        do {
+            try Library.local.catalog.removeAnswer(selectedAnswer)
+            history.removeAll { $0.id == selectedAnswer }
+            question = ""
+            clear()
+        } catch { self.error = error.localizedDescription }
+    }
+
     private func clear() {
+        selectedAnswer = nil
         searched = false
         sources = []
         answer = ""
@@ -117,10 +165,18 @@ struct RecallView: View {
     private func ask() {
         working = true
         error = ""
-        Task {
+        job = Task {
             defer { working = false }
-            do { answer = try await CloudOptions().converse(Recall.prompt(question: question, sources: sources)) }
-            catch { self.error = error.localizedDescription }
+            do {
+                let response = try await CloudOptions().converse(Recall.prompt(question: question, sources: sources))
+                try Task.checkCancellation()
+                answer = response
+                let entry = SavedAnswer(question: question, text: response, evidence: sources)
+                try Library.local.catalog.save(entry)
+                history.insert(entry, at: 0)
+                selectedAnswer = entry.id
+            } catch is CancellationError {
+            } catch { self.error = error.localizedDescription }
         }
     }
 }

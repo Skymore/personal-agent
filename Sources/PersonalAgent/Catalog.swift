@@ -69,6 +69,21 @@ final class Catalog {
         }
     }
 
+    func save(_ answer: SavedAnswer) throws {
+        let json = String(decoding: try encoder.encode(answer), as: UTF8.self)
+        try write("INSERT INTO answers(id,payload) VALUES(?,?)", [answer.id.uuidString, json])
+    }
+
+    func answers() throws -> [SavedAnswer] {
+        try query("SELECT payload FROM answers ORDER BY rowid DESC", []) {
+            try decoder.decode(SavedAnswer.self, from: $0.data(0))
+        }
+    }
+
+    func removeAnswer(_ id: UUID) throws {
+        try write("DELETE FROM answers WHERE id=?", [id.uuidString])
+    }
+
     func save(_ report: DailyReport) throws {
         let json = String(decoding: try encoder.encode(report), as: UTF8.self)
         try write("INSERT OR REPLACE INTO reports(day,payload) VALUES(?,?)", [report.day, json])

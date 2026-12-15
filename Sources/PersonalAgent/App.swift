@@ -206,7 +206,7 @@ struct LibraryView: View {
             Button("取消", role: .cancel) {}
             Button("删除会议", role: .destructive) { store.discard(record.id) }
         } message: { record in
-            Text("「" + record.title + "」的媒体目录将移入废纸篓。逐字稿、笔记、纪要及引用本场会议的日报将从记录库永久删除。")
+            Text("「" + record.title + "」的媒体目录将移入废纸篓。逐字稿、笔记、纪要及引用本场会议的日报和历史问答将从记录库永久删除。")
         }
         .sheet(isPresented: $recall) {
             RecallView(meetings: store.meetings.filter { $0.id != store.liveID }) { source in

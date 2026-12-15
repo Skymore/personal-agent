@@ -107,3 +107,33 @@ enum References {
         return output
     }
 }
+
+struct SavedAnswer: Codable, Identifiable, Equatable {
+    struct Source: Codable, Equatable {
+        let meeting: UUID
+        let cue: String
+    }
+    let id: UUID
+    let created: Date
+    let question: String
+    let text: String
+    let sources: [Source]
+
+    init(question: String, text: String, evidence: [Evidence]) {
+        id = UUID()
+        created = Date()
+        self.question = question
+        self.text = text
+        sources = evidence.map { Source(meeting: $0.meetingID, cue: $0.cue.id) }
+    }
+
+    func resolve(in catalog: Catalog, meetings: [Meeting]) throws -> [Evidence] {
+        let byID = Dictionary(uniqueKeysWithValues: meetings.map { ($0.id, $0) })
+        return try sources.map { source in
+            guard let meeting = byID[source.meeting], let cue = try catalog.cue(source.cue, in: source.meeting)
+            else { throw CocoaError(.fileNoSuchFile) }
+            return Evidence(meetingID: meeting.id, title: meeting.title, project: meeting.project,
+                            date: meeting.created, cue: cue)
+        }
+    }
+}
