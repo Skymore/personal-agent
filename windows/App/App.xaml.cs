@@ -124,7 +124,7 @@ sealed partial class MainWindow : Window
         timer.Tick += (_, _) => Refresh();
         AppWindow.Closing += async (_, e) =>
         {
-            if (deleting || pruning != null) { e.Cancel = true; return; }
+            if (deleting || pruning != null || savingEdit != null) { e.Cancel = true; return; }
             if (active == null && !stopping && draining.Count == 0 && !exporting) return;
             e.Cancel = true;
             quitting = true;

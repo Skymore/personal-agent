@@ -98,7 +98,14 @@ public sealed partial class Library : IDisposable
         return cmd.ExecuteScalar() is string json ? JsonSerializer.Deserialize<Cue>(json, Json) : null;
     }
 
-    public List<Cue> Correct(string id, Cue original, Cue edited, bool sameSpeaker)
+    public Task<List<Cue>> CorrectAsync(string id, Cue original, Cue edited, bool sameSpeaker) =>
+        Task.Run(() =>
+        {
+            using var writer = new Library(Root);
+            return writer.Correct(id, original, edited, sameSpeaker);
+        });
+
+    List<Cue> Correct(string id, Cue original, Cue edited, bool sameSpeaker)
     {
         if (edited.Text == original.Text && edited.Translation == original.Translation)
             edited = edited with { Translation = GetCue(id, original.Id)?.Translation };

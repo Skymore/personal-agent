@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 
 namespace PersonalAgent.Core;
 
@@ -36,6 +37,17 @@ public sealed class TranscriptRows : ObservableCollection<Cue>
         }
         Insert(at, cue);
         return true;
+    }
+
+    // A bulk rename changes neither timestamps nor ordering. Refresh the list once.
+    public void ApplyCorrections(List<Cue> changes)
+    {
+        if (changes.Count == 1) { Upsert(changes[0]); return; }
+        var edits = changes.ToDictionary(c => c.Id);
+        for (int i = 0; i < Count; i++)
+            if (edits.TryGetValue(this[i].Id, out var cue)) Items[i] = cue;
+        OnPropertyChanged(new("Item[]"));
+        OnCollectionChanged(new(NotifyCollectionChangedAction.Reset));
     }
 
     public List<Cue> Matches(string query)

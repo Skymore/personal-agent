@@ -36,6 +36,30 @@ if (args is ["--native-speech", var binary, var testModel])
     return;
 }
 
+static async Task CheckBulkEdits(Library library, string meeting)
+{
+    var session = Guid.NewGuid();
+    for (int i = 0; i < 5000; i++)
+        library.Save(meeting, new Cue($"{session}-{i}", i, i + 1, "system", "这是一条合成会议记录。", Speaker: i % 4 == 0 ? "B" : "A"));
+    var rows = new TranscriptRows(library.Transcript(meeting));
+    var original = rows[1];
+    library.Save(meeting, original with { Translation = "A synthetic meeting." });
+    int refreshes = 0;
+    rows.CollectionChanged += (_, _) => refreshes++;
+    var elapsed = System.Diagnostics.Stopwatch.StartNew();
+    var pending = library.CorrectAsync(meeting, original, original with { SpeakerName = "Taylor" }, true);
+    int ticks = 0;
+    while (!pending.IsCompleted) { await Task.Delay(5); ticks++; }
+    var changes = await pending;
+    long saved = elapsed.ElapsedMilliseconds;
+    rows.ApplyCorrections(changes);
+    long published = elapsed.ElapsedMilliseconds - saved;
+    Check(ticks > 0 && refreshes == 1 && rows[0].SpeakerName == null && rows[1].Translation == "A synthetic meeting." &&
+        rows.Matches("Taylor").Count == 3750 && rows.SequenceEqual(library.Transcript(meeting)) &&
+        library.Meetings("Taylor").Single().Id == meeting, "bulk correction, translation, search and list refresh");
+    Console.WriteLine($"PASS 3750 speaker edits across 5k rows, {saved} ms to save, {published} ms to publish, one refresh, {ticks} ticks");
+}
+
 // Run this executable as a synthetic agent-cloud to exercise the actual pipes and arguments.
 if (args.Length > 0 && args[0] == "-language")
 {
@@ -243,6 +267,7 @@ try
         Check(exact.Read(section, 0, section.Length) == section.Length &&
             section[voice.Length - 1001] == 12001 / 65536f, "seek from sample 1001");
         Console.WriteLine("PASS 1h C# dual-track mix, 1200 segments, full PCM markers and random seeks");
+        await CheckBulkEdits(library, meeting.Id);
         return;
     }
     var damagedFolder = Directory.CreateDirectory(Path.Combine(root, "damaged")).FullName;
@@ -598,10 +623,10 @@ try
     library.Save(other.Id, first with { Id = $"{speakerStream}-1", Time = 1, End = 2 });
     library.Save(other.Id, first with { Id = $"{speakerStream}-2", Speaker = "2" });
     library.Save(other.Id, first with { Id = $"{Guid.NewGuid()}-0" });
-    var corrected = library.Correct(other.Id, first, first with { SpeakerName = "Morgan" }, true);
+    var corrected = await library.CorrectAsync(other.Id, first, first with { SpeakerName = "Morgan" }, true);
     Check(corrected.Count == 2 && read.Transcript(other.Id).Count(c => c.SpeakerName == "Morgan") == 2 &&
           read.GetCue(other.Id, first.Id)?.Translation == "Draft", "speaker session and pending translation");
-    library.Correct(other.Id, corrected[0], corrected[0] with { Text = "已校对", Translation = "Reviewed" }, false);
+    await library.CorrectAsync(other.Id, corrected[0], corrected[0] with { Text = "已校对", Translation = "Reviewed" }, false);
     Check(read.Meetings("Morgan").Single().Id == other.Id && read.Meetings("Reviewed").Single().Id == other.Id &&
           read.Meetings("Draft").Count == 0, "corrected search index");
     Console.WriteLine("PASS scoped speaker edits, asynchronous translation and reindexing");

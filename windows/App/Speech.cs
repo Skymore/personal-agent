@@ -119,6 +119,8 @@ sealed partial class MainWindow
                 try
                 {
                     var translation = await Task.Run(() => service.Translate(cue.Text, token), token);
+                    // Re-read the final speaker name after the editor commits on its own connection.
+                    if (savingEdit != null) await savingEdit.Task;
                     if (closed || !translations.ContainsKey(meeting.Id) ||
                         library.GetCue(meeting.Id, cue.Id) is not { } latest ||
                         latest.Text != cue.Text || latest.Translation != null) return;

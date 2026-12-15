@@ -9,6 +9,7 @@ sealed partial class MainWindow
     readonly TextBlock details = new() { Opacity = .72, TextWrapping = TextWrapping.Wrap, MaxLines = 2 };
     readonly Button edit = new() { Content = "编辑" };
     Button more = null!;
+    TaskCompletionSource? savingEdit;
 
     Grid MeetingHeader()
     {
@@ -91,19 +92,46 @@ sealed partial class MainWindow
                 PrimaryButtonText = "保存", CloseButtonText = "取消"
             };
             text.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(text.Text);
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary || closed) return;
-            var edited = original with
+            dialog.PrimaryButtonClick += async (sender, e) =>
             {
-                Text = text.Text.Trim(),
-                Translation = string.IsNullOrWhiteSpace(translation.Text) ? null : translation.Text.Trim(),
-                SpeakerName = string.IsNullOrWhiteSpace(name.Text) ? null : name.Text.Trim()
+                var deferral = e.GetDeferral();
+                savingEdit = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                try
+                {
+                    var edited = original with
+                    {
+                        Text = text.Text.Trim(),
+                        Translation = string.IsNullOrWhiteSpace(translation.Text) ? null : translation.Text.Trim(),
+                        SpeakerName = string.IsNullOrWhiteSpace(name.Text) ? null : name.Text.Trim()
+                    };
+                    sender.PrimaryButtonText = "正在保存…";
+                    var changes = await library.CorrectAsync(record.Id, original, edited, same.IsChecked == true);
+                    if (Selected?.Id == record.Id)
+                    {
+                        rows.ApplyCorrections(changes);
+                        if (changes.Count > 1)
+                        {
+                            DisplayPosition(seek.Value);
+                            if (output == null || follow.IsChecked != true) transcript.ScrollIntoView(changes[0]);
+                        }
+                    }
+                    if (search.Text.Length > 0) _ = Search(refresh: true);
+                    status.Text = $"已更新 {changes.Count} 条记录";
+                }
+                catch (Exception ex)
+                {
+                    e.Cancel = true;
+                    sender.Title = "保存失败 · " + ex.Message;
+                    sender.PrimaryButtonText = "保存";
+                }
+                finally
+                {
+                    savingEdit.SetResult();
+                    savingEdit = null;
+                    deferral.Complete();
+                }
             };
-            var changes = library.Correct(record.Id, original, edited, same.IsChecked == true).ToDictionary(c => c.Id);
-            if (Selected?.Id == record.Id)
-                for (int i = 0; i < rows.Count; i++)
-                    if (changes.TryGetValue(rows[i].Id, out var cue)) rows[i] = cue;
-            if (search.Text.Length > 0) _ = Search(refresh: true);
-            status.Text = $"已更新 {changes.Count} 条记录";
+            await dialog.ShowAsync();
         }
         catch (Exception ex) { if (!closed) status.Text = ex.Message; }
         finally { dialogOpen = false; }
