@@ -19,10 +19,11 @@ struct Whisper {
 }
 
 enum RecognitionError: LocalizedError {
-    case failed, unreadableClip
+    case failed, unreadableClip, partialRepair
     var errorDescription: String? {
         switch self {
         case .failed: return "Whisper 识别失败，录音继续保存。"
+        case .partialRepair: return "已跳过无法读取的音频分段，其他分段的字幕补全已完成。"
         case .unreadableClip: return "无法读取一个音频分段，已跳过该段字幕。"
         }
     }
@@ -170,6 +171,7 @@ enum OfflineCaptions {
         let ids = Set(existing.map(\.id))
         let spoken = Dictionary(grouping: existing, by: \.track)
         var cursors: [Track: Int] = [:]
+        var skipped = false
         var session: WhisperSession?
         defer { session?.close() }
         for (index, clip) in clips.enumerated() {
@@ -181,12 +183,15 @@ enum OfflineCaptions {
                 var cursor = cursors[clip.track, default: 0]
                 while cursor < rows.count && rows[cursor].end <= clip.time { cursor += 1 }
                 cursors[clip.track] = cursor
-                if try cursor == rows.count || rows[cursor].time >= clip.storedEnd() {
-                    let chunk = try clip.read()
-                    if chunk.voiced {
-                        if session == nil { session = try WhisperSession(whisper) }
-                        if let cue = try session?.recognize(chunk), !cue.text.isEmpty { result = cue }
+                var chunk: AudioChunk?
+                do {
+                    if try cursor == rows.count || rows[cursor].time >= clip.storedEnd() {
+                        chunk = try clip.read()
                     }
+                } catch { skipped = true }
+                if let chunk, chunk.voiced {
+                    if session == nil { session = try WhisperSession(whisper) }
+                    if let cue = try session?.recognize(chunk), !cue.text.isEmpty { result = cue }
                 }
             }
             try Task.checkCancellation()
@@ -194,5 +199,6 @@ enum OfflineCaptions {
                 await progress(result, Double(index + 1) / Double(clips.count))
             }
         }
+        if skipped { throw RecognitionError.partialRepair }
     }
 }

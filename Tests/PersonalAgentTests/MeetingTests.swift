@@ -318,6 +318,7 @@ struct Checks {
         try await incompleteMinutesChecks()
         await translationQueueChecks()
         try await interruptedWhisper()
+        try await repairWithDamagedWAV()
         try await whisperSample()
         if CommandLine.arguments.contains("--hour") { try await hourOfAudio() }
     }
@@ -798,4 +799,31 @@ func interruptedWhisper() async throws {
         precondition(finals == (mode == "missing" ? [system.id] : []))
     }
     print("PASS missing WAV isolated from next caption and worker exit clears both previews")
+}
+
+@MainActor
+func repairWithDamagedWAV() async throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let meeting = Meeting()
+    try db.save(meeting)
+    let folder = db.folder(meeting.id)
+    let worker = Whisper(binary: Bundle.main.executableURL!, model: URL(filePath: "mock-speech"))
+    let broken = Clip(folder: folder, track: .system, time: 1)
+    try Data("truncated".utf8).write(to: broken.url)
+    for second in [0.0, 2.0] {
+        let clip = Clip(folder: folder, track: .mic, time: second)
+        try AudioChunk.wav([Int16](repeating: 1024, count: 160)).write(to: clip.url)
+    }
+    var added: [Cue] = []
+    var last = 0.0
+    do {
+        try await OfflineCaptions.fill(meeting.id, library: db, whisper: worker) { cue, progress in
+            if let cue { added.append(cue) }
+            last = progress
+        }
+        preconditionFailure("a damaged segment was not reported")
+    } catch RecognitionError.partialRepair {}
+    precondition(last == 1 && added.map(\.time) == [0, 2] && added.allSatisfy { $0.text == "ok" })
+    print("PASS local repair continues after a damaged WAV and reports skipped audio at completion")
 }
