@@ -43,7 +43,7 @@ sealed partial class MainWindow
                 else { hidden = true; AppWindow.Hide(); UpdateOverlay(); }
                 return;
             }
-            if (dialogOpen || stopping) return;
+            if (dialogOpen || stopping || quitting) return;
             if (key == 'R') { await Toggle(); return; }
             if (key == 'L')
             {
@@ -72,13 +72,15 @@ sealed partial class MainWindow
         try
         {
             var captions = new CheckBox { Content = "录音时显示悬浮字幕", IsChecked = preferences.Captions };
+            var mode = new ComboBox { Header = "字幕内容", ItemsSource = new[] { "原文", "双语", "译文" },
+                SelectedItem = preferences.CaptionMode };
             var through = new CheckBox { Content = "鼠标穿透（关闭后可拖动浮窗）", IsChecked = preferences.ClickThrough };
             var hide = new CheckBox { Content = "隐藏任务栏和任务切换器入口", IsChecked = desktop.CanRestore && preferences.HideTaskbar,
                 IsEnabled = desktop.CanRestore };
             var size = new Slider { Header = "字号", Minimum = 14, Maximum = 30, Value = preferences.Size };
             var opacity = new Slider { Header = "不透明度", Minimum = 25, Maximum = 100, Value = preferences.Opacity };
             var panel = new StackPanel { Spacing = 6 };
-            foreach (var control in new Control[] { captions, through, hide, size, opacity }) panel.Children.Add(control);
+            foreach (var control in new Control[] { captions, mode, through, hide, size, opacity }) panel.Children.Add(control);
             panel.Children.Add(new TextBlock
             {
                 Text = "Ctrl + Alt + Shift 加以下字母\nR 录音　P 暂停　M 麦克风　B 重点\nN 笔记　L 字幕　V 录屏　H 隐藏或恢复\n" +
@@ -111,6 +113,7 @@ sealed partial class MainWindow
             };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
             preferences.Calendar = calendar.IsChecked == true;
+            preferences.CaptionMode = (string)mode.SelectedItem;
             preferences.Captions = captions.IsChecked == true;
             preferences.ClickThrough = through.IsChecked == true;
             preferences.HideTaskbar = hide.IsChecked == true;
@@ -124,6 +127,7 @@ sealed partial class MainWindow
                 Summarize = summarize.IsChecked == true
             };
             preferences.Save();
+            if (capture != null) ShowRecent();
             ApplyDesktop();
         }
         catch (Exception ex) { status.Text = ex.Message; }

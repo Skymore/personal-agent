@@ -28,6 +28,27 @@ if (args.Length > 0 && args[0] == "-region")
     return;
 }
 
+if (args.Length == 2 && args[0] == "--fake-model")
+{
+    using var input = Console.OpenStandardInput();
+    using var output = Console.OpenStandardOutput();
+    var header = new byte[4];
+    while (input.ReadByte() is int first && first >= 0)
+    {
+        header[0] = (byte)first;
+        input.ReadExactly(header, 1, 3);
+        int length = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(header);
+        var samples = new byte[length];
+        input.ReadExactly(samples);
+        Check(length > 0 && samples[1] is 16 or 32, "PCM from WAV");
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(header, 2);
+        output.Write(header);
+        output.Write("ok"u8);
+        output.Flush();
+    }
+    return;
+}
+
 if (args.Length == 2 && args[0] == "--exchange")
 {
     using var exchange = new Library(args[1]);
@@ -87,6 +108,16 @@ try
     Check(parts.Count == 6 && parts.Count(c => c.Track == "mic") == 3, "track segmentation");
     Check(updates.Any(c => !c.Final) && updates.Count(c => c.Final) == 6, "caption stream");
     Check(library.Meetings().Single().Duration == 10, "recover tail");
+    Check(updates.Where(u => u.Final).All(u => u.Samples.Length == 0 && File.Exists(u.File)), "disk-only queued finals");
+    var captions = new List<Cue>();
+    string localError = "";
+    var local = new LocalSpeech(Environment.ProcessPath!, "--fake-model",
+        (c, final) => { if (final) captions.Add(c); }, e => localError = e);
+    foreach (var chunk in updates) local.Submit(chunk);
+    await local.Finish();
+    Check(localError == "" && captions.Count == 6 && captions.All(c => c.Text == "ok") && captions.Max(c => c.End) == 10,
+        "queued finals and offsets " + localError);
+    Console.WriteLine("PASS disk-backed final captions across pause and mute boundaries");
     var mix = new MeetingMix(folder);
     var data = new float[mix.Frames];
     Check(mix.Read(data, 0, data.Length) == 160000, "mixed length");
@@ -190,14 +221,10 @@ foreach (int rate in new[] { 44100, 48000 })
 }
 if (args.Length == 3)
 {
-    using var reader = new NAudio.Wave.WaveFileReader(args[2]);
-    var bytes = new byte[reader.Length];
-    reader.ReadExactly(bytes);
-    var pcm = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(bytes).ToArray();
     List<Cue> transcript = [];
     string error = "";
     var worker = new LocalSpeech(args[0], args[1], (cue, final) => { if (final) transcript.Add(cue); }, e => error = e);
-    worker.Submit(new("mic-0.wav", "mic", 0, pcm, true));
+    worker.Submit(new("mic-0.wav", "mic", 0, [], args[2]));
     await worker.Finish();
     Check(error == "" && transcript.Count == 1 && transcript[0].Text.Contains("meeting", StringComparison.OrdinalIgnoreCase),
         "Whisper " + error);

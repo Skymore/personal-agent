@@ -11,6 +11,7 @@ public sealed class LocalSpeech
     readonly Channel<(SpeechChunk Chunk, long Queued)> channel =
         Channel.CreateUnbounded<(SpeechChunk, long)>(new UnboundedChannelOptions { SingleReader = true });
     readonly Task worker;
+    int queuedPreviews;
 
     public LocalSpeech(string executable, string model, Action<Cue, bool> deliver, Action<string> error, string language = "auto")
     {
@@ -22,7 +23,17 @@ public sealed class LocalSpeech
         });
     }
 
-    public void Submit(SpeechChunk chunk) => channel.Writer.TryWrite((chunk, Stopwatch.GetTimestamp()));
+    public void Submit(SpeechChunk chunk)
+    {
+        // Final chunks only reference files. Drop stale previews instead of retaining audio buffers.
+        if (!chunk.Final && Interlocked.Increment(ref queuedPreviews) > 2)
+        {
+            Interlocked.Decrement(ref queuedPreviews);
+            return;
+        }
+        if (!channel.Writer.TryWrite((chunk, Stopwatch.GetTimestamp())) && !chunk.Final)
+            Interlocked.Decrement(ref queuedPreviews);
+    }
 
     public Task Finish()
     {
@@ -47,11 +58,16 @@ public sealed class LocalSpeech
         var header = new byte[4];
         await foreach (var (chunk, queued) in channel.Reader.ReadAllAsync())
         {
-            if (!chunk.Final && Stopwatch.GetElapsedTime(queued).TotalSeconds > 1.5) continue;
-            string text = "";
-            if (chunk.Samples.Any(x => Math.Abs((int)x) > 250))
+            if (!chunk.Final)
             {
-                var pcm = MemoryMarshal.AsBytes(chunk.Samples.AsSpan()).ToArray();
+                Interlocked.Decrement(ref queuedPreviews);
+                if (Stopwatch.GetElapsedTime(queued).TotalSeconds > 1.5) continue;
+            }
+            var samples = chunk.Read();
+            string text = "";
+            if (samples.Any(x => Math.Abs((int)x) > 250))
+            {
+                var pcm = MemoryMarshal.AsBytes(samples.AsSpan()).ToArray();
                 BinaryPrimitives.WriteInt32LittleEndian(header, pcm.Length);
                 await input.WriteAsync(header);
                 await input.WriteAsync(pcm);
@@ -61,7 +77,7 @@ public sealed class LocalSpeech
                 await output.ReadExactlyAsync(bytes);
                 text = Encoding.UTF8.GetString(bytes).Trim();
             }
-            deliver(new Cue(chunk.Id, chunk.Frame / 16000d, (chunk.Frame + chunk.Samples.Length) / 16000d,
+            deliver(new Cue(chunk.Id, chunk.Frame / 16000d, (chunk.Frame + samples.Length) / 16000d,
                 chunk.Track, text), chunk.Final);
         }
         input.Close();

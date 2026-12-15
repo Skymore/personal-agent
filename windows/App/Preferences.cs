@@ -9,6 +9,7 @@ sealed class Preferences
 
     public PersonalAgent.Core.CloudSettings Cloud { get; set; } = new();
     public bool Calendar { get; set; }
+    public string CaptionMode { get; set; } = "双语";
     public bool Captions { get; set; } = true;
     public bool ClickThrough { get; set; }
     public bool HideTaskbar { get; set; }

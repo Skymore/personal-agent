@@ -18,7 +18,19 @@ public sealed record AudioPart(string File, string Track, long Frame, long End)
     }
 }
 
-public sealed record SpeechChunk(string Id, string Track, long Frame, short[] Samples, bool Final);
+public sealed record SpeechChunk(string Id, string Track, long Frame, short[] Samples, string? File = null)
+{
+    public bool Final => File != null;
+
+    public short[] Read()
+    {
+        if (File == null) return Samples;
+        using var input = new WaveFileReader(File);
+        var bytes = new byte[input.Length];
+        input.ReadExactly(bytes);
+        return MemoryMarshal.Cast<byte, short>(bytes).ToArray();
+    }
+}
 
 public sealed class AudioSession(string directory, Action<SpeechChunk> caption)
 {
@@ -58,7 +70,7 @@ public sealed class AudioSession(string directory, Action<SpeechChunk> caption)
             else if (segment.Samples.Count - segment.Preview >= Rate)
             {
                 segment.Preview = segment.Samples.Count;
-                caption(new($"{track}-{segment.Start}.wav", track, segment.Start, segment.Samples.ToArray(), false));
+                caption(new($"{track}-{segment.Start}.wav", track, segment.Start, segment.Samples.ToArray()));
             }
         }
     }
@@ -101,7 +113,7 @@ public sealed class AudioSession(string directory, Action<SpeechChunk> caption)
             writer.Write(MemoryMarshal.AsBytes(samples.AsSpan()));
         }
         File.Move(path + ".pending", path, true);
-        caption(new(id, track, part.Start, samples, true));
+        caption(new(id, track, part.Start, [], path));
         part.Start += samples.Length;
         part.Samples.Clear();
         part.Preview = 0;

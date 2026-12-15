@@ -121,10 +121,11 @@ sealed partial class MainWindow : Window
         timer.Tick += (_, _) => Refresh();
         AppWindow.Closing += async (_, e) =>
         {
-            if (active == null && !stopping) return;
+            if (active == null && !stopping && draining.Count == 0) return;
             e.Cancel = true;
             quitting = true;
-            if (!stopping) await Toggle();
+            if (!stopping && active != null) await Toggle();
+            else Refresh();
         };
         Closed += (_, _) => { closed = true; desktop.Dispose(); StopPlayback(); ClosePicture(); library.Dispose(); };
         Load();
@@ -143,8 +144,8 @@ sealed partial class MainWindow : Window
     {
         UpdateOverlay();
         bool running = capture != null;
-        record.IsEnabled = !stopping;
-        daily.IsEnabled = recall.IsEnabled = !running && !stopping;
+        record.IsEnabled = !stopping && !quitting;
+        daily.IsEnabled = recall.IsEnabled = !running && !stopping && draining.Count == 0;
         record.Content = running ? "停止" : "开始录音";
         pause.IsEnabled = mute.IsEnabled = mark.IsEnabled = note.IsEnabled = running && !stopping;
         pause.Content = capture?.Paused == true ? "继续" : "暂停";
@@ -153,8 +154,9 @@ sealed partial class MainWindow : Window
             running ? Visibility.Visible : Visibility.Collapsed;
         minutes.Visibility = play.Visibility = export.Visibility =
             running ? Visibility.Collapsed : Visibility.Visible;
-        minutes.IsEnabled = play.IsEnabled = Selected != null && Selected.Id != active?.Id;
-        export.IsEnabled = !exporting && minutes.IsEnabled;
+        play.IsEnabled = Selected != null && Selected.Id != active?.Id;
+        minutes.IsEnabled = play.IsEnabled && !draining.Contains(Selected!.Id) && !summarizing.Contains(Selected.Id);
+        export.IsEnabled = !exporting && play.IsEnabled && !draining.Contains(Selected!.Id);
         transport.Visibility = !running && Selected != null ? Visibility.Visible : Visibility.Collapsed;
         follow.Visibility = Selected != null ? Visibility.Visible : Visibility.Collapsed;
         follow.Content = running ? "跟随实时" : "跟随播放";
@@ -165,7 +167,7 @@ sealed partial class MainWindow : Window
 
     async Task Toggle()
     {
-        if (stopping) return;
+        if (stopping || (quitting && active == null)) return;
         if (active == null)
         {
             StopPlayback();
@@ -207,28 +209,45 @@ sealed partial class MainWindow : Window
         stopping = true;
         timer.Stop();
         Refresh();
+        var finishVideo = CloseScreen(false);
         status.Text = "保存中…";
+        var finished = active;
         try
         {
-            var finishVideo = CloseScreen(false);
-            try { capture?.Dispose(); }
-            finally { await Task.WhenAll(FinishSpeech(), finishVideo); }
-            active = active with { Finished = true, Duration = capture?.Seconds ?? 0, EndedAt = ended };
-            library.Save(active);
-            status.Text = "已保存";
+            capture?.Dispose();
+            var saved = active with { Finished = true, Duration = capture?.Seconds ?? 0, EndedAt = ended };
+            library.Save(saved);
+            finished = saved;
         }
         catch (Exception ex) { status.Text = ex.Message; }
-        var finished = active;
-        var id = active.Id;
+        var pending = FinishSpeech();
+        draining.Add(finished.Id);
+        await finishVideo;
         capture = null;
-        speech = null;
         active = null;
         stopping = false;
         preview.Text = "";
-        Load(id);
+        Load(finished.Id);
+        if (finished.Finished) status.Text = "录音已保存，正在写入剩余字幕…";
         Refresh();
-        if (quitting) Close();
-        else if (finished.Finished) _ = AfterRecording(finished, cloud);
+        _ = CompleteRecording(finished, cloud, pending);
+    }
+
+    async Task CompleteRecording(Meeting finished, Cloud? service, Task pending)
+    {
+        string? error = null;
+        try { await pending; }
+        catch (Exception ex) { error = ex.Message; }
+        draining.Remove(finished.Id);
+        if (quitting)
+        {
+            if (draining.Count == 0 && active == null && !stopping) Close();
+            return;
+        }
+        Refresh();
+        if (!finished.Finished) return;
+        if (active == null && Selected?.Id == finished.Id) status.Text = error ?? "已保存";
+        await AfterRecording(finished, service);
     }
 
     void AddNote(string text)

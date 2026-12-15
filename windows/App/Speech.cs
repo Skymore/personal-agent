@@ -9,6 +9,8 @@ sealed partial class MainWindow
     StreamingTrack? micStream, systemStream;
     Cloud? cloud;
     bool closed;
+    readonly HashSet<string> draining = [];
+    readonly HashSet<string> summarizing = [];
     readonly Button minutes = new() { Content = "纪要" };
 
     void PrepareSpeech(Meeting meeting)
@@ -61,16 +63,22 @@ sealed partial class MainWindow
     void ShowRecent()
     {
         preview.Text = string.Join("\n", recent.Values.OrderBy(x => x.Time).Select(c =>
-            $"{c.Label}　{c.Text}" + (c.Translation == null ? "" : "\n" + c.Translation)));
+            c.Label + "　" + (preferences.CaptionMode switch
+            {
+                "原文" => c.Text,
+                "译文" => c.Translation ?? c.Text,
+                _ => c.Body
+            })));
         UpdateOverlay();
     }
 
     async Task FinishSpeech()
     {
-        await Task.WhenAll(speech?.Finish() ?? Task.CompletedTask, micStream?.Finish() ?? Task.CompletedTask,
+        var pending = Task.WhenAll(speech?.Finish() ?? Task.CompletedTask, micStream?.Finish() ?? Task.CompletedTask,
             systemStream?.Finish() ?? Task.CompletedTask);
         speech = null;
         micStream = systemStream = null;
+        await pending;
         var drained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         DispatcherQueue.TryEnqueue(() => drained.SetResult());
         await drained.Task;
@@ -78,26 +86,29 @@ sealed partial class MainWindow
 
     async Task Summarize(Meeting record, Cloud service)
     {
+        if (!summarizing.Add(record.Id)) return;
+        Refresh();
         try
         {
             var cues = library.Transcript(record.Id);
             if (cues.Count == 0) return;
-            status.Text = "Bedrock 正在整理会议…";
+            if (active == null) status.Text = "Bedrock 正在整理会议…";
             var result = await service.Summarize(record, cues);
             if (closed || library.Get(record.Id) is not { } latest) return;
             library.Save(latest.WithMinutes(result));
             if (active == null)
             {
-                Load();
+                if (output == null) Load();
                 status.Text = "会议纪要已保存";
             }
         }
-        catch (Exception ex) { if (!closed) status.Text = ex.Message; }
+        catch (Exception ex) { if (!closed && active == null) status.Text = ex.Message; }
+        finally { summarizing.Remove(record.Id); if (!closed) Refresh(); }
     }
 
     async Task ShowMinutes()
     {
-        if (dialogOpen || Selected is not { } meeting) return;
+        if (dialogOpen || Selected == null || library.Get(Selected.Id) is not { } meeting) return;
         dialogOpen = true;
         try
         {
