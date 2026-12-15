@@ -108,3 +108,51 @@ public sealed class LocalSpeech
         await process.WaitForExitAsync();
     }
 }
+
+// Keep recognition errors separate from caption text. Only the library shows error details.
+public sealed class LiveCaptions
+{
+    readonly Dictionary<string, Cue> recent = [];
+    readonly Dictionary<string, string> failures = [];
+
+    public string Warning => failures.Count switch
+    {
+        0 => "",
+        1 when failures.ContainsKey("mic") => "麦克风字幕异常",
+        1 when failures.ContainsKey("system") => "系统字幕异常",
+        _ => "字幕异常"
+    };
+    public string Details => string.Join("\n", failures.Values.Distinct());
+
+    public void Fail(string source, string reason) => failures[source] = reason;
+
+    public void Update(Cue cue)
+    {
+        if (cue.Track is not string track) return;
+        var current = recent.GetValueOrDefault(track);
+        if (cue.Text.Length == 0)
+        {
+            if (current?.Id == cue.Id) recent.Remove(track);
+            return;
+        }
+        if (current != null && current.Time > cue.Time && current.Id != cue.Id) return;
+        failures.Remove(track);
+        failures.Remove("local");
+        recent[track] = cue;
+    }
+
+    public bool Translate(Cue cue)
+    {
+        if (cue.Track == null || recent.GetValueOrDefault(cue.Track)?.Id != cue.Id) return false;
+        recent[cue.Track] = cue;
+        return true;
+    }
+
+    public string Text(string mode) => string.Join("\n", recent.Values.OrderBy(x => x.Time).Select(c =>
+        c.Label + "　" + (mode switch
+        {
+            "原文" => c.Text,
+            "译文" => c.Translation ?? c.Text,
+            _ => c.Body
+        })));
+}

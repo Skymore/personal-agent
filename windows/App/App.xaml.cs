@@ -30,7 +30,7 @@ sealed partial class MainWindow : Window
     Task transcriptTask = Task.CompletedTask;
     int searchVersion;
     string displayedQuery = "";
-    readonly Dictionary<string, Cue> recent = [];
+    LiveCaptions liveCaptions = new();
     readonly TextBox search = new() { PlaceholderText = "搜索会议或逐字稿" };
     readonly TextBox note = new() { PlaceholderText = "写下笔记并按回车" };
     readonly TextBlock status = new() { Text = "就绪 · 录制前请先征得与会者同意", TextWrapping = TextWrapping.Wrap };
@@ -234,7 +234,7 @@ sealed partial class MainWindow : Window
             cancelRepair?.Cancel();
             StopPlayback();
             ClosePicture();
-            recent.Clear();
+            liveCaptions = new();
             videoError = "";
             preview.Text = "";
             active = Meeting.New(DateTimeOffset.Now);

@@ -23,7 +23,9 @@ sealed partial class MainWindow
         desktop.Tray.Update(!preferences.HideTray, new TrayState(capture != null, capture?.Paused == true,
             capture?.Muted == true, preferences.Captions, source != null, hidden));
         var state = capture?.Paused == true ? "已暂停" : capture?.Muted == true ? "麦克风已关闭" : "录制中";
-        var content = string.IsNullOrWhiteSpace(preview.Text) ? "等待语音…" : preview.Text;
+        var content = liveCaptions.Text(preferences.CaptionMode);
+        if (liveCaptions.Warning.Length > 0) state += " · " + liveCaptions.Warning;
+        if (content.Length == 0) content = liveCaptions.Warning.Length > 0 ? "请在记录库查看详情" : "等待语音…";
         desktop.Update(!hidden && capture != null && preferences.Captions && !stopping, state + "   ·   " + content);
     }
 

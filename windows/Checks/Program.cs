@@ -633,6 +633,21 @@ if (args.Length == 3)
     Console.WriteLine("PASS C# client and native speech worker");
 }
 
+var liveCaptions = new LiveCaptions();
+var oldCaption = new Cue("a", 1, 2, "system", "原文");
+liveCaptions.Update(oldCaption);
+liveCaptions.Fail("system", "synthetic private detail");
+liveCaptions.Update(new("b", 2, 3, "mic", "我说的话"));
+Check(liveCaptions.Warning == "系统字幕异常" && liveCaptions.Details.Contains("private") &&
+    !liveCaptions.Text("双语").Contains("private") && liveCaptions.Text("双语").Contains("我说的话"), "overlay details");
+Check(liveCaptions.Translate(oldCaption with { Translation = "译文" }) && liveCaptions.Warning != "" &&
+    liveCaptions.Text("译文").Contains("译文"), "a delayed translation cannot clear a speech error");
+liveCaptions.Update(oldCaption with { Text = "" });
+Check(liveCaptions.Warning != "" && !liveCaptions.Text("双语").Contains("译文"), "interrupted preview");
+liveCaptions.Update(new("c", 3, 4, "system", "恢复"));
+Check(liveCaptions.Warning == "" && !liveCaptions.Translate(oldCaption), "track recovery and stale translation");
+Console.WriteLine("PASS per-track caption outage, continued speech, private error details and recovery");
+
 var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 var translated = new System.Collections.Concurrent.ConcurrentQueue<Cue>();
 var translations = new CaptionTranslations(async (cue, _) =>

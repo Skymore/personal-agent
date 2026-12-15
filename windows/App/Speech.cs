@@ -90,11 +90,11 @@ sealed partial class MainWindow
     {
         var dir = AppContext.BaseDirectory;
         var service = cloud = CreateCloud();
-        void Error(string text) => DispatcherQueue.TryEnqueue(() =>
+        void Error(string source, string text) => DispatcherQueue.TryEnqueue(() =>
         {
             if (closed || active?.Id != meeting.Id) return;
-            preview.Text = "字幕 · " + text;
-            UpdateOverlay();
+            liveCaptions.Fail(source, text);
+            ShowRecent();
         });
         void Deliver(Cue cue, bool final) => DispatcherQueue.TryEnqueue(() =>
         {
@@ -104,18 +104,12 @@ sealed partial class MainWindow
                 if (final && cue.Text.Length > 0) SaveCue(meeting, cue);
                 if (active?.Id == meeting.Id)
                 {
-                    var current = recent.GetValueOrDefault(cue.Track);
-                    if (cue.Text.Length == 0)
-                    {
-                        if (current?.Id == cue.Id) recent.Remove(cue.Track);
-                    }
-                    else if (current == null || current.Time <= cue.Time || current.Id == cue.Id)
-                        recent[cue.Track] = cue;
+                    liveCaptions.Update(cue);
                     ShowRecent();
                 }
                 if (final && cue.Text.Length > 0) translations.GetValueOrDefault(meeting.Id)?.Submit(cue);
             }
-            catch (Exception ex) { Error(ex.Message); }
+            catch (Exception ex) { Error("local", ex.Message); }
         });
 
         if (service.Settings.Translate)
@@ -130,11 +124,7 @@ sealed partial class MainWindow
                         latest.Text != cue.Text || latest.Translation != null) return;
                     var translated = latest with { Translation = translation };
                     SaveCue(meeting, translated);
-                    if (active?.Id == meeting.Id && recent.GetValueOrDefault(cue.Track!)?.Id == cue.Id)
-                    {
-                        recent[cue.Track!] = translated;
-                        ShowRecent();
-                    }
+                    if (active?.Id == meeting.Id && liveCaptions.Translate(translated)) ShowRecent();
                 }
                 catch (Exception ex)
                 {
@@ -146,25 +136,21 @@ sealed partial class MainWindow
 
         if (service.Settings.Transcribe)
         {
-            micStream = new StreamingTrack(service, "mic", Deliver, Error);
-            systemStream = new StreamingTrack(service, "system", Deliver, Error);
+            micStream = new StreamingTrack(service, "mic", Deliver, message => Error("mic", message));
+            systemStream = new StreamingTrack(service, "system", Deliver, message => Error("system", message));
         }
         else
         {
             speech = new LocalSpeech(Path.Combine(dir, "agent-speech.exe"), Path.Combine(dir, "ggml-tiny.bin"),
-                Deliver, Error, LocalLanguage);
+                Deliver, message => Error("local", message), LocalLanguage);
         }
     }
 
     void ShowRecent()
     {
-        preview.Text = string.Join("\n", recent.Values.OrderBy(x => x.Time).Select(c =>
-            c.Label + "　" + (preferences.CaptionMode switch
-            {
-                "原文" => c.Text,
-                "译文" => c.Translation ?? c.Text,
-                _ => c.Body
-            })));
+        var text = liveCaptions.Text(preferences.CaptionMode);
+        preview.Text = liveCaptions.Warning.Length == 0 ? text :
+            $"{liveCaptions.Warning} · {liveCaptions.Details}\n{text}".TrimEnd();
         UpdateOverlay();
     }
 
