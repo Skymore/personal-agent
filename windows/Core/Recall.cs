@@ -54,23 +54,22 @@ public sealed partial class Library
     public List<Evidence> FindEvidence(IEnumerable<string> terms, IEnumerable<Meeting> records, CancellationToken cancellation = default)
     {
         var scope = records.ToDictionary(m => m.Id);
-        var hits = new Dictionary<Reference, (Evidence Evidence, int Score)>();
+        var hits = new Dictionary<Reference, (double Time, int Score)>();
         var weights = new Dictionary<string, int>();
         var words = terms.Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         foreach (var word in words)
         {
             cancellation.ThrowIfCancellationRequested();
-            using var cmd = Command("SELECT meeting,id,payload " + MatchRows(word), word);
+            using var cmd = Command("SELECT meeting,id,start " + MatchRows(word), word);
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
             {
                 cancellation.ThrowIfCancellationRequested();
                 var key = new Reference(reader.GetString(0), reader.GetString(1));
                 if (!scope.TryGetValue(key.Meeting, out var meeting)) continue;
-                if (hits.TryGetValue(key, out var hit)) hits[key] = (hit.Evidence, hit.Score + 2);
+                if (hits.TryGetValue(key, out var hit)) hits[key] = (hit.Time, hit.Score + 2);
                 else
                 {
-                    var cue = JsonSerializer.Deserialize<Cue>(reader.GetString(2), Json)!;
                     if (!weights.TryGetValue(meeting.Id, out int weight))
                     {
                         var metadata = new[] { meeting.Title, meeting.Project, meeting.Summary, meeting.CalendarLink?.Title ?? "" }
@@ -78,17 +77,26 @@ public sealed partial class Library
                         weight = words.Count(w => metadata.Any(t => t.Contains(w, StringComparison.OrdinalIgnoreCase)));
                         weights.Add(meeting.Id, weight);
                     }
-                    hits.Add(key, (new Evidence(meeting, cue), weight + 2));
+                    hits.Add(key, (reader.GetDouble(2), weight + 2));
                 }
             }
         }
         // At the same score, show one quote per meeting before a second quote.
-        return hits.Values.GroupBy(t => (t.Score, t.Evidence.Record.Id))
-            .SelectMany(group => group.OrderBy(t => t.Evidence.Cue.Time)
-                .ThenBy(t => t.Evidence.Cue.Id, StringComparer.Ordinal).Take(20)
-                .Select((hit, round) => (hit.Evidence, hit.Score, round)))
-            .OrderByDescending(t => t.Score).ThenBy(t => t.round).ThenByDescending(t => t.Evidence.Record.Created)
-            .ThenBy(t => t.Evidence.Record.Id, StringComparer.Ordinal).Take(20).Select(t => t.Evidence).ToList();
+        var ranked = hits.GroupBy(t => (t.Value.Score, t.Key.Meeting))
+            .SelectMany(group => group.OrderBy(t => t.Value.Time)
+                .ThenBy(t => t.Key.Cue, StringComparer.Ordinal).Take(20)
+                .Select((hit, round) => (hit.Key, hit.Value.Score, round)))
+            .OrderByDescending(t => t.Score).ThenBy(t => t.round).ThenByDescending(t => scope[t.Key.Meeting].Created)
+            .ThenBy(t => t.Key.Meeting, StringComparer.Ordinal).Take(20);
+        // Decode the transcript only for the excerpts shown in the source list.
+        var result = new List<Evidence>();
+        foreach (var hit in ranked)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (GetCue(hit.Key.Meeting, hit.Key.Cue) is { } cue)
+                result.Add(new Evidence(scope[hit.Key.Meeting], cue));
+        }
+        return result;
     }
 
     public List<Evidence> Resolve(SavedAnswer answer)

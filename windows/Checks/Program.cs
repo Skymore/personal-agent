@@ -503,6 +503,10 @@ try
             spread[2].Cue.Id == "many-1", "equal score distribution");
         Check(recallDb.FindEvidence(["SQLite", "Taylor"], [early, late])[0].Record.Id == early.Id,
             "calendar weight");
+        recallDb.Save(late.Id, new Cue("many-29", 29, 30, "mic", "SQLite", "预算"));
+        var combinedHits = recallDb.FindEvidence(["SQLite", "预算"], [early, late]);
+        Check(combinedHits.Count == 20 && combinedHits[0].Cue is { Id: "many-29", Translation: "预算" },
+            "rank before limiting late evidence");
         Console.WriteLine("PASS balanced cross-meeting recall under 30 repeated matches and attendee relevance");
     }
     var entry = SavedAnswer.New("查询", "来源 [1][2]", found);
