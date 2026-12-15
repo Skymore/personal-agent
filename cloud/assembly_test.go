@@ -134,3 +134,28 @@ func TestAssemblyFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestAssemblyPrematureEnd(t *testing.T) {
+	input, writer := io.Pipe()
+	defer writer.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.CloseNow()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		conn.Write(ctx, websocket.MessageText, []byte(`{"type":"Begin"}`))
+		if kind, pcm, err := conn.Read(ctx); err != nil || kind != websocket.MessageBinary || len(pcm) != 3200 {
+			t.Errorf("first audio packet: %v", err)
+		}
+		conn.Write(ctx, websocket.MessageText, []byte(`{"type":"Termination"}`))
+	}))
+	defer server.Close()
+	feed := io.MultiReader(strings.NewReader("test-key\n"), bytes.NewReader(make([]byte, 3200)), input)
+	if err := assembly(context.Background(), server.URL, "auto", false, feed, io.Discard, time.Second); exitCode(err) != 1 {
+		t.Fatalf("server ended before local EOF: %v", err)
+	}
+}

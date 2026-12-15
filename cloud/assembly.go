@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -103,6 +104,7 @@ func assembly(ctx context.Context, endpoint, language string, speakers bool, inp
 	defer conn.CloseNow()
 	enc := json.NewEncoder(output)
 	lastFinal := -1
+	var closing atomic.Bool
 	for {
 		var event assemblyEvent
 		if err := wsjson.Read(ctx, conn, &event); err != nil {
@@ -121,7 +123,7 @@ func assembly(ctx context.Context, endpoint, language string, speakers bool, inp
 				return context.DeadlineExceeded
 			}
 			go func() {
-				if err := sendAssembly(ctx, conn, reader, timeout); err != nil {
+				if err := sendAssembly(ctx, conn, reader, timeout, &closing); err != nil {
 					cancel(err)
 					return
 				}
@@ -144,17 +146,21 @@ func assembly(ctx context.Context, endpoint, language string, speakers bool, inp
 		case "Error":
 			return assemblyFailure(event.Error)
 		case "Termination":
+			if !closing.Load() {
+				return io.ErrUnexpectedEOF
+			}
 			return nil
 		}
 	}
 }
 
-func sendAssembly(ctx context.Context, conn *websocket.Conn, reader io.Reader, timeout time.Duration) error {
+func sendAssembly(ctx context.Context, conn *websocket.Conn, reader io.Reader, timeout time.Duration, closing *atomic.Bool) error {
 	var next time.Time
 	return sendAudio(reader, func(data []byte) error {
 		sendCtx, stop := context.WithTimeout(ctx, timeout)
 		defer stop()
 		if data == nil {
+			closing.Store(true)
 			return conn.Write(sendCtx, websocket.MessageText, []byte(`{"type":"Terminate"}`))
 		}
 		// Pace the backlog accumulated during connection setup at real-time speed.

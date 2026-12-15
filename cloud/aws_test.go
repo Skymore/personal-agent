@@ -164,3 +164,26 @@ func TestTranscribeHTTP(t *testing.T) {
 		}
 	}
 }
+
+func TestTranscribePrematureEnd(t *testing.T) {
+	// The server returns a clean HTTP end after one packet while the microphone is still open.
+	input, writer := io.Pipe()
+	defer writer.Close()
+	cfg := mockAWS(func(req *http.Request) (*http.Response, error) {
+		reader, response := io.Pipe()
+		go func() {
+			defer req.Body.Close()
+			defer response.Close()
+			if _, err := eventstream.NewDecoder().Decode(req.Body, nil); err != nil {
+				t.Errorf("first audio packet: %v", err)
+			}
+		}()
+		return &http.Response{StatusCode: 200, ProtoMajor: 2, Header: http.Header{"Content-Type": {"application/vnd.amazon.eventstream"}}, Body: reader}, nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	feed := io.MultiReader(bytes.NewReader(make([]byte, 3200)), input)
+	if err := transcribe(ctx, cfg, transcriptionInput("auto", false), feed, io.Discard, time.Second); exitCode(err) != 1 {
+		t.Fatalf("server ended before local EOF: %v", err)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -149,8 +150,12 @@ func transcribe(ctx context.Context, cfg aws.Config, in *transcribestreaming.Sta
 	}
 	stream := out.GetStream()
 	defer stream.Close()
+	var closing atomic.Bool
 	go func() {
 		err := sendAudio(input, func(data []byte) error {
+			if data == nil {
+				closing.Store(true)
+			}
 			sendCtx, stop := context.WithTimeout(ctx, timeout)
 			defer stop()
 			return stream.Send(sendCtx, &tr.AudioStreamMemberAudioEvent{Value: tr.AudioEvent{AudioChunk: data}})
@@ -173,7 +178,14 @@ func transcribe(ctx context.Context, cfg aws.Config, in *transcribestreaming.Sta
 				if ctx.Err() != nil {
 					return context.Cause(ctx)
 				}
-				return stream.Err()
+				if err := stream.Err(); err != nil {
+					return err
+				}
+				// A clean remote EOF is still an outage if the app is feeding audio.
+				if !closing.Load() {
+					return io.ErrUnexpectedEOF
+				}
+				return nil
 			}
 			result, ok := event.(*tr.TranscriptResultStreamMemberTranscriptEvent)
 			if !ok || result.Value.Transcript == nil {
