@@ -306,9 +306,7 @@ final class Store: ObservableObject {
         repairTask = Task(priority: .utility) {
             defer { repairing = nil; repairTask = nil }
             do {
-                let clips = try library.clips(id)
-                let existing = try library.catalog.cues(id)
-                try await OfflineCaptions.fill(clips, existing: existing, whisper: whisper) { cue, progress in
+                try await OfflineCaptions.fill(id, library: library, whisper: whisper) { cue, progress in
                     if let cue { self.saveCue(cue, in: id) }
                     self.repairProgress = progress
                 }
@@ -335,8 +333,8 @@ final class Store: ObservableObject {
                 每条决策、待办和原话后附原文对应的方括号时间戳，例如 [00:12:34]，只复制已有的时间戳。
                 第一行仅输出会议标题，第二行仅输出项目名称（不明确写未分类），其余输出纪要。
                 """
-                let cues = try library.catalog.cues(id)
-                guard !cues.isEmpty else { return }
+                let cues = try await Catalog.transcript(id, root: library.root)
+                guard !cues.isEmpty, meetings.contains(where: { $0.id == id }) else { return }
                 let transcript = cues.map { "[" + clock($0.time) + "] " + $0.label + " " + $0.text }
                 let text = try await options.converse(prompt + "\n" + transcript.joined(separator: "\n"))
                 let lines = text.split(separator: "\n", maxSplits: 2).map(String.init)

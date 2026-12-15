@@ -58,6 +58,11 @@ struct Clip: Identifiable, Equatable {
     let time: Double
     var id: String { url.lastPathComponent }
 
+    func storedEnd() throws -> Double {
+        let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 44
+        return time + Double(bytes - 44) / 32000
+    }
+
     init(folder: URL, track: Track, time: Double) {
         self.track = track
         self.time = time
@@ -193,8 +198,7 @@ struct Library {
                 let parts = try clips(meeting.id)
                 for track in Track.allCases {
                     guard let clip = parts.last(where: { $0.track == track }) else { continue }
-                    let bytes = try clip.url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 44
-                    meeting.duration = max(meeting.duration, clip.time + Double(bytes - 44) / 32000)
+                    meeting.duration = max(meeting.duration, try clip.storedEnd())
                 }
             }
             return meeting

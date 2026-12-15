@@ -60,8 +60,7 @@ final class WhisperSession {
     }
 
     func recognize(_ chunk: AudioChunk) throws -> Cue {
-        let voiced = chunk.samples.contains { abs(Int($0)) > 250 }
-        let text = voiced ? try transcribe(chunk.samples) : ""
+        let text = chunk.voiced ? try transcribe(chunk.samples) : ""
         return Cue(id: chunk.clip.id, time: chunk.clip.time, end: chunk.end, track: chunk.clip.track, text: text)
     }
 
@@ -131,21 +130,32 @@ final class CaptionQueue: @unchecked Sendable {
 
 // Never replace a corrected or cloud-generated cue. Partially covered clips are left intact.
 enum OfflineCaptions {
-    static func fill(_ clips: [Clip], existing: [Cue], whisper: Whisper,
+    static func fill(_ id: UUID, library: Library, whisper: Whisper,
                      progress: @MainActor (Cue?, Double) -> Void) async throws {
+        try Task.checkCancellation()
+        let clips = try library.clips(id)
         guard !clips.isEmpty else { throw RecordingError.empty }
-        let session = try WhisperSession(whisper)
-        defer { session.close() }
+        let existing = try await Catalog.transcript(id, root: library.root)
         let ids = Set(existing.map(\.id))
-        let spoken = existing.filter { $0.track != nil }
+        let spoken = Dictionary(grouping: existing, by: \.track)
+        var cursors: [Track: Int] = [:]
+        var session: WhisperSession?
+        defer { session?.close() }
         for (index, clip) in clips.enumerated() {
             try Task.checkCancellation()
             var result: Cue?
             if !ids.contains(clip.id) {
-                let chunk = try clip.read()
-                if !spoken.contains(where: { $0.track == clip.track && $0.end > clip.time && $0.time < chunk.end }) {
-                    let cue = try session.recognize(chunk)
-                    if !cue.text.isEmpty { result = cue }
+                // Both lists are in time order. Only inspect each earlier cue once.
+                let rows = spoken[clip.track] ?? []
+                var cursor = cursors[clip.track, default: 0]
+                while cursor < rows.count && rows[cursor].end <= clip.time { cursor += 1 }
+                cursors[clip.track] = cursor
+                if try cursor == rows.count || rows[cursor].time >= clip.storedEnd() {
+                    let chunk = try clip.read()
+                    if chunk.voiced {
+                        if session == nil { session = try WhisperSession(whisper) }
+                        if let cue = try session?.recognize(chunk), !cue.text.isEmpty { result = cue }
+                    }
                 }
             }
             try Task.checkCancellation()

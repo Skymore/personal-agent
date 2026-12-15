@@ -5,6 +5,7 @@ struct AudioChunk {
     let clip: Clip
     let samples: [Int16]
     let final: Bool
+    var voiced: Bool { samples.contains { abs(Int($0)) > 250 } }
     var end: Double { clip.time + Double(samples.count) / 16000 }
 
     func wav() -> Data {

@@ -165,13 +165,19 @@ func whisperSample() async throws {
     let note = Cue(id: "note", time: 11.3, end: 11.3, track: nil, text: "private")
     var added: [Cue] = []
     var last = 0.0
-    try await OfflineCaptions.fill(db.clips(meeting.id), existing: [replies[1].0, cloud, note], whisper: engine) { cue, progress in
+    for row in [replies[1].0, cloud, note] { try db.catalog.save(row, in: meeting.id) }
+    try await OfflineCaptions.fill(meeting.id, library: db, whisper: engine) { cue, progress in
         if let cue { added.append(cue) }
         last = progress
     }
     precondition(last == 1 && added.count == 1 && added[0].id == lost.id)
     precondition(added[0].text.localizedCaseInsensitiveContains("meeting"))
-    print("PASS local recovery skips silence, existing cues and partially covered audio")
+    try db.catalog.save(added[0], in: meeting.id)
+    let unavailable = Whisper(binary: folder.appending(path: "missing-worker"), model: engine.model)
+    try await OfflineCaptions.fill(meeting.id, library: db, whisper: unavailable) { cue, _ in
+        precondition(cue == nil)
+    }
+    print("PASS local repair skips covered audio and avoids loading Whisper for silence")
 }
 
 @main
