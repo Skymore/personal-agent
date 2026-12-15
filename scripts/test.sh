@@ -25,11 +25,17 @@ fi
 swift build -c "$config"
 (cd cloud && go test ./...)
 if [[ -x .build/speech/agent-speech && -f .build/ggml-tiny.bin ]]; then
-  say -v Alex -o .build/test-speech.aiff 'Good morning everyone. The meeting will start at ten tomorrow.'
-  afconvert -f WAVE -d LEI16@16000 -c 1 .build/test-speech.aiff .build/test-speech.wav
+  # Debug and optimized checks can prepare the same synthetic samples concurrently.
+  samples=$(mktemp -d .build/samples.XXXXXX)
+  trap 'rm -rf "$samples"' EXIT
+  make_sample() {
+    say -v Alex -o "$samples/$1.aiff" "$2"
+    afconvert -f WAVE -d LEI16@16000 -c 1 "$samples/$1.aiff" "$samples/$1.wav"
+    mv "$samples/$1.wav" ".build/$1.wav"
+  }
+  make_sample test-speech 'Good morning everyone. The meeting will start at ten tomorrow.'
   if [[ " $* " == *" --hour "* || "${1:-}" == --realtime ]]; then
-    say -v Alex -o .build/test-system.aiff 'The budget for the project is ready for review.'
-    afconvert -f WAVE -d LEI16@16000 -c 1 .build/test-system.aiff .build/test-system.wav
+    make_sample test-system 'The budget for the project is ready for review.'
   fi
 fi
 swiftc "${flags[@]}" -target "$(uname -m)-apple-macosx15.0" -parse-as-library Sources/PersonalAgent/{Meeting,MediaStorage,Recall,CalendarLink,Reports,Catalog,Audio,MP3,Playback,Whisper,TextProvider,AWS,Video,Store,Windows}.swift \
