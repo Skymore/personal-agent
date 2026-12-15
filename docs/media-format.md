@@ -18,7 +18,7 @@
 
 ## SQLite
 
-根目录的 `Meetings.sqlite` 采用 WAL。会议元数据与逐句数据分开写入，逐字稿按会议、起点排序。Swift Codable 的 Date 使用 2001-01-01 00:00:00 UTC 以来的秒数。字幕 ID 仅在单场会议内唯一。无 track 的 cue 表示笔记或重点标记。云端字幕使用 <识别流 UUID>-<序号> 作为 ID。speaker 是服务返回的编号，speakerName 是可选的人工姓名，编号仅在本次识别流内有效。全文检索通过触发器更新。日报按本地日期存储，每个项目引用来源会议 UUID。历史问答保存在 answers 表，payload 包含 id、created、question、text 和按序排列的 sources。每个来源用会议 UUID（meeting）和字幕 ID（cue）定位。删除来源会议时 SQLite 触发器会删除相关问答。
+根目录的 `Meetings.sqlite` 采用 WAL。会议元数据与逐句数据分开写入，逐字稿按会议、起点排序。Swift Codable 的 Date 使用 2001-01-01 00:00:00 UTC 以来的秒数。字幕 ID 仅在单场会议内唯一。无 track 的 cue 表示笔记或重点标记。云端字幕使用 <识别流 UUID>-<序号> 作为 ID。speaker 是服务返回的编号，speakerName 是可选的人工姓名，编号仅在本次识别流内有效。全文检索通过触发器更新。日报按本地日期存储，每个项目引用来源会议 UUID。历史问答保存在 answers 表，payload 包含 id、created、question、text 和按序排列的 sources。每个来源用会议 UUID（meeting）和字幕 ID（cue）定位。删除来源会议时 SQLite 触发器会删除相关问答和引用它的日报。
 
 ## 本地识别
 

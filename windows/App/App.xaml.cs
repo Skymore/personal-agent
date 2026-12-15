@@ -130,6 +130,7 @@ sealed partial class MainWindow : Window
         timer.Tick += (_, _) => Refresh();
         AppWindow.Closing += async (_, e) =>
         {
+            if (deleting) { e.Cancel = true; return; }
             if (active == null && !stopping && draining.Count == 0) return;
             e.Cancel = true;
             quitting = true;
@@ -203,6 +204,7 @@ sealed partial class MainWindow : Window
         export.IsEnabled = !exporting && ready;
         repair.Visibility = running || Selected == null ? Visibility.Collapsed : Visibility.Visible;
         bool translating = ready && translations.ContainsKey(Selected!.Id);
+        discard.IsEnabled = !running && !stopping && minutes.IsEnabled && !exporting && !translating;
         repair.Content = repairing != null ? "停止补全" : translating ? "停止翻译" : "本地补全字幕";
         repair.IsEnabled = repairing != null || translating || (minutes.IsEnabled && !exporting);
         transport.Visibility = !running && Selected != null ? Visibility.Visible : Visibility.Collapsed;

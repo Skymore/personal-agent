@@ -148,6 +148,18 @@ public sealed partial class Library : IDisposable
         return rows;
     }
 
+    public void Discard(string id, Action<string> recycle)
+    {
+        if (!Guid.TryParseExact(id, "D", out _)) throw new ArgumentException("无效的会议编号。");
+        using var transaction = db.BeginTransaction();
+        using var cmd = Command("DELETE FROM meetings WHERE id=$p0", id);
+        cmd.Transaction = transaction;
+        if (cmd.ExecuteNonQuery() == 0) return;
+        var folder = Folder(id);
+        if (Directory.Exists(folder)) recycle(folder);
+        transaction.Commit();
+    }
+
     public void RemoveEmpty(string id)
     {
         using var cmd = Command("DELETE FROM meetings WHERE id=$p0 AND NOT EXISTS(SELECT 1 FROM cues WHERE meeting=$p0)", id);

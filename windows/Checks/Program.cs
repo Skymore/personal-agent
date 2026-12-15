@@ -247,6 +247,28 @@ try
     Check(read.Meetings("Morgan").Single().Id == other.Id && read.Meetings("Reviewed").Single().Id == other.Id &&
           read.Meetings("Draft").Count == 0, "corrected search index");
     Console.WriteLine("PASS scoped speaker edits, asynchronous translation and reindexing");
+    var preservedReport = new DailyReport(DailyReport.Key(date.AddDays(-1)), report.Created,
+        [new ProjectDay("other", [meeting.Id], "另一场")]);
+    library.Save(preservedReport);
+    library.Save(entry);
+    var separate = SavedAnswer.New("保留", "回答", found.Where(e => e.Record.Id == meeting.Id));
+    library.Save(separate);
+    try
+    {
+        library.Discard(other.Id, _ => throw new IOException("mock recycle failure"));
+        throw new Exception("expected recycle failure");
+    }
+    catch (IOException) { }
+    Check(read.Report(date) != null && read.Answers().Count == 2 && read.Meetings("Reviewed").Count == 1,
+        "failed recycle rolls back deletion");
+    var trash = Path.Combine(root, "mock-trash");
+    library.Discard(other.Id, source => Directory.Move(source, trash));
+    Check(Directory.Exists(trash) && read.Get(other.Id) == null && read.Transcript(other.Id).Count == 0 &&
+          read.Meetings("Reviewed").Count == 0 && read.Meetings("SQLite").Single().Id == meeting.Id,
+        "discard removes transcript and FTS");
+    Check(read.Answers().Single().Id == separate.Id && read.Report(date) == null &&
+          read.Report(date.AddDays(-1))?.Markdown == preservedReport.Markdown, "only dependent reports and answers removed");
+    Console.WriteLine("PASS recycle rollback and scoped removal of transcripts, search hits, reports and answers");
     Cue[] rows = [
         new("b", 5, 5, null, "重点"),
         new("c", 3601.456, 3601.9996, "system", "讨论 Swift", Translation: "Discuss Swift", SpeakerName: "Taylor")

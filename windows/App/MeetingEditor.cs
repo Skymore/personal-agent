@@ -8,6 +8,7 @@ sealed partial class MainWindow
 {
     readonly TextBlock details = new() { Opacity = .72, TextWrapping = TextWrapping.Wrap, MaxLines = 2 };
     readonly Button edit = new() { Content = "编辑" };
+    Button more = null!;
 
     Grid MeetingHeader()
     {
@@ -25,6 +26,8 @@ sealed partial class MainWindow
         actions.Children.Add(repair);
         edit.Click += async (_, _) => await EditMeeting();
         actions.Children.Add(edit);
+        more = MeetingActions();
+        actions.Children.Add(more);
         header.Children.Add(actions);
         return header;
     }
@@ -32,6 +35,7 @@ sealed partial class MainWindow
     void UpdateHeader()
     {
         title.Text = Selected?.Title ?? "个人会议助手";
+        more.IsEnabled = Selected != null;
         edit.IsEnabled = Selected != null && Selected.Id != active?.Id;
         details.Text = Selected is { } meeting
             ? $"{meeting.LocalDate:g} · {(meeting.Project.Length > 0 ? meeting.Project : "未分类")}" +

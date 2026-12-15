@@ -27,3 +27,11 @@ CREATE TRIGGER IF NOT EXISTS meeting_remove_answers AFTER DELETE ON meetings BEG
     WHERE json_extract(value, '$.meeting')=old.id
   );
 END;
+-- A report may quote a deleted transcript even after its source link disappears.
+CREATE TRIGGER IF NOT EXISTS meeting_remove_reports AFTER DELETE ON meetings BEGIN
+  DELETE FROM reports WHERE EXISTS (
+    SELECT 1 FROM json_each(reports.payload, '$.projects') AS project,
+                  json_each(project.value, '$.meetings') AS source
+    WHERE source.value=old.id
+  );
+END;
