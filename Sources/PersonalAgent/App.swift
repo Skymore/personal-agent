@@ -169,10 +169,18 @@ struct LibraryView: View {
         }
     }
 
+    private func showMeeting(_ id: UUID) {
+        category = "all"
+        query = ""
+        term = ""
+        hits = [:]
+        store.selected = id
+    }
+
     var body: some View {
         NavigationSplitView { sidebar } content: { records } detail: { detail }
         .onChange(of: store.liveID) {
-            if store.liveID != nil { category = "all"; query = "" }
+            if let id = store.liveID { showMeeting(id) }
         }
         .task(id: query + "-" + String(store.transcriptRevision)) {
             let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -220,11 +228,7 @@ struct LibraryView: View {
         }
         .sheet(isPresented: $recall) {
             RecallView(meetings: store.meetings.filter { $0.id != store.liveID }) { source in
-                category = "all"
-                term = ""
-                query = ""
-                hits = [:]
-                store.selected = source.meetingID
+                showMeeting(source.meetingID)
                 store.focusCue = source.cue.id
                 recall = false
                 store.play(at: source.cue.time)
@@ -232,11 +236,7 @@ struct LibraryView: View {
         }
         .sheet(isPresented: $daily) {
             ReportView(store: store) { id in
-                category = "all"
-                term = ""
-                query = ""
-                hits = [:]
-                store.selected = id
+                showMeeting(id)
                 daily = false
             }
         }
@@ -386,23 +386,38 @@ struct LibraryView: View {
     var controls: some View {
         VStack {
             HStack {
-                Text(clock(store.elapsed)).monospacedDigit().foregroundStyle(.red)
+                if let live = store.liveID, store.selected != live {
+                    Button { showMeeting(live) } label: { Image(systemName: "arrow.uturn.backward") }
+                        .help("返回正在录制的会议").accessibilityLabel("返回正在录制的会议")
+                }
+                Text(clock(store.elapsed)).monospacedDigit().foregroundStyle(store.paused ? Color.orange : .red)
                 Button(store.paused ? "继续" : "暂停") { store.pause() }
+                    .disabled(store.busy || store.videoBusy)
                 Button { store.mic() } label: { Image(systemName: store.muted ? "mic.slash" : "mic") }
+                    .help(store.muted ? "打开麦克风" : "关闭麦克风")
+                    .accessibilityLabel(store.muted ? "打开麦克风" : "关闭麦克风")
                 Button { store.toggleVideo() } label: {
                     Image(systemName: store.videoSource == nil ? "video" : "video.fill")
-                }.disabled(store.paused || store.videoBusy)
+                }.disabled(store.paused || store.videoBusy || store.busy)
+                    .help(store.videoSource == nil ? "选择录屏范围" : "停止录屏")
+                    .accessibilityLabel(store.videoSource == nil ? "选择录屏范围" : "停止录屏")
                 Button { store.mark() } label: { Image(systemName: "bookmark") }
+                    .help("在当前录制中标记重点").accessibilityLabel("标记重点")
                 Toggle("字幕", isOn: $store.captionVisible).toggleStyle(.switch)
                 Spacer()
             }
-            TextField("输入笔记，回车保存", text: $store.note)
+            TextField("输入笔记，回车保存到当前录制", text: $store.note)
                 .focused($noteFocused)
                 .onChange(of: store.focusNote, initial: true) {
-                    if store.focusNote { noteFocused = true; store.focusNote = false }
+                    if store.focusNote, let live = store.liveID {
+                        showMeeting(live)
+                        noteFocused = true
+                        store.focusNote = false
+                    }
                 }
                 .onSubmit {
-                    if !store.note.isEmpty { store.mark(store.note); store.note = "" }
+                    let value = store.note.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !value.isEmpty { store.mark(value); store.note = "" }
                 }
         }.padding().background(.bar)
     }
