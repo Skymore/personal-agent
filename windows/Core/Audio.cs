@@ -53,6 +53,7 @@ public sealed record SpeechChunk(string Id, string Track, long Frame, short[] Sa
 public sealed class AudioSession(string directory, Action<SpeechChunk> caption)
 {
     public const int Rate = 16000;
+    const int IdleFrames = Rate * 3 / 2;
     readonly Dictionary<string, Segment> segments = new()
     {
         ["mic"] = new Segment(), ["system"] = new Segment()
@@ -87,8 +88,18 @@ public sealed class AudioSession(string directory, Action<SpeechChunk> caption)
     public int? Level(string track, long frame)
     {
         var segment = segments[track];
-        if (segment.LastInput is not long last || frame - last >= Rate * 1.5) return null;
+        if (segment.LastInput is not long last || frame - last >= IdleFrames) return null;
         return (int)Math.Ceiling(segment.Decayed(frame));
+    }
+
+    // WASAPI loopback may not deliver another buffer after the last spoken word.
+    public bool FlushIdle(string track, long frame)
+    {
+        var segment = segments[track];
+        if (segment.LastInput is not long last || frame - last < IdleFrames) return false;
+        segment.ResetInput();
+        Flush(track);
+        return true;
     }
 
     // A WASAPI callback can still contain samples from before resume or unmute.

@@ -24,6 +24,7 @@ sealed class Capture : IDisposable
     readonly StreamingTrack? microphoneStream;
     readonly StreamingTrack? systemStream;
     readonly Stopwatch clock = new();
+    readonly System.Threading.Timer idleTimer;
     readonly object gate = new();
     bool closed;
     long Frame => (long)(clock.Elapsed.TotalSeconds * AudioSession.Rate);
@@ -55,6 +56,20 @@ sealed class Capture : IDisposable
         session = new AudioSession(directory, caption);
         Connect(mic, "mic", failure);
         Connect(system, "system", failure);
+        idleTimer = new System.Threading.Timer(_ =>
+        {
+            try
+            {
+                lock (gate)
+                {
+                    if (closed) return;
+                    long now = Frame;
+                    if (session.FlushIdle("mic", now)) microphoneStream?.Close();
+                    if (session.FlushIdle("system", now)) systemStream?.Close();
+                }
+            }
+            catch (Exception ex) { failure(ex.Message); }
+        });
     }
 
     void Connect(WasapiCapture source, string track, Action<string> failure)
@@ -99,6 +114,7 @@ sealed class Capture : IDisposable
         clock.Start();
         system.StartRecording();
         mic.StartRecording();
+        idleTimer.Change(1500, 250);
     }
 
     public void Pause()
@@ -126,6 +142,7 @@ sealed class Capture : IDisposable
         {
             if (closed) return;
             closed = true;
+            idleTimer.Dispose();
             clock.Stop();
         }
         try { mic.Dispose(); device?.Dispose(); system.Dispose(); }

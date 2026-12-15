@@ -49,3 +49,41 @@ func packetTimingChecks() throws {
     }
     print("PASS short dropouts, packet overlap, jitter, WAV boundary and matching Transcribe PCM")
 }
+
+func idlePacketChecks() throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let meeting = Meeting()
+    try db.save(meeting)
+    var closed: [Track] = []
+    var finals: [AudioChunk] = []
+    let writer = SegmentWriter(folder: db.folder(meeting.id)) { if $0.final { finals.append($0) } }
+    func tick(_ time: Double) throws {
+        for track in writer.idleTracks(at: time) {
+            closed.append(track)
+            try writer.flush(track)
+        }
+    }
+    let packet = [Int16](repeating: 4096, count: 1600)
+    try writer.append(packet, to: .system, at: 0)
+    for i in 0..<60 {
+        let time = Double(i) / 10
+        try writer.append(packet, to: .mic, at: time)
+        try tick(time)
+        if i == 15 { precondition(finals.isEmpty && closed.isEmpty) }
+        if i == 16 {
+            precondition(closed == [.system] && finals.count == 1)
+            let saved = try finals[0].clip.read()
+            precondition(saved.samples == packet && saved.end == 0.1)
+        }
+        if i == 30 { try writer.append(packet, to: .system, at: time) }
+    }
+    precondition(closed == [.system, .system])
+    precondition(finals.map { $0.clip.time } == [0, 3, 0] && finals.last?.end == 6)
+    // A track ending exactly at a full segment still needs to close its cloud pipe once.
+    try tick(7.5)
+    try tick(10)
+    try writer.flushAll()
+    precondition(closed == [.system, .system, .mic] && finals.count == 3)
+    print("PASS idle input finalizes short audio without a new packet and leaves the other track continuous")
+}

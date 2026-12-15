@@ -109,6 +109,15 @@ final class SegmentWriter {
         starts[track] = nil
     }
 
+    // A loopback device can stop delivering packets entirely while the output is silent.
+    func idleTracks(at time: Double) -> [Track] {
+        Track.allCases.filter { track in
+            guard let start = starts[track] else { return false }
+            let end = start + (buffers[track]?.count ?? 0)
+            return time - Double(end) / 16000 >= AudioMeters.idleInterval
+        }
+    }
+
     func flushAll() throws {
         for track in Track.allCases { try flush(track) }
     }
@@ -151,6 +160,8 @@ enum InputLevel: Equatable {
 }
 
 final class AudioMeters {
+    static let idleInterval = 1.5
+
     private struct Peak {
         let time: Double
         let level: Double
@@ -176,7 +187,7 @@ final class AudioMeters {
     func reading(_ track: Track, at now: Double, paused: Bool, muted: Bool) -> InputLevel {
         if paused { return .paused }
         if muted && track == .mic { return .muted }
-        guard let peak = peaks.withLock({ $0[track] }), now - peak.time < 1.5 else { return .waiting }
+        guard let peak = peaks.withLock({ $0[track] }), now - peak.time < Self.idleInterval else { return .waiting }
         return .signal(Int(ceil(peak.decayed(at: now))))
     }
 }
@@ -187,6 +198,7 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private let writer: SegmentWriter
     private let streams: [Track: SpeechStream]
     private var stream: SCStream?
+    private var idleTimer: DispatchSourceTimer?
     private var converters: [Track: AVAudioConverter] = [:]
     private let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false)!
     private let timeline = OSAllocatedUnfairLock(initialState: Timeline(now: 0))
@@ -228,6 +240,14 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             timeline.withLock { $0 = Timeline(now: CaptureClock.now) }
             accepting = true
         }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + AudioMeters.idleInterval, repeating: .milliseconds(250), leeway: .milliseconds(25))
+        timer.setEventHandler { [weak self] in
+            guard let self, self.accepting else { return }
+            self.flushOnQueue(self.writer.idleTracks(at: self.elapsed))
+        }
+        idleTimer = timer
+        timer.resume()
     }
 
     func togglePause(at time: Double) {
@@ -242,22 +262,26 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
 
     // Keep disk writes behind in-flight samples and off the UI thread.
     private func flush(_ tracks: [Track]) {
-        queue.async { [self] in
-            do {
-                for track in tracks {
-                    meters.reset(track)
-                    streams[track]?.close()
-                    converters[track] = nil
-                    try writer.flush(track)
-                }
-            } catch {
-                accepting = false
-                failure(error)
+        queue.async { [self] in flushOnQueue(tracks) }
+    }
+
+    private func flushOnQueue(_ tracks: [Track]) {
+        do {
+            for track in tracks {
+                meters.reset(track)
+                streams[track]?.close()
+                converters[track] = nil
+                try writer.flush(track)
             }
+        } catch {
+            accepting = false
+            failure(error)
         }
     }
 
     func stop(at time: Double) async throws -> Double {
+        idleTimer?.cancel()
+        idleTimer = nil
         let duration = timeline.withLock { $0.elapsed(time) }
         queue.sync {
             accepting = false

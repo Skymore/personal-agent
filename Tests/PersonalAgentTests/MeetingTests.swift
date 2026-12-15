@@ -293,6 +293,7 @@ struct Checks {
         pauseAndResume()
         try convertCaptureBuffers()
         try packetTimingChecks()
+        try idlePacketChecks()
         searchAndSubtitles()
         transcriptTimelineChecks()
         captionLayoutChecks()

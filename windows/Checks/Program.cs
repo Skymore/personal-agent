@@ -235,6 +235,33 @@ try
     var sent = new List<short>();
     var speech = Enumerable.Repeat(.25f, 9600).ToArray();
     var speechBytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(speech.AsSpan()).ToArray();
+    var idleFolder = Directory.CreateDirectory(Path.Combine(root, "idle")).FullName;
+    var idleChunks = new List<SpeechChunk>();
+    var idle = new AudioSession(idleFolder, chunk => { if (chunk.Final) idleChunks.Add(chunk); });
+    void IdlePacket(string track, long end) => idle.Capture(track, deviceFormat, speechBytes, speechBytes.Length, end, null);
+    IdlePacket("system", 1600);
+    for (int i = 1; i <= 60; i++)
+    {
+        long now = i * 1600;
+        IdlePacket("mic", now);
+        if (i == 31) IdlePacket("system", now);
+        Check(!idle.FlushIdle("mic", now), "continuous track must stay open");
+        Check(idle.FlushIdle("system", now) == (i is 16 or 46), "idle track closes exactly once per gap");
+        if (i == 16)
+        {
+            var saved = idleChunks.Single();
+            Check(saved.Track == "system" && saved.Frame + saved.Read().Length == 1600, "short clip saved without new input");
+        }
+    }
+    Check(idle.FlushIdle("mic", 120000) && !idle.FlushIdle("mic", 140000), "final mic stream closes once");
+    idle.Finish();
+    var quietSystem = AudioPart.Scan(idleFolder).Where(p => p.Track == "system").OrderBy(p => p.Frame).ToArray();
+    var continuous = idleChunks.Single(c => c.Track == "mic");
+    // WDL holds 16 frames for filtering at the start of each independent capture.
+    Check(quietSystem.Length == 2 && quietSystem[0].End == 1600 && quietSystem[1].Frame == 48016 &&
+        quietSystem[1].End == 49600 && continuous.Frame == 16 && continuous.Frame + continuous.Read().Length == 96000,
+        "idle stream leaves a gap and preserves the other track");
+    Console.WriteLine("PASS idle input saves short audio without waiting for another WASAPI callback");
     long firstFrame = -1;
     for (int i = 0; i < 75; i++)
     {
