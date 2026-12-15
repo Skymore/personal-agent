@@ -203,16 +203,25 @@ final class Catalog {
         return hits
     }
 
-    private func visitMatches(_ text: String, _ visit: (UUID, OpaquePointer) throws -> Void) throws {
+    func matchPositions(_ text: String, _ visit: (UUID, String, Double) -> Void) throws {
+        try visitMatches(text, positionsOnly: true) { id, row in
+            visit(id, row.string(1), sqlite3_column_double(row, 2))
+        }
+    }
+
+    private func visitMatches(_ text: String, positionsOnly: Bool = false,
+                              _ visit: (UUID, OpaquePointer) throws -> Void) throws {
         let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return }
         // Trigrams require at least three characters. Short Chinese searches use literal matching.
         let indexed = term.unicodeScalars.count >= 3
-        let sql = indexed
-            ? "SELECT meeting,id,payload FROM transcripts JOIN cues ON cues.rowid=transcripts.rowid WHERE transcripts MATCH ?"
-            : "SELECT meeting,id,payload FROM cues WHERE instr(lower(body),lower(?))>0"
+        let column = positionsOnly ? "start" : "payload"
+        let rows = indexed
+            ? "FROM transcripts JOIN cues ON cues.rowid=transcripts.rowid WHERE transcripts MATCH ?"
+            : "FROM cues WHERE instr(lower(body),lower(?))>0"
+        let order = positionsOnly ? "" : " ORDER BY meeting,start,cues.rowid"
         let literal = indexed ? "\"" + term.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : term
-        _ = try query(sql + " ORDER BY meeting,start,cues.rowid", [literal]) {
+        _ = try query("SELECT meeting,id,\(column) \(rows)\(order)", [literal]) {
             try Task.checkCancellation()
             try visit(UUID(uuidString: $0.string(0))!, $0)
         }

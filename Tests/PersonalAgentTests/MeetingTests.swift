@@ -327,7 +327,10 @@ struct Checks {
         try await interruptedWhisper()
         try await repairWithDamagedWAV()
         try await whisperSample()
-        if CommandLine.arguments.contains("--hour") { try await hourOfAudio() }
+        if CommandLine.arguments.contains("--hour") {
+            try await hourOfAudio()
+            try await largeLibraryChecks()
+        }
     }
 }
 

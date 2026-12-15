@@ -130,7 +130,11 @@ func recallChecks() async throws {
     let spread = try await Recall.retrieve("SQLite", meetings: [one, two], root: root)
     precondition(spread.count == 20 && spread.prefix(2).map(\.meetingID) == [two.id, one.id])
     precondition(spread[2].cue.id == "many-0")
+    try store.save(Cue(id: "many-29", time: 59, end: 60, track: .mic, text: "SQLite", translation: "budget"), in: two.id)
+    let multi = try await Recall.retrieve("SQLite budget", meetings: [one, two], root: root)
+    precondition(multi.count == 20 && multi.first?.cue.id == "many-29" && multi.first?.cue.translation == "budget")
     print("PASS balanced cross-meeting recall under 30 repeated matches")
+    print("PASS late multi-keyword translated quote ranked before limiting to 20 sources")
     let combined = SavedAnswer(question: question, text: "结论 [1][2]", evidence: hits)
     let single = SavedAnswer(question: "数据库", text: "决定 [1]", evidence: chinese)
     try store.save(combined)
@@ -297,4 +301,34 @@ func transcriptSelectionChecks() async throws {
     store.selected = nil
     precondition(store.meetings.allSatisfy { $0.cues.isEmpty } && !store.readingTranscript)
     print("PASS cancellable transcript selection, concurrent translation and in-place edit")
+}
+
+func largeLibraryChecks() async throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    for index in 0..<10 {
+        let record = Meeting(created: Date(timeIntervalSince1970: Double(index)), finished: true)
+        try db.save(record)
+        for i in 0..<2000 {
+            let cue = Cue(id: "row-\(i)", time: Double(i), end: Double(i+1), track: .system,
+                          text: "今天的会议主要讨论下周的计划和预算安排。\(i)",
+                          translation: "We discussed next week's plans and budget.")
+            try db.catalog.save(cue, in: record.id)
+        }
+    }
+    let meetings = try db.load()
+    for term in ["的", "预算安排"] {
+        let start = Date()
+        let hits = try await Catalog.matches(term, root: db.root)
+        precondition(hits.count == 10 && hits.values.allSatisfy {
+            $0.first.id == "row-0" && $0.ids.count == 2000 && $0.ids.last == "row-1999"
+        })
+        print("20k search \(term.count) chars: \(Int(-start.timeIntervalSinceNow * 1000)) ms")
+    }
+    let start = Date()
+    let sources = try await Recall.retrieve("budget plans", meetings: meetings, root: db.root)
+    precondition(sources.count == 20 && sources.prefix(10).map(\.meetingID) == meetings.map(\.id))
+    precondition(sources.prefix(10).allSatisfy { $0.cue.id == "row-0" })
+    precondition(sources.suffix(10).allSatisfy { $0.cue.id == "row-1" })
+    print("PASS 20k matches across 10 meetings, two-term recall in \(Int(-start.timeIntervalSinceNow * 1000)) ms")
 }

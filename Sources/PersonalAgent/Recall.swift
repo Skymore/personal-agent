@@ -38,41 +38,46 @@ enum Recall {
         let catalog = try Catalog(reading: root)
         let byID = Dictionary(uniqueKeysWithValues: meetings.map { ($0.id, $0) })
         let keywords = terms(question)
-        var hits: [String: (source: Evidence, score: Int)] = [:]
+        var hits: [UUID: [String: (time: Double, score: Int)]] = [:]
         for keyword in keywords {
             try Task.checkCancellation()
-            for hit in try catalog.search(keyword) {
-                guard let meeting = byID[hit.meeting] else { continue }
-                let row = Evidence(meetingID: hit.meeting, title: meeting.title, project: meeting.project,
-                                   date: meeting.created, cue: hit.cue)
-                hits[row.id, default: (row, 0)].score += 2
+            try catalog.matchPositions(keyword) { id, key, time in
+                guard byID[id] != nil else { return }
+                hits[id, default: [:]][key, default: (time, 0)].score += 2
             }
         }
 
         // For equally relevant matches, include one quote per meeting before a second quote.
-        var ranked: [(source: Evidence, score: Int, round: Int)] = []
-        for (id, rows) in Dictionary(grouping: hits.values, by: { $0.source.meetingID }) {
+        var ranked: [(meeting: Meeting, key: String, score: Int, round: Int)] = []
+        for (id, rows) in hits {
             try Task.checkCancellation()
             guard let meeting = byID[id] else { continue }
             let weight = keywords.filter { meeting.matchesMetadata($0) }.count
             let sorted = rows.sorted { a, b in
-                if a.score != b.score { return a.score > b.score }
-                if a.source.cue.time != b.source.cue.time { return a.source.cue.time < b.source.cue.time }
-                return a.source.cue.id < b.source.cue.id
+                if a.value.score != b.value.score { return a.value.score > b.value.score }
+                if a.value.time != b.value.time { return a.value.time < b.value.time }
+                return a.key < b.key
             }
             var rounds: [Int: Int] = [:]
-            for hit in sorted.prefix(20) {
-                ranked.append((hit.source, hit.score + weight, rounds[hit.score, default: 0]))
-                rounds[hit.score, default: 0] += 1
+            for (key, value) in sorted.prefix(20) {
+                ranked.append((meeting, key, value.score + weight, rounds[value.score, default: 0]))
+                rounds[value.score, default: 0] += 1
             }
         }
         ranked.sort { a, b in
             if a.score != b.score { return a.score > b.score }
             if a.round != b.round { return a.round < b.round }
-            if a.source.date != b.source.date { return a.source.date > b.source.date }
-            return a.source.id < b.source.id
+            if a.meeting.created != b.meeting.created { return a.meeting.created > b.meeting.created }
+            return a.meeting.id.uuidString < b.meeting.id.uuidString
         }
-        return ranked.prefix(20).map { $0.source }
+        // Only decode the quotes that can appear in the review sheet.
+        return try ranked.prefix(20).compactMap { match in
+            try Task.checkCancellation()
+            let meeting = match.meeting
+            guard let cue = try catalog.cue(match.key, in: meeting.id) else { return nil }
+            return Evidence(meetingID: meeting.id, title: meeting.title, project: meeting.project,
+                            date: meeting.created, cue: cue)
+        }
     }
 
     static func prompt(question: String, sources: [Evidence]) -> String {
