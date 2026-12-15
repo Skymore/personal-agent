@@ -59,7 +59,9 @@ sealed class Capture : IDisposable
 
     void Connect(WasapiCapture source, string track, Action<string> failure)
     {
-        var converter = new Resampler(source.WaveFormat);
+        var format = source.WaveFormat;
+        var stream = track == "mic" ? microphoneStream : systemStream;
+        Action<short[], long>? send = stream == null ? null : stream.Append;
         source.DataAvailable += (_, data) =>
         {
             var end = Frame;
@@ -67,12 +69,7 @@ sealed class Capture : IDisposable
             {
                 lock (gate)
                 {
-                    if (closed || session.Paused || (track == "mic" && session.Muted)) return;
-                    var samples = converter.Convert(data.Buffer, data.BytesRecorded);
-                    long start = end - samples.Length;
-                    session.Append(track, samples, start);
-                    var stream = track == "mic" ? microphoneStream : systemStream;
-                    stream?.Append(samples, Math.Max(0, session.Position(start)));
+                    if (!closed) session.Capture(track, format, data.Buffer, data.BytesRecorded, end, send);
                 }
             }
             catch (Exception ex) { failure(ex.Message); }
@@ -104,7 +101,7 @@ sealed class Capture : IDisposable
     {
         lock (gate)
         {
-            session.ToggleMic();
+            session.ToggleMic(Frame);
             microphoneStream?.Close();
         }
     }

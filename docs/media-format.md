@@ -6,6 +6,8 @@
 
 macOS 根据 ScreenCaptureKit 的 [synchronizationClock](https://developer.apple.com/documentation/screencapturekit/scstream/synchronizationclock) 将音频和画面的采样时间戳转换到同一台机器的 Core Media 主时钟。恢复录制或重新开麦时，丢弃起点早于恢复时刻的旧缓冲。音频和录屏使用同一暂停或结束时刻。
 
+Windows 用 WASAPI 回调时的单调时钟和输入帧数估算缓冲起点。恢复或重新开麦时重建对应采样率转换器，丢弃估算起点早于恢复时刻的整个缓冲。写盘与云端识别使用同一批有效样本。
+
 每场会议使用独立的 UUID 目录。原始媒体文件名携带时间位置，异常退出时可以扫描已完成的文件。
 
 | 文件 | 格式 | 起点 |

@@ -68,6 +68,23 @@ public sealed class AudioSession(string directory, Action<SpeechChunk> caption)
         internal readonly List<short> Samples = new(Rate * 6);
         internal long Start;
         internal int Preview;
+        internal long ActiveSince;
+        internal Resampler? Converter;
+    }
+
+    // A WASAPI callback can still contain samples from before resume or unmute.
+    public void Capture(string track, WaveFormat format, byte[] data, int count, long end, Action<short[], long>? send)
+    {
+        if (Paused || (track == "mic" && Muted)) return;
+        var segment = segments[track];
+        long frames = (long)Math.Ceiling(count / format.BlockAlign * (double)Rate / format.SampleRate);
+        if (end - frames < segment.ActiveSince) return;
+        segment.Converter ??= new Resampler(format);
+        var samples = segment.Converter.Convert(data, count);
+        if (samples.Length == 0) return;
+        long start = end - samples.Length;
+        Append(track, samples, start);
+        send?.Invoke(samples, Position(start));
     }
 
     // All frame offsets are monotonic from the session start, including paused time.
@@ -95,13 +112,25 @@ public sealed class AudioSession(string directory, Action<SpeechChunk> caption)
 
     public void TogglePause(long frame)
     {
-        if (pausedAt.HasValue) { offset += frame - pausedAt.Value; pausedAt = null; }
-        else { pausedAt = frame; Finish(); }
+        if (pausedAt.HasValue)
+        {
+            offset += frame - pausedAt.Value;
+            pausedAt = null;
+            foreach (var segment in segments.Values) segment.ActiveSince = frame;
+        }
+        else
+        {
+            pausedAt = frame;
+            foreach (var segment in segments.Values) segment.Converter = null;
+            Finish();
+        }
     }
 
-    public void ToggleMic()
+    public void ToggleMic(long frame)
     {
         Muted = !Muted;
+        if (!Muted) segments["mic"].ActiveSince = frame;
+        segments["mic"].Converter = null;
         Flush("mic");
     }
 

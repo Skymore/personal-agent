@@ -135,13 +135,49 @@ try
         Console.WriteLine("PASS 1h C# dual-track mix, 1200 segments, full PCM markers and random seeks");
         return;
     }
+    var boundaryFolder = Directory.CreateDirectory(Path.Combine(root, "boundary")).FullName;
+    var accepted = new List<(long At, short[] Pcm)>();
+    var segments = new List<SpeechChunk>();
+    var boundary = new AudioSession(boundaryFolder, segments.Add);
+    var deviceFormat = NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(48000, 2);
+    void Packet(string track, long end, float value)
+    {
+        var stereo = Enumerable.Repeat(value, 9600).ToArray();
+        var bytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(stereo.AsSpan()).ToArray();
+        boundary.Capture(track, deviceFormat, bytes, bytes.Length, end, (pcm, at) => accepted.Add((at, pcm)));
+    }
+    Packet("mic", 1600, .25f);
+    boundary.ToggleMic(1600);
+    Packet("mic", 3200, -.5f);
+    Packet("system", 3200, .25f);
+    boundary.ToggleMic(4800);
+    Packet("mic", 5600, -.5f);
+    Packet("mic", 6400, .25f);
+    boundary.TogglePause(6400);
+    Packet("system", 8000, -.5f);
+    boundary.TogglePause(9600);
+    Packet("system", 10400, -.5f);
+    Packet("mic", 10400, -.5f);
+    Packet("system", 11200, .25f);
+    boundary.Finish();
+    Check(accepted.Count == 4 && segments.Count == 4, "exclude buffered mute and pause packets");
+    foreach (var chunk in segments)
+    {
+        var pcm = chunk.Read();
+        Check(pcm.Max() > 7000 && pcm.Min() > -1000 &&
+            accepted.Any(a => a.At == chunk.Frame && a.Pcm.AsSpan().SequenceEqual(pcm)),
+            "same accepted audio on disk and cloud pipe");
+    }
+    Check(accepted[2].At >= 4800 && accepted[3].At >= 6400 && accepted[3].At + accepted[3].Pcm.Length == 8000,
+        "active windows and paused offsets");
+    Console.WriteLine("PASS 48 kHz buffered packets excluded after resume and unmute on disk and cloud");
     var updates = new List<SpeechChunk>();
     var session = new AudioSession(folder, updates.Add);
     var system = Enumerable.Repeat((short)8192, 16000).ToArray();
     var mic = Enumerable.Repeat((short)4096, 16000).ToArray();
     for (int sec = 0; sec < 12; sec++)
     {
-        if (sec is 2 or 6) session.ToggleMic();
+        if (sec is 2 or 6) session.ToggleMic(sec * 16000);
         if (sec is 7 or 9) session.TogglePause(sec * 16000);
         session.Append("system", system, sec * 16000);
         session.Append("mic", mic, sec * 16000);
