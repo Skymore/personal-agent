@@ -51,11 +51,21 @@ struct Meeting: Identifiable, Codable {
     var finished = false
     var cues: [Cue] = []
     var summary = ""
+    var endedAt: Date?
+    var calendarLink: CalendarLink?
+    var defaultTitle: String { created.formatted(date: .abbreviated, time: .shortened) }
+
+    mutating func link(_ event: CalendarLink?) {
+        if title == defaultTitle || title == calendarLink?.title {
+            title = event?.title ?? defaultTitle
+        }
+        calendarLink = event
+    }
     var preview: String?
     var hasNotes = false
 
     private enum CodingKeys: String, CodingKey {
-        case id, created, title, project, duration, finished, cues, summary
+        case id, created, title, project, duration, finished, cues, summary, endedAt, calendarLink
     }
 
     mutating func upsert(_ cue: Cue) {
@@ -66,7 +76,7 @@ struct Meeting: Identifiable, Codable {
     }
 
     func matchesMetadata(_ query: String) -> Bool {
-        query.isEmpty || [title, project, summary].contains { $0.localizedCaseInsensitiveContains(query) }
+        query.isEmpty || ([title, project, summary, calendarLink?.title ?? ""] + (calendarLink?.attendees ?? [])).contains { $0.localizedCaseInsensitiveContains(query) }
     }
 
     func markdown() -> String {

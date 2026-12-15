@@ -65,6 +65,8 @@ struct Preferences: View {
     @AppStorage("opacity") var opacity = 0.82
     @AppStorage("size") var size = 20.0
     @AppStorage("language") var language = "auto"
+    @AppStorage("calendarEnabled") var calendarEnabled = false
+    @State private var calendarError = ""
 
     var body: some View {
         Form {
@@ -84,10 +86,25 @@ struct Preferences: View {
                 Text("屏幕共享可能显示浮窗。共享敏感内容前请用 ⌃⌥⌘H 隐藏窗口。")
                     .font(.callout).foregroundStyle(.secondary)
             }
+            Section("系统日历") {
+                Toggle("结束录音时关联唯一重叠的日程", isOn: Binding(
+                    get: { calendarEnabled && SystemCalendar.allowed },
+                    set: { enabled in
+                        calendarError = ""
+                        if !enabled { calendarEnabled = false; return }
+                        Task {
+                            do {
+                                calendarEnabled = try await SystemCalendar.request()
+                                if !calendarEnabled { calendarError = "请在系统设置中允许访问日历。" }
+                            } catch { calendarError = error.localizedDescription }
+                        }
+                    }))
+                if !calendarError.isEmpty { Text(calendarError).foregroundStyle(.orange) }
+            }
             Section("全局快捷键 · ⌃⌥⌘") {
                 Text("R 录音／停止　P 暂停／继续　M 麦克风\nV 录屏　B 标记重点　L 字幕　H 隐藏／恢复")
             }
-        }.formStyle(.grouped).frame(width: 440, height: 455)
+        }.formStyle(.grouped).frame(width: 460, height: 540)
             .onChange(of: noDock) { Windows.shared.update() }
             .onChange(of: clickThrough) { Windows.shared.update() }
     }
@@ -99,10 +116,8 @@ struct LibraryView: View {
     @State private var query = ""
     @State private var hits: [UUID: [Cue]] = [:]
     @State private var term = ""
-    @State private var editing = false
+    @State private var editing: Meeting?
     @State private var daily = false
-    @State private var title = ""
-    @State private var project = ""
 
     var results: [Meeting] {
         store.meetings.filter { meeting in
@@ -169,7 +184,7 @@ struct LibraryView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
                             Text(meeting.title).font(.title2.bold()).lineLimit(2)
-                            Button { title = meeting.title; project = meeting.project; editing = true } label: {
+                            Button { editing = meeting } label: {
                                 Image(systemName: "pencil")
                             }.buttonStyle(.plain)
                             Spacer()
@@ -186,6 +201,12 @@ struct LibraryView: View {
                         }
                         Text(meeting.created.formatted() + "   ·   " + (meeting.project.isEmpty ? "未分类" : meeting.project))
                             .foregroundStyle(.secondary)
+                        if let event = meeting.calendarLink {
+                            Label(event.title, systemImage: "calendar").font(.callout)
+                            if !event.attendees.isEmpty {
+                                Text(event.attendees.joined(separator: "、")).lineLimit(2).foregroundStyle(.secondary)
+                            }
+                        }
                         if meeting.id != store.liveID {
                             HStack {
                                 Button { store.play() } label: {
@@ -254,18 +275,8 @@ struct LibraryView: View {
             }
         }
         .sheet(isPresented: $store.picking) { VideoPicker(store: store) }
-        .sheet(isPresented: $editing) {
-            Form {
-                TextField("标题", text: $title)
-                TextField("项目", text: $project)
-                HStack {
-                    Button("取消") { editing = false }
-                    Button("保存") {
-                        if let id = store.selected { store.rename(id, title: title, project: project) }
-                        editing = false
-                    }.keyboardShortcut(.defaultAction)
-                }
-            }.padding(24).frame(width: 380)
+        .sheet(item: $editing) { meeting in
+            MeetingEditor(store: store, meeting: meeting)
         }
     }
 

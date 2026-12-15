@@ -107,6 +107,7 @@ struct Checks {
         try convertCaptureBuffers()
         searchAndSubtitles()
         try catalogChecks()
+        try calendarChecks()
         try await dailyReportChecks()
         try await interruptionAndMix()
         print("PASS timeline, search, subtitles, recovery, audio mix and M4A")

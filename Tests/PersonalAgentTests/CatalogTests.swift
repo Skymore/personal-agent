@@ -78,3 +78,29 @@ func dailyReportChecks() async throws {
     precondition(loaded == report)
     print("PASS local date, project grouping, source selection and daily report persistence")
 }
+
+func calendarChecks() throws {
+    let base = Date(timeIntervalSince1970: 10000)
+    func event(_ title: String, _ from: Double, _ to: Double) -> CalendarLink {
+        CalendarLink(id: title, title: title, start: base.addingTimeInterval(from), end: base.addingTimeInterval(to),
+                     attendees: ["Alex", "周明"])
+    }
+    let meeting = event("Team review", -20, 50)
+    let before = event("Earlier", -90, 0)
+    let after = event("Later", 60, 90)
+    var matches = CalendarLink.overlaps(start: base, end: base.addingTimeInterval(60), candidates: [before, meeting, after])
+    precondition(CalendarLink.automatic(matches) == meeting)
+    matches.append(event("Conflicting", 20, 60))
+    precondition(CalendarLink.automatic(matches) == nil && CalendarLink.automatic([]) == nil)
+    var record = Meeting(created: base)
+    record.title = record.defaultTitle
+    record.link(meeting)
+    precondition(record.title == "Team review" && record.matchesMetadata("周明"))
+    let payload = try JSONEncoder().encode(record)
+    let restored = try JSONDecoder().decode(Meeting.self, from: payload)
+    precondition(restored.calendarLink == meeting)
+    record.title = "My own title"
+    record.link(nil)
+    precondition(record.title == "My own title" && record.calendarLink == nil)
+    print("PASS calendar boundaries, ambiguous events, attendee lookup and manual title preservation")
+}

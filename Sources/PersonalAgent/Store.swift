@@ -99,8 +99,12 @@ final class Store: ObservableObject {
         do { try library.save(meetings[index]) } catch { self.error = error.localizedDescription }
     }
 
-    func rename(_ id: UUID, title: String, project: String) {
-        edit(id) { $0.title = title; $0.project = project }
+    func rename(_ id: UUID, title: String, project: String, event: CalendarLink?) {
+        edit(id) {
+            $0.title = title
+            $0.project = project
+            $0.link(event)
+        }
     }
 
     func toggleRecording() {
@@ -140,6 +144,7 @@ final class Store: ObservableObject {
             try library.save(meeting)
             try await device.start()
             meetings.insert(meeting, at: 0)
+            edit(id) { $0.created = Date(); $0.title = $0.defaultTitle }
             selected = id
             liveID = id
             recorder = device
@@ -186,12 +191,15 @@ final class Store: ObservableObject {
 
     private func finish() async {
         guard let device = recorder, let id = liveID else { return }
+        let endedAt = Date()
+        let start = live?.created
+        let calendarEnabled = UserDefaults.standard.bool(forKey: "calendarEnabled")
         timer?.invalidate()
         picking = false
         await stopVideo()
         do {
             elapsed = try await device.stop()
-            edit(id) { $0.duration = elapsed; $0.finished = true }
+            edit(id) { $0.duration = elapsed; $0.finished = true; $0.endedAt = endedAt }
         } catch { self.error = error.localizedDescription }
         if selected != id, let index = meetings.firstIndex(where: { $0.id == id }) { meetings[index].cues = [] }
         liveID = nil
@@ -203,6 +211,12 @@ final class Store: ObservableObject {
         finalizing += 1
         Task {
             defer { finalizing -= 1 }
+            if calendarEnabled, let start {
+                let matches = await SystemCalendar.matches(start: start, end: endedAt)
+                if let event = CalendarLink.automatic(matches) {
+                    edit(id) { if $0.calendarLink == nil { $0.link(event) } }
+                }
+            }
             await queue?.drain()
             for stream in pending.values { await stream.drain() }
             if options.summarize { summarize(id, options: options) }
@@ -227,7 +241,7 @@ final class Store: ObservableObject {
                 let lines = text.split(separator: "\n", maxSplits: 2).map(String.init)
                 edit(id) { record in
                     if lines.count == 3 {
-                        if record.title == record.created.formatted(date: .abbreviated, time: .shortened) {
+                        if record.title == record.defaultTitle {
                             record.title = lines[0]
                         }
                         if record.project.isEmpty && lines[1] != "未分类" { record.project = lines[1] }
