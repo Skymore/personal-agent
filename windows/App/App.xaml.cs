@@ -2,7 +2,6 @@ using Cue = PersonalAgent.Core.Cue;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using System.Collections.ObjectModel;
-using NAudio.Wave;
 using PersonalAgent.Core;
 using Windows.Graphics;
 
@@ -43,7 +42,6 @@ sealed partial class MainWindow : Window
     Capture? capture;
     LocalSpeech? speech;
     Meeting? active;
-    WasapiOut? output;
     bool stopping;
     bool quitting;
     Meeting? Selected => meetings.SelectedItem as Meeting;
@@ -74,8 +72,12 @@ sealed partial class MainWindow : Window
         settings.Click += async (_, _) => await Settings();
         minutes.Click += async (_, _) => await ShowMinutes();
         export.Click += async (_, _) => await ExportMeeting();
-        foreach (var button in new[] { record, pause, mute, mark, play, minutes, export, settings }) controls.Children.Add(button);
-        FrameworkElement[] layout = [title, controls, status, preview, transcript, note];
+        foreach (var button in new Control[] { record, pause, mute, mark, play, minutes, export, follow, settings }) controls.Children.Add(button);
+        InstallPlayback();
+        var context = new StackPanel { Spacing = 6 };
+        context.Children.Add(preview);
+        context.Children.Add(transport);
+        FrameworkElement[] layout = [title, controls, status, context, transcript, note];
         for (int i = 0; i < layout.Length; i++)
         {
             Grid.SetRow(layout[i], i);
@@ -99,16 +101,15 @@ sealed partial class MainWindow : Window
         search.TextChanged += (_, _) => Load();
         meetings.SelectionChanged += (_, _) =>
         {
-            StopPlayback();
             title.Text = Selected?.Title ?? "个人会议助手";
             rows.Clear();
             if (Selected != null) foreach (var cue in library.Transcript(Selected.Id)) rows.Add(cue);
+            ResetPlayback();
             Refresh();
         };
-        transcript.ItemsSource = this.rows;
+        transcript.ItemTemplate = (DataTemplate)Application.Current.Resources["CueTemplate"];
+        transcript.ItemsSource = rows;
         transcript.IsItemClickEnabled = true;
-        transcript.ItemClick += (_, e) => { if (e.ClickedItem is Cue cue) Play(cue.Time); };
-        play.Click += (_, _) => { if (output != null) StopPlayback(); else Play(0); };
         timer.Tick += (_, _) => Refresh();
         AppWindow.Closing += async (_, e) =>
         {
@@ -145,6 +146,9 @@ sealed partial class MainWindow : Window
             running ? Visibility.Collapsed : Visibility.Visible;
         minutes.IsEnabled = play.IsEnabled = Selected != null && Selected.Id != active?.Id;
         export.IsEnabled = !exporting && minutes.IsEnabled;
+        transport.Visibility = !running && Selected != null ? Visibility.Visible : Visibility.Collapsed;
+        follow.Visibility = Selected != null ? Visibility.Visible : Visibility.Collapsed;
+        follow.Content = running ? "跟随实时" : "跟随播放";
         if (capture != null)
             status.Text = (capture.Paused ? "已暂停 · " : "正在录音 · ") + TimeSpan.FromSeconds(capture.Seconds).ToString(@"hh\:mm\:ss");
     }
@@ -231,35 +235,7 @@ sealed partial class MainWindow : Window
             int index = rows.Count;
             while (index > 0 && rows[index - 1].Time > cue.Time) index--;
             rows.Insert(index, cue);
-            transcript.ScrollIntoView(cue);
+            if (follow.IsChecked == true) transcript.ScrollIntoView(cue);
         }
-    }
-
-    void StopPlayback()
-    {
-        output?.Dispose();
-        output = null;
-        play.Content = "回放";
-    }
-
-    void Play(double time)
-    {
-        if (Selected == null || active != null) return;
-        StopPlayback();
-        try
-        {
-            var mix = new MeetingMix(library.Folder(Selected.Id), time);
-            if (mix.Frames == 0) { status.Text = "没有可播放的音频"; return; }
-            var player = new WasapiOut();
-            output = player;
-            player.Init(mix.ToWaveProvider());
-            player.PlaybackStopped += (_, _) => DispatcherQueue.TryEnqueue(() =>
-            {
-                if (output == player) StopPlayback();
-            });
-            player.Play();
-            play.Content = "停止播放";
-        }
-        catch (Exception ex) { StopPlayback(); status.Text = ex.Message; }
     }
 }

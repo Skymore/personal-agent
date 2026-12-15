@@ -22,8 +22,8 @@ public sealed record Cue(string Id, double Time, double End, string? Track, stri
     {
         "mic" => "我", "system" => Speaker is null ? "系统" : $"发言人 {Speaker}", _ => "笔记"
     };
-    public override string ToString() =>
-        $"{TimeSpan.FromSeconds(Time):hh\\:mm\\:ss}   {Label}   {Text}" + (Translation is null ? "" : "\n" + Translation);
+    [JsonIgnore] public string Heading => $"{TimeSpan.FromSeconds(Time):hh\\:mm\\:ss}   {Label}";
+    [JsonIgnore] public string Body => string.IsNullOrEmpty(Translation) ? Text : Text + "\n" + Translation;
 }
 
 public sealed class Library : IDisposable

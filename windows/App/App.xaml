@@ -3,6 +3,16 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Application.Resources>
-        <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+            </ResourceDictionary.MergedDictionaries>
+            <DataTemplate x:Key="CueTemplate">
+                <StackPanel Spacing="4" Padding="0,8">
+                    <TextBlock Text="{Binding Heading}" FontSize="12" Opacity="0.72" />
+                    <TextBlock Text="{Binding Body}" TextWrapping="Wrap" />
+                </StackPanel>
+            </DataTemplate>
+        </ResourceDictionary>
     </Application.Resources>
 </Application>
