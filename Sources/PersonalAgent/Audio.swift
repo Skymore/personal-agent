@@ -84,12 +84,13 @@ final class SegmentWriter {
 }
 
 enum RecordingError: LocalizedError {
-    case microphone, display, format, empty
+    case microphone, display, format, empty, noVideo
     var errorDescription: String? {
         switch self {
         case .microphone: return "请在系统设置中允许麦克风访问。"
         case .display: return "未找到可采集的显示器，请检查屏幕与系统音频录制权限。"
         case .format: return "无法转换音频格式。"
+        case .noVideo: return "这条记录没有录屏。"
         case .empty: return "这条记录没有可播放的音频。"
         }
     }

@@ -68,6 +68,6 @@ final class CaptionQueue {
     }
 
     func drain() async {
-        await withCheckedContinuation { continuation in queue.async { continuation.resume() } }
+        await withCheckedContinuation { continuation in queue.async { DispatchQueue.main.async { continuation.resume() } } }
     }
 }

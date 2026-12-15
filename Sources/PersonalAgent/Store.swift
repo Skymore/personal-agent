@@ -20,6 +20,11 @@ final class Store: ObservableObject {
     @Published var captionVisible = true
     let player = AVPlayer()
     private var observer: Any?
+    @Published var picking = false
+    @Published var videoSource: SourceChoice?
+    @Published var videoBusy = false
+    @Published var hasVideo = false
+    private var video: ScreenRecorder?
     private var recorder: AudioCapture?
     private var captions: CaptionQueue?
     private var streams: [Track: SpeechStream] = [:]
@@ -28,6 +33,7 @@ final class Store: ObservableObject {
     private let library = Library.local
     private var timer: Timer?
     private var loading = false
+    private(set) var finalizing = 0
     var current: Meeting? { meetings.first { $0.id == selected } }
     var live: Meeting? { meetings.first { $0.id == liveID } }
     var latest: [Cue] {
@@ -60,7 +66,7 @@ final class Store: ObservableObject {
     }
 
     func toggleRecording() {
-        guard !busy else { return }
+        guard !busy, !videoBusy else { return }
         busy = true
         Task {
             defer { busy = false }
@@ -141,6 +147,8 @@ final class Store: ObservableObject {
     private func finish() async {
         guard let device = recorder, let id = liveID else { return }
         timer?.invalidate()
+        picking = false
+        await stopVideo()
         do {
             elapsed = try await device.stop()
             edit(id) { $0.duration = elapsed; $0.finished = true }
@@ -151,7 +159,9 @@ final class Store: ObservableObject {
         let queue = captions, pending = streams, options = configuration
         captions = nil
         streams = [:]
+        finalizing += 1
         Task {
+            defer { finalizing -= 1 }
             await queue?.drain()
             for stream in pending.values { await stream.drain() }
             if options.summarize { summarize(id, options: options) }
@@ -186,10 +196,59 @@ final class Store: ObservableObject {
         }
     }
 
+    func toggleVideo() {
+        guard liveID != nil, !paused, !busy, !videoBusy else { return }
+        if videoSource == nil {
+            Windows.shared.show()
+            picking = true
+        } else {
+            videoBusy = true
+            Task { await stopVideo(); videoBusy = false }
+        }
+    }
+
+    func startVideo(_ source: SourceChoice) {
+        guard let id = liveID, let recorder, !paused, !videoBusy, !busy else { return }
+        videoBusy = true
+        videoSource = source
+        let capture = ScreenRecorder { [weak self] reason in
+            DispatchQueue.main.async {
+                guard let self, self.liveID == id else { return }
+                self.videoSource = nil
+                self.video = nil
+                self.error = reason.localizedDescription
+            }
+        }
+        video = capture
+        Task {
+            defer { videoBusy = false }
+            do { try await capture.start(source, folder: library.folder(id), at: recorder.elapsed) }
+            catch { self.error = error.localizedDescription; video = nil; videoSource = nil }
+        }
+    }
+
+    private func stopVideo() async {
+        do { try await video?.stop() } catch { self.error = error.localizedDescription }
+        video = nil
+        videoSource = nil
+    }
+
     func pause() {
-        guard let recorder, !busy else { return }
-        do { try recorder.togglePause(); paused.toggle() }
-        catch { self.error = error.localizedDescription; toggleRecording() }
+        guard let recorder, !busy, !videoBusy else { return }
+        do {
+            try recorder.togglePause()
+            paused.toggle()
+            if let source = videoSource {
+                if paused {
+                    videoBusy = true
+                    Task {
+                        await stopVideo()
+                        videoSource = source
+                        videoBusy = false
+                    }
+                } else { startVideo(source) }
+            }
+        } catch { self.error = error.localizedDescription; toggleRecording() }
     }
 
     func mic() {
@@ -206,6 +265,7 @@ final class Store: ObservableObject {
     private func resetPlayer() {
         player.pause()
         player.replaceCurrentItem(with: nil)
+        hasVideo = false
         position = 0
         playing = false
     }
@@ -218,8 +278,10 @@ final class Store: ObservableObject {
             defer { loading = false }
             do {
                 if player.currentItem == nil {
-                    let mix = try await Playback.mix(library.clips(id))
+                    let videos = try library.videos(id)
+                    let mix = try await Playback.mix(library.clips(id), videos: videos)
                     guard id == selected, id != liveID else { return }
+                    hasVideo = !videos.isEmpty
                     player.replaceCurrentItem(with: AVPlayerItem(asset: mix))
                 }
                 if let time {
@@ -244,7 +306,9 @@ final class Store: ObservableObject {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task {
             do {
-                if ext == "m4a" {
+                if ext == "mp4" {
+                    try await Playback.export(library.clips(meeting.id), to: url, videos: library.videos(meeting.id))
+                } else if ext == "m4a" {
                     try await Playback.export(library.clips(meeting.id), to: url)
                 } else {
                     let content = ext == "md" ? meeting.markdown() : meeting.subtitles(vtt: ext == "vtt")

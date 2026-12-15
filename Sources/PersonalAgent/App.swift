@@ -1,9 +1,11 @@
 import SwiftUI
+import AVKit
 
 @main
 struct PersonalAgent: App {
     // A cloud worker can exit while a pipe write is pending. Handle EPIPE in Swift.
     init() { signal(SIGPIPE, SIG_IGN) }
+    @NSApplicationDelegateAdaptor(Lifecycle.self) private var lifecycle
     @StateObject private var store = Store()
     @AppStorage("noMenu") private var noMenu = false
 
@@ -12,7 +14,7 @@ struct PersonalAgent: App {
             LibraryView(store: store)
                 .frame(minWidth: 890, minHeight: 540)
                 .background(WindowReader())
-                .onAppear { Windows.shared.install(store) }
+                .onAppear { lifecycle.store = store; Windows.shared.install(store) }
                 .onChange(of: store.liveID) { Windows.shared.update() }
                 .onChange(of: store.captionVisible) { Windows.shared.update() }
         }
@@ -21,7 +23,7 @@ struct PersonalAgent: App {
 
         MenuBarExtra(isInserted: Binding(get: { !noMenu }, set: { noMenu = !$0 })) {
             Button("打开记录库") { Windows.shared.show() }
-            Button(store.liveID == nil ? "开始录音" : "停止录音") { store.toggleRecording() }.disabled(store.busy)
+            Button(store.liveID == nil ? "开始录音" : "停止录音") { store.toggleRecording() }.disabled(store.busy || store.videoBusy)
             if store.liveID != nil {
                 Button(store.paused ? "继续" : "暂停") { store.pause() }
                 Button(store.muted ? "打开麦克风" : "关闭麦克风") { store.mic() }
@@ -83,7 +85,7 @@ struct Preferences: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             Section("全局快捷键 · ⌃⌥⌘") {
-                Text("R 录音／停止　P 暂停／继续　M 麦克风\nB 标记重点　L 字幕　H 隐藏／恢复")
+                Text("R 录音／停止　P 暂停／继续　M 麦克风\nV 录屏　B 标记重点　L 字幕　H 隐藏／恢复")
             }
         }.formStyle(.grouped).frame(width: 440, height: 455)
             .onChange(of: noDock) { Windows.shared.update() }
@@ -161,7 +163,7 @@ struct LibraryView: View {
                                 if meeting.id != store.liveID {
                                     Button("用 Bedrock 生成纪要并发送逐字稿与笔记") { store.summarize(meeting.id) }
                                         .disabled(meeting.cues.isEmpty || store.summarizing.contains(meeting.id))
-                                    ForEach(["md", "srt", "vtt", "m4a"], id: \.self) { ext in
+                                    ForEach(["md", "srt", "vtt", "m4a", "mp4"], id: \.self) { ext in
                                         Button("导出 " + ext.uppercased()) { store.export(ext) }
                                     }
                                 }
@@ -180,6 +182,7 @@ struct LibraryView: View {
                             }
                         }
                     }.padding(22)
+                    if store.hasVideo { VideoPlayer(player: store.player).frame(minHeight: 140, maxHeight: 260) }
                     Divider()
                     Transcript(store: store, meeting: meeting).id(meeting.id)
                 } else {
@@ -193,9 +196,10 @@ struct LibraryView: View {
                 Button { store.toggleRecording() } label: {
                     Label(store.liveID == nil ? "开始录音" : "结束录音",
                           systemImage: store.liveID == nil ? "record.circle" : "stop.fill")
-                }.disabled(store.busy).tint(.red).buttonStyle(.borderedProminent)
+                }.disabled(store.busy || store.videoBusy).tint(.red).buttonStyle(.borderedProminent)
             }
         }
+        .sheet(isPresented: $store.picking) { VideoPicker(store: store) }
         .sheet(isPresented: $editing) {
             Form {
                 TextField("标题", text: $title)
@@ -217,6 +221,9 @@ struct LibraryView: View {
                 Text(clock(store.elapsed)).monospacedDigit().foregroundStyle(.red)
                 Button(store.paused ? "继续" : "暂停") { store.pause() }
                 Button { store.mic() } label: { Image(systemName: store.muted ? "mic.slash" : "mic") }
+                Button { store.toggleVideo() } label: {
+                    Image(systemName: store.videoSource == nil ? "video" : "video.fill")
+                }.disabled(store.paused || store.videoBusy)
                 Button { store.mark() } label: { Image(systemName: "bookmark") }
                 Toggle("字幕", isOn: $store.captionVisible).toggleStyle(.switch)
                 Spacer()
@@ -315,5 +322,23 @@ struct CloudPreferences: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }.formStyle(.grouped).frame(width: 450, height: 470)
+    }
+}
+
+@MainActor
+final class Lifecycle: NSObject, NSApplicationDelegate {
+    weak var store: Store?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let store, store.liveID != nil || store.busy || store.finalizing > 0 else {
+            return .terminateNow
+        }
+        Task {
+            while store.busy || store.videoBusy { try? await Task.sleep(for: .milliseconds(100)) }
+            if store.liveID != nil { store.toggleRecording() }
+            while store.busy || store.finalizing > 0 { try? await Task.sleep(for: .milliseconds(100)) }
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 }

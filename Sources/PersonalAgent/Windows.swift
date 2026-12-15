@@ -74,7 +74,7 @@ final class Windows {
             return noErr
         }, 1, &event, nil, nil)
         guard status == noErr else { store?.error = "快捷键注册失败"; return }
-        for (index, code) in [kVK_ANSI_H, kVK_ANSI_R, kVK_ANSI_P, kVK_ANSI_M, kVK_ANSI_B, kVK_ANSI_L].enumerated() {
+        for (index, code) in [kVK_ANSI_H, kVK_ANSI_R, kVK_ANSI_P, kVK_ANSI_M, kVK_ANSI_B, kVK_ANSI_L, kVK_ANSI_V].enumerated() {
             var ref: EventHotKeyRef?
             let id = EventHotKeyID(signature: 0x50414754, id: UInt32(index))
             if RegisterEventHotKey(UInt32(code), UInt32(cmdKey | optionKey | controlKey), id,
@@ -93,6 +93,7 @@ final class Windows {
         case 3: store?.mic()
         case 4: store?.mark()
         case 5: store?.captionVisible.toggle(); update()
+        case 6: store?.toggleVideo()
         default: break
         }
     }

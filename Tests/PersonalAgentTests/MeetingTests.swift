@@ -63,6 +63,7 @@ func interruptionAndMix() async throws {
     try await Playback.export(clips, to: output)
     let length = try await AVURLAsset(url: output).load(.duration)
     precondition(abs(length.seconds - 8) < 0.1)
+    try await movieCheck(db, m.id, clips)
 }
 
 func whisperSample() throws {
@@ -119,4 +120,51 @@ func convertCaptureBuffers() throws {
         precondition(converted.max()! > 5000)
     }
     print("PASS stereo and mono 48 kHz to 16 kHz capture conversion")
+}
+
+func movieCheck(_ db: Library, _ id: UUID, _ clips: [Clip]) async throws {
+    precondition(ScreenRecorder.dimensions(CGSize(width: 3840, height: 2160)) == (1920, 1080))
+    precondition(ScreenRecorder.dimensions(CGSize(width: 1000, height: 1000)) == (1080, 1080))
+    let first = db.folder(id).appending(path: "screen-1000.mp4")
+    let writer = try AVAssetWriter(outputURL: first, fileType: .mp4)
+    let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+        AVVideoCodecKey: AVVideoCodecType.h264,
+        AVVideoWidthKey: 320, AVVideoHeightKey: 180
+    ])
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input,
+        sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+    writer.add(input)
+    precondition(writer.startWriting())
+    writer.startSession(atSourceTime: .zero)
+    for index in 0..<15 {
+        var pixel: CVPixelBuffer?
+        precondition(CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &pixel) == kCVReturnSuccess)
+        CVPixelBufferLockBaseAddress(pixel!, [])
+        memset(CVPixelBufferGetBaseAddress(pixel!), 180, CVPixelBufferGetBytesPerRow(pixel!) * 180)
+        CVPixelBufferUnlockBaseAddress(pixel!, [])
+        while !input.isReadyForMoreMediaData {
+            if let error = writer.error { throw error }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        precondition(adaptor.append(pixel!, withPresentationTime: CMTime(value: Int64(index), timescale: 15)))
+    }
+    writer.endSession(atSourceTime: CMTime(seconds: 1, preferredTimescale: 15))
+    input.markAsFinished()
+    await writer.finishWriting()
+    if let error = writer.error { throw error }
+    try FileManager.default.copyItem(at: first, to: db.folder(id).appending(path: "screen-5000.mp4"))
+    let parts = try db.videos(id)
+    precondition(parts.map(\.time) == [1, 5])
+    let composition = try await Playback.mix(clips, videos: parts)
+    let video = try await composition.loadTracks(withMediaType: .video)[0]
+    let segments = try await video.load(.segments).filter { !$0.isEmpty }
+    precondition(segments.map { $0.timeMapping.target.start.seconds } == [1, 5])
+    let movie = db.root.appending(path: "export.mp4")
+    try await Playback.export(clips, to: movie, videos: parts)
+    let output = AVURLAsset(url: movie)
+    let duration = try await output.load(.duration)
+    let audio = try await output.loadTracks(withMediaType: .audio)
+    let frames = try await output.loadTracks(withMediaType: .video)
+    precondition(!audio.isEmpty && !frames.isEmpty && abs(duration.seconds - 8) < 0.1)
+    print("PASS MP4 segments at 1s and 5s with 8s of audio")
 }
