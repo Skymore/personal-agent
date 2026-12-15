@@ -264,8 +264,9 @@ final class Store: ObservableObject {
         let calendarEnabled = UserDefaults.standard.bool(forKey: "calendarEnabled")
         timer?.invalidate()
         picking = false
-        async let stopAudio = device.stop()
-        await stopVideo()
+        let end = CaptureClock.now
+        async let stopAudio = device.stop(at: end)
+        await stopVideo(at: end)
         do {
             elapsed = try await stopAudio
             edit(id) { $0.duration = elapsed; $0.finished = true; $0.endedAt = endedAt }
@@ -379,39 +380,38 @@ final class Store: ObservableObject {
         video = capture
         Task {
             defer { videoBusy = false }
-            do { try await capture.start(source, folder: library.folder(id), at: recorder.elapsed) }
+            do { try await capture.start(source, folder: library.folder(id), origin: recorder.origin) }
             catch { self.error = error.localizedDescription; video = nil; videoSource = nil }
         }
     }
 
-    private func stopVideo() async {
-        await video?.stop()
+    private func stopVideo(at time: Double = CaptureClock.now) async {
+        await video?.stop(at: time)
         video = nil
         videoSource = nil
     }
 
     func pause() {
         guard let recorder, !busy, !videoBusy else { return }
-        do {
-            try recorder.togglePause()
-            paused.toggle()
-            if let source = videoSource {
-                if paused {
-                    videoBusy = true
-                    Task {
-                        await stopVideo()
-                        videoSource = source
-                        videoBusy = false
-                    }
-                } else { startVideo(source) }
-            }
-        } catch { self.error = error.localizedDescription; toggleRecording() }
+        let time = CaptureClock.now
+        recorder.togglePause(at: time)
+        paused.toggle()
+        if let source = videoSource {
+            if paused {
+                videoBusy = true
+                Task {
+                    await stopVideo(at: time)
+                    videoSource = source
+                    videoBusy = false
+                }
+            } else { startVideo(source) }
+        }
     }
 
     func mic() {
         guard let recorder, !busy else { return }
-        do { try recorder.toggleMic(); muted.toggle() }
-        catch { self.error = error.localizedDescription; toggleRecording() }
+        recorder.toggleMic()
+        muted.toggle()
     }
 
     func mark(_ text: String = "重点") {

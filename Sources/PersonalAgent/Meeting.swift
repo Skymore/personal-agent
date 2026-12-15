@@ -207,16 +207,37 @@ struct Library {
 }
 
 struct Timeline {
-    private var start: Double
+    private(set) var start: Double
     private var pausedAt: Double?
+    private var activeSince: Double
+    private var micSince: Double?
     var paused: Bool { pausedAt != nil }
-    init(now: Double) { start = now }
+    var muted: Bool { micSince == nil }
+
+    init(now: Double) {
+        start = now
+        activeSince = now
+        micSince = now
+    }
+
+    func position(_ timestamp: Double, track: Track) -> Double? {
+        guard !paused, timestamp >= activeSince else { return nil }
+        if track == .mic {
+            guard let micSince, timestamp >= micSince else { return nil }
+        }
+        return timestamp - start
+    }
+
+    mutating func toggleMic(_ now: Double) {
+        micSince = muted ? now : nil
+    }
 
     func elapsed(_ now: Double) -> Double { max(0, (pausedAt ?? now) - start) }
 
     mutating func toggle(_ now: Double) {
         if let pausedAt {
             start += now - pausedAt
+            activeSince = now
             self.pausedAt = nil
         } else {
             pausedAt = now

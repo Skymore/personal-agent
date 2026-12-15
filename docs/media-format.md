@@ -4,6 +4,8 @@
 
 媒体与字幕位置从本次录音的起点算起，单位为秒。暂停时冻结时钟，恢复后扣除暂停长度。单轨静音、单独停止录屏保留真实空白时段。日历匹配使用开始与结束的墙钟时间，包含暂停。
 
+macOS 根据 ScreenCaptureKit 的 [synchronizationClock](https://developer.apple.com/documentation/screencapturekit/scstream/synchronizationclock) 将音频和画面的采样时间戳转换到同一台机器的 Core Media 主时钟。恢复录制或重新开麦时，丢弃起点早于恢复时刻的旧缓冲。音频和录屏使用同一暂停或结束时刻。
+
 每场会议使用独立的 UUID 目录。原始媒体文件名携带时间位置，异常退出时可以扫描已完成的文件。
 
 | 文件 | 格式 | 起点 |

@@ -196,8 +196,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         return (max(2, Int(size.width * scale / 2) * 2), max(2, Int(size.height * scale / 2) * 2))
     }
 
-    func start(_ source: SourceChoice, folder: URL, at time: Double) async throws {
-        origin = CACurrentMediaTime() - time
+    func start(_ source: SourceChoice, folder: URL, origin: Double) async throws {
+        self.origin = origin
         let settings = SCStreamConfiguration()
         (settings.width, settings.height) = Self.dimensions(source.filter.contentRect.size)
         settings.minimumFrameInterval = CMTime(value: 1, timescale: 15)
@@ -213,17 +213,17 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         timer.schedule(deadline: .now() + 30, repeating: 1, leeway: .milliseconds(100))
         timer.setEventHandler { [weak self] in
             guard let self else { return }
-            do { try self.segments?.checkpoint(at: CACurrentMediaTime() - self.origin) }
+            do { try self.segments?.checkpoint(at: CaptureClock.now - self.origin) }
             catch { self.segments = nil; self.failure(error) }
         }
         checkpointTimer = timer
         timer.resume()
     }
 
-    func stop() async {
+    func stop(at time: Double) async {
         checkpointTimer?.cancel()
         checkpointTimer = nil
-        let end = CACurrentMediaTime() - origin
+        let end = time - origin
         let last = queue.sync {
             defer { segments = nil }
             return segments
@@ -243,8 +243,9 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
                   as? [[SCStreamFrameInfo: Any]],
               let rawStatus = attachments.first?[.status] as? Int,
               SCFrameStatus(rawValue: rawStatus) == .complete else { return }
-        let time = sample.presentationTimeStamp.seconds - origin
-        guard time.isFinite, time >= 0 else { return }
+        guard let timestamp = CaptureClock.hostTime(sample.presentationTimeStamp, clock: stream.synchronizationClock),
+              timestamp >= origin else { return }
+        let time = timestamp - origin
         do { try segments.append(image, at: time) }
         catch { self.segments = nil; failure(error) }
     }

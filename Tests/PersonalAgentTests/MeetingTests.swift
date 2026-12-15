@@ -10,13 +10,31 @@ private func sandbox() throws -> Library {
 
 func pauseAndResume() {
     var t = Timeline(now: 100)
+    precondition(CaptureClock.hostTime(.invalid, clock: nil) == nil)
+    precondition(CaptureClock.hostTime(.indefinite, clock: CaptureClock.host) == nil)
+    precondition(t.position(99.99, track: .system) == nil)
     t.toggle(103)
     precondition(t.elapsed(115) == 3)
+    precondition(t.position(110, track: .mic) == nil)
     t.toggle(122)
+    precondition(t.position(121.99, track: .system) == nil)
     precondition(t.elapsed(127) == 8)
+    // A callback delivered late must stay aligned with the screen frame at capture time.
+    let pts = CMTime(value: 125250, timescale: 1000)
+    let captured = CaptureClock.hostTime(pts, clock: CaptureClock.host)!
+    precondition(t.position(captured, track: .system) == 6.25)
+    precondition(t.position(captured, track: .mic) == captured - t.start)
+    t.toggleMic(128)
+    precondition(t.position(129, track: .mic) == nil)
+    precondition(t.position(129, track: .system) == 10)
     t.toggle(133)
     t.toggle(134)
     precondition(t.elapsed(135) == 15)
+    precondition(t.position(135, track: .mic) == nil)
+    t.toggleMic(136)
+    precondition(t.position(135.99, track: .mic) == nil)
+    precondition(t.position(136, track: .mic) == 16)
+    print("PASS shared capture clock, delayed timestamps, pause and mic boundaries")
 }
 
 func searchAndSubtitles() {
@@ -357,13 +375,22 @@ func hourOfAudio() async throws {
     let marks = [0, 60, 18000, 35999]
     let writer = SegmentWriter(folder: db.folder(meeting.id)) { _ in }
     let start = Date()
+    var timeline = Timeline(now: 100000)
     for n in 0..<36000 {
+        if n == 18000 {
+            try writer.flushAll()
+            timeline.toggle(101800)
+            timeline.toggle(101860)
+        }
+        let ticks = 1000000 + n + (n >= 18000 ? 600 : 0)
+        let pts = CMTime(value: Int64(ticks), timescale: 10)
+        let captured = CaptureClock.hostTime(pts, clock: CaptureClock.host)!
         for track in Track.allCases {
             var samples = frames
             if let index = marks.firstIndex(of: n) {
                 samples[0] = Int16(12000 + index) * (track == .mic ? 1 : -1)
             }
-            try writer.append(samples, to: track, at: Double(n) * 0.1)
+            try writer.append(samples, to: track, at: timeline.position(captured, track: track)!)
         }
     }
     try writer.flushAll()

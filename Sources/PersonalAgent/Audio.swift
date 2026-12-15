@@ -1,5 +1,17 @@
 import AVFoundation
 import ScreenCaptureKit
+import os
+
+enum CaptureClock {
+    static let host = CMClockGetHostTimeClock()
+    static var now: Double { CMClockGetTime(host).seconds }
+
+    static func hostTime(_ timestamp: CMTime, clock: CMClock?) -> Double? {
+        guard timestamp.isNumeric else { return nil }
+        let converted = CMSyncConvertTime(timestamp, from: clock ?? host, to: host)
+        return converted.isNumeric ? converted.seconds : nil
+    }
+}
 
 struct AudioChunk {
     let clip: Clip
@@ -106,11 +118,11 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private var stream: SCStream?
     private var converters: [Track: AVAudioConverter] = [:]
     private let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false)!
-    private var timeline = Timeline(now: 0)
-    private var muted = false
+    private let timeline = OSAllocatedUnfairLock(initialState: Timeline(now: 0))
     private var accepting = false
     private let failure: (Error) -> Void
-    var elapsed: Double { queue.sync { timeline.elapsed(CACurrentMediaTime()) } }
+    var elapsed: Double { timeline.withLock { $0.elapsed(CaptureClock.now) } }
+    var origin: Double { timeline.withLock { $0.start } }
 
     init(folder: URL, streams: [Track: SpeechStream] = [:], emit: @escaping (AudioChunk) -> Void, failure: @escaping (Error) -> Void) {
         self.streams = streams
@@ -142,34 +154,42 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         self.stream = stream
         try await stream.startCapture()
         queue.sync {
-            timeline = Timeline(now: CACurrentMediaTime())
+            timeline.withLock { $0 = Timeline(now: CaptureClock.now) }
             accepting = true
         }
     }
 
-    func togglePause() throws {
-        try queue.sync {
-            timeline.toggle(CACurrentMediaTime())
-            streams.values.forEach { $0.close() }
-            converters.removeAll()
-            try writer.flushAll()
+    func togglePause(at time: Double) {
+        let paused = timeline.withLock { $0.toggle(time); return $0.paused }
+        if paused { flush(Track.allCases) }
+    }
+
+    func toggleMic() {
+        let muted = timeline.withLock { $0.toggleMic(CaptureClock.now); return $0.muted }
+        if muted { flush([.mic]) }
+    }
+
+    // Keep disk writes behind in-flight samples and off the UI thread.
+    private func flush(_ tracks: [Track]) {
+        queue.async { [self] in
+            do {
+                for track in tracks {
+                    streams[track]?.close()
+                    converters[track] = nil
+                    try writer.flush(track)
+                }
+            } catch {
+                accepting = false
+                failure(error)
+            }
         }
     }
 
-    func toggleMic() throws {
-        try queue.sync {
-            muted.toggle()
-            streams[.mic]?.close()
-            converters[.mic] = nil
-            try writer.flush(.mic)
-        }
-    }
-
-    func stop() async throws -> Double {
-        let duration = queue.sync {
+    func stop(at time: Double) async throws -> Double {
+        let duration = timeline.withLock { $0.elapsed(time) }
+        queue.sync {
             accepting = false
             streams.values.forEach { $0.close() }
-            return timeline.elapsed(CACurrentMediaTime())
         }
         try? await stream?.stopCapture()
         stream = nil
@@ -180,14 +200,15 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     func stream(_ stream: SCStream, didStopWithError error: Error) { failure(error) }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard accepting, !timeline.paused, sample.isValid, sample.numSamples > 0 else { return }
+        guard accepting, sample.isValid, sample.numSamples > 0,
+              let timestamp = CaptureClock.hostTime(sample.presentationTimeStamp, clock: stream.synchronizationClock)
+        else { return }
         let track: Track = type == .microphone ? .mic : .system
-        guard !(muted && track == .mic) else { return }
+        guard let time = timeline.withLock({ $0.position(timestamp, track: track) }) else { return }
         do {
             let audio = try convert(sample, for: track)
-            let time = timeline.elapsed(CACurrentMediaTime()) - Double(audio.count) / 16000
-            try writer.append(audio, to: track, at: max(0, time))
-            if !audio.isEmpty { streams[track]?.append(audio, at: max(0, time)) }
+            try writer.append(audio, to: track, at: time)
+            if !audio.isEmpty { streams[track]?.append(audio, at: time) }
         } catch {
             accepting = false
             failure(error)
