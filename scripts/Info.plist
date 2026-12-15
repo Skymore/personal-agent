@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>io.github.skymore.PersonalAgent</string>
+  <key>CFBundleName</key><string>Personal Agent</string>
+  <key>CFBundleDisplayName</key><string>Personal Agent</string>
+  <key>CFBundleExecutable</key><string>PersonalAgent</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>NSMicrophoneUsageDescription</key><string>在你开始录音后单独记录你的声音并生成字幕。</string>
+  <key>NSAudioCaptureUsageDescription</key><string>录制会议中的系统声音并生成字幕。</string>
+  <key>NSScreenCaptureUsageDescription</key><string>采集会议系统声音，按需录制选定的显示器或窗口。</string>
+</dict>
+</plist>

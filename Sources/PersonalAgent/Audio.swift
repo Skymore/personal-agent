@@ -1,0 +1,210 @@
+import AVFoundation
+import ScreenCaptureKit
+
+struct AudioChunk {
+    let clip: Clip
+    let samples: [Int16]
+    let final: Bool
+    var end: Double { clip.time + Double(samples.count) / 16000 }
+
+    func wav() -> Data {
+        let length = UInt32(samples.count * 2)
+        var data = Data()
+        func word<T: FixedWidthInteger>(_ n: T) {
+            withUnsafeBytes(of: n.littleEndian) { data.append(contentsOf: $0) }
+        }
+        data.append(contentsOf: "RIFF".utf8)
+        word(length + 36)
+        data.append(contentsOf: "WAVEfmt ".utf8)
+        word(UInt32(16))
+        word(UInt16(1))
+        word(UInt16(1))
+        word(UInt32(16000))
+        word(UInt32(32000))
+        word(UInt16(2))
+        word(UInt16(16))
+        data.append(contentsOf: "data".utf8)
+        word(length)
+        samples.withUnsafeBytes { data.append(contentsOf: $0) }
+        return data
+    }
+}
+
+// Access only on the capture queue. Close both tracks at pause boundaries.
+final class SegmentWriter {
+    let folder: URL
+    let emit: (AudioChunk) -> Void
+    private var buffers: [Track: [Int16]] = [:]
+    private var starts: [Track: Double] = [:]
+    private var lastPreview: [Track: Int] = [:]
+
+    init(folder: URL, emit: @escaping (AudioChunk) -> Void) {
+        self.folder = folder
+        self.emit = emit
+    }
+
+    func append(_ audio: [Int16], to track: Track, at time: Double) throws {
+        guard !audio.isEmpty else { return }
+        let previous = buffers[track]?.count ?? 0
+        let expected = (starts[track] ?? time) + Double(previous) / 16000
+        if time - expected > 0.25 {
+            try flush(track)
+            starts[track] = time
+        } else if previous == 0 {
+            starts[track] = max(time, expected)
+        }
+        buffers[track, default: []].append(contentsOf: audio)
+        let count = buffers[track]!.count
+        if count >= 96000 {
+            try flush(track)
+        } else if count - lastPreview[track, default: 0] >= 32000 {
+            emit(chunk(track, final: false))
+            lastPreview[track] = count
+        }
+    }
+
+    private func chunk(_ track: Track, final: Bool) -> AudioChunk {
+        let clip = Clip(folder: folder, track: track, time: starts[track]!)
+        return AudioChunk(clip: clip, samples: buffers[track]!, final: final)
+    }
+
+    func flush(_ track: Track) throws {
+        guard let buffer = buffers[track], !buffer.isEmpty else { return }
+        let part = chunk(track, final: true)
+        try part.wav().write(to: part.clip.url, options: .atomic)
+        starts[track] = part.end
+        buffers[track] = []
+        lastPreview[track] = 0
+        emit(part)
+    }
+
+    func flushAll() throws {
+        for track in Track.allCases { try flush(track) }
+    }
+}
+
+enum RecordingError: LocalizedError {
+    case microphone, display, format, empty
+    var errorDescription: String? {
+        switch self {
+        case .microphone: return "请在系统设置中允许麦克风访问。"
+        case .display: return "未找到可采集的显示器，请检查屏幕与系统音频录制权限。"
+        case .format: return "无法转换音频格式。"
+        case .empty: return "这条记录没有可播放的音频。"
+        }
+    }
+}
+
+final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
+    private let queue = DispatchQueue(label: "agent.capture", qos: .userInitiated)
+    private let writer: SegmentWriter
+    private var stream: SCStream?
+    private var converters: [Track: AVAudioConverter] = [:]
+    private let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false)!
+    private var timeline = Timeline(now: 0)
+    private var muted = false
+    private var accepting = false
+    private let failure: (Error) -> Void
+    var elapsed: Double { queue.sync { timeline.elapsed(CACurrentMediaTime()) } }
+
+    init(folder: URL, emit: @escaping (AudioChunk) -> Void, failure: @escaping (Error) -> Void) {
+        self.writer = SegmentWriter(folder: folder, emit: emit)
+        self.failure = failure
+    }
+
+    func start() async throws {
+        guard await AVCaptureDevice.requestAccess(for: .audio) else { throw RecordingError.microphone }
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        guard let display = content.displays.first else { throw RecordingError.display }
+        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let config = SCStreamConfiguration()
+        config.capturesAudio = true
+        config.captureMicrophone = true
+        config.excludesCurrentProcessAudio = true
+        config.sampleRate = 48000
+        config.channelCount = 2
+        config.width = 2
+        config.height = 2
+        config.minimumFrameInterval = CMTime(seconds: 1, preferredTimescale: 1)
+        let stream = SCStream(filter: filter, configuration: config, delegate: self)
+        try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
+        try stream.addStreamOutput(self, type: .microphone, sampleHandlerQueue: queue)
+        self.stream = stream
+        try await stream.startCapture()
+        queue.sync {
+            timeline = Timeline(now: CACurrentMediaTime())
+            accepting = true
+        }
+    }
+
+    func togglePause() throws {
+        try queue.sync {
+            timeline.toggle(CACurrentMediaTime())
+            converters.removeAll()
+            try writer.flushAll()
+        }
+    }
+
+    func toggleMic() throws {
+        try queue.sync {
+            muted.toggle()
+            converters[.mic] = nil
+            try writer.flush(.mic)
+        }
+    }
+
+    func stop() async throws -> Double {
+        let duration = queue.sync {
+            accepting = false
+            return timeline.elapsed(CACurrentMediaTime())
+        }
+        try? await stream?.stopCapture()
+        stream = nil
+        try queue.sync { try writer.flushAll() }
+        return duration
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) { failure(error) }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard accepting, !timeline.paused, sample.isValid, sample.numSamples > 0 else { return }
+        let track: Track = type == .microphone ? .mic : .system
+        guard !(muted && track == .mic) else { return }
+        do {
+            let audio = try convert(sample, for: track)
+            let time = timeline.elapsed(CACurrentMediaTime()) - Double(audio.count) / 16000
+            try writer.append(audio, to: track, at: max(0, time))
+        } catch {
+            accepting = false
+            failure(error)
+        }
+    }
+
+    func convert(_ sample: CMSampleBuffer, for track: Track) throws -> [Int16] {
+        guard let description = sample.formatDescription,
+              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(description),
+              let source = AVAudioFormat(streamDescription: asbd),
+              let input = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: AVAudioFrameCount(sample.numSamples))
+        else { throw RecordingError.format }
+        input.frameLength = input.frameCapacity
+        guard CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: 0, frameCount: Int32(sample.numSamples),
+                into: input.mutableAudioBufferList) == noErr else { throw RecordingError.format }
+        if converters[track]?.inputFormat != source {
+            converters[track] = AVAudioConverter(from: source, to: format)
+        }
+        let capacity = AVAudioFrameCount(Double(sample.numSamples) * 16000 / source.sampleRate) + 128
+        guard let converter = converters[track], let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity)
+        else { throw RecordingError.format }
+        var supplied = false
+        var error: NSError?
+        let status = converter.convert(to: output, error: &error) { _, state in
+            state.pointee = supplied ? .noDataNow : .haveData
+            if supplied { return nil }
+            supplied = true
+            return input
+        }
+        if let error { throw error }
+        guard status != .error, let data = output.int16ChannelData else { throw RecordingError.format }
+        return Array(UnsafeBufferPointer(start: data[0], count: Int(output.frameLength)))
+    }
+}

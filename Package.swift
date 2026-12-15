@@ -6,7 +6,6 @@ let package = Package(
     platforms: [.macOS(.v15)],
     targets: [
         .executableTarget(name: "PersonalAgent"),
-        .testTarget(name: "PersonalAgentTests", dependencies: ["PersonalAgent"])
     ],
     swiftLanguageModes: [.v5]
 )

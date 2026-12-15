@@ -1,0 +1,267 @@
+import SwiftUI
+
+@main
+struct PersonalAgent: App {
+    @StateObject private var store = Store()
+    @AppStorage("noMenu") private var noMenu = false
+
+    var body: some Scene {
+        Window("Personal Agent", id: "library") {
+            LibraryView(store: store)
+                .frame(minWidth: 890, minHeight: 540)
+                .background(WindowReader())
+                .onAppear { Windows.shared.install(store) }
+                .onChange(of: store.liveID) { Windows.shared.update() }
+                .onChange(of: store.captionVisible) { Windows.shared.update() }
+        }
+        .defaultSize(width: 1120, height: 720)
+        .commands { CommandGroup(replacing: .newItem) {} }
+
+        MenuBarExtra(isInserted: Binding(get: { !noMenu }, set: { noMenu = !$0 })) {
+            Button("打开记录库") { Windows.shared.show() }
+            Button(store.liveID == nil ? "开始录音" : "停止录音") { store.toggleRecording() }.disabled(store.busy)
+            if store.liveID != nil {
+                Button(store.paused ? "继续" : "暂停") { store.pause() }
+                Button(store.muted ? "打开麦克风" : "关闭麦克风") { store.mic() }
+                Button("标记重点") { store.mark() }
+                Toggle("显示字幕", isOn: $store.captionVisible)
+            }
+            Divider()
+            SettingsLink { Text("设置…") }
+            Button("退出") { NSApp.terminate(nil) }.disabled(store.liveID != nil)
+        } label: {
+            Image(systemName: store.liveID == nil ? "waveform" : "record.circle.fill")
+        }
+
+        Settings { Preferences() }
+    }
+}
+
+struct WindowReader: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView()
+        DispatchQueue.main.async {
+            Windows.shared.main = v.window
+            v.window?.sharingType = .none
+        }
+        return v
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+struct Preferences: View {
+    @AppStorage("clickThrough") var clickThrough = false
+    @AppStorage("noDock") var noDock = false
+    @AppStorage("noMenu") var noMenu = false
+    @AppStorage("opacity") var opacity = 0.82
+    @AppStorage("size") var size = 20.0
+    @AppStorage("language") var language = "auto"
+
+    var body: some View {
+        Form {
+            Section("本地字幕 · Whisper") {
+                Picker("识别语言", selection: $language) {
+                    Text("自动检测").tag("auto")
+                    Text("中文").tag("zh")
+                    Text("English").tag("en")
+                }
+                Slider(value: $size, in: 14...32, step: 1) { Text("字号  \(Int(size))") }
+                Slider(value: $opacity, in: 0.1...1) { Text("背景透明度") }
+                Toggle("鼠标穿透", isOn: $clickThrough)
+            }
+            Section("窗口") {
+                Toggle("隐藏 Dock 图标", isOn: $noDock)
+                Toggle("隐藏菜单栏图标", isOn: $noMenu)
+                Text("屏幕共享可能显示浮窗。共享敏感内容前请用 ⌃⌥⌘H 隐藏窗口。")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Section("全局快捷键 · ⌃⌥⌘") {
+                Text("R 录音／停止　P 暂停／继续　M 麦克风\nB 标记重点　L 字幕　H 隐藏／恢复")
+            }
+        }.formStyle(.grouped).frame(width: 440, height: 455)
+            .onChange(of: noDock) { Windows.shared.update() }
+            .onChange(of: clickThrough) { Windows.shared.update() }
+    }
+}
+
+struct LibraryView: View {
+    @ObservedObject var store: Store
+    @State private var category: String? = "all"
+    @State private var query = ""
+    @State private var editing = false
+    @State private var title = ""
+    @State private var project = ""
+
+    var results: [Meeting] {
+        store.meetings.filter { meeting in
+            meeting.matches(query) && (category == "all" || category == nil ||
+                category == "p:" + meeting.project || (category == "notes" && meeting.cues.contains { $0.track == nil }))
+        }
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $category) {
+                Section("记录库") {
+                    Label("全部会议", systemImage: "waveform").tag("all")
+                    Label("含重点和笔记", systemImage: "bookmark").tag("notes")
+                }
+                Section("项目") {
+                    ForEach(Set(store.meetings.map(\.project)).sorted(), id: \.self) { name in
+                        Label(name.isEmpty ? "未分类" : name, systemImage: "folder").tag("p:" + name)
+                    }
+                }
+            }.navigationSplitViewColumnWidth(min: 145, ideal: 175)
+                .safeAreaInset(edge: .bottom) {
+                    SettingsLink { Label("设置", systemImage: "gearshape") }
+                        .buttonStyle(.plain).padding().frame(maxWidth: .infinity, alignment: .leading)
+                }
+        } content: {
+            List(results, selection: $store.selected) { meeting in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(meeting.title).font(.headline).lineLimit(1)
+                    HStack {
+                        Text(meeting.created, style: .date)
+                        Spacer()
+                        if store.liveID == meeting.id { Text("录制中").foregroundStyle(.red) }
+                        else { Text(clock(meeting.duration)).monospacedDigit() }
+                    }.font(.caption).foregroundStyle(.secondary)
+                    Text(meeting.cues.first?.text ?? (meeting.finished ? "音频" : "录制片段"))
+                        .lineLimit(2).foregroundStyle(.secondary)
+                }.padding(.vertical, 6).tag(meeting.id)
+            }.navigationSplitViewColumnWidth(min: 210, ideal: 255)
+                .searchable(text: $query, prompt: "搜索标题、项目或逐字稿")
+        } detail: {
+            VStack(spacing: 0) {
+                if !store.error.isEmpty {
+                    HStack {
+                        Text(store.error).foregroundStyle(.orange).textSelection(.enabled)
+                        Spacer()
+                        Button("关闭") { store.error = "" }
+                    }.padding()
+                }
+                if store.liveID != nil { controls }
+                if let meeting = store.current {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text(meeting.title).font(.title2.bold()).lineLimit(2)
+                            Button { title = meeting.title; project = meeting.project; editing = true } label: {
+                                Image(systemName: "pencil")
+                            }.buttonStyle(.plain)
+                            Spacer()
+                            Menu {
+                                Button("在 Finder 中打开") { store.reveal() }
+                                if meeting.id != store.liveID {
+                                    ForEach(["md", "srt", "vtt", "m4a"], id: \.self) { ext in
+                                        Button("导出 " + ext.uppercased()) { store.export(ext) }
+                                    }
+                                }
+                            } label: { Image(systemName: "ellipsis.circle") }.fixedSize()
+                        }
+                        Text(meeting.created.formatted() + "   ·   " + (meeting.project.isEmpty ? "未分类" : meeting.project))
+                            .foregroundStyle(.secondary)
+                        if meeting.id != store.liveID {
+                            HStack {
+                                Button { store.play() } label: {
+                                    Image(systemName: store.playing ? "pause.fill" : "play.fill").frame(width: 20)
+                                }
+                                Text(clock(store.position)).monospacedDigit()
+                                ProgressView(value: min(store.position, meeting.duration), total: max(1, meeting.duration))
+                                Text(clock(meeting.duration)).monospacedDigit().foregroundStyle(.secondary)
+                            }
+                        }
+                    }.padding(22)
+                    Divider()
+                    Transcript(store: store, meeting: meeting).id(meeting.id)
+                } else {
+                    ContentUnavailableView("开始一场会议", systemImage: "waveform",
+                        description: Text("按 ⌃⌥⌘R 记录系统声音和麦克风。\n录制前请先征得与会者同意。"))
+                }
+            }
+        }
+        .toolbar {
+            ToolbarItem {
+                Button { store.toggleRecording() } label: {
+                    Label(store.liveID == nil ? "开始录音" : "结束录音",
+                          systemImage: store.liveID == nil ? "record.circle" : "stop.fill")
+                }.disabled(store.busy).tint(.red).buttonStyle(.borderedProminent)
+            }
+        }
+        .sheet(isPresented: $editing) {
+            Form {
+                TextField("标题", text: $title)
+                TextField("项目", text: $project)
+                HStack {
+                    Button("取消") { editing = false }
+                    Button("保存") {
+                        if let id = store.selected { store.rename(id, title: title, project: project) }
+                        editing = false
+                    }.keyboardShortcut(.defaultAction)
+                }
+            }.padding(24).frame(width: 380)
+        }
+    }
+
+    var controls: some View {
+        VStack {
+            HStack {
+                Text(clock(store.elapsed)).monospacedDigit().foregroundStyle(.red)
+                Button(store.paused ? "继续" : "暂停") { store.pause() }
+                Button { store.mic() } label: { Image(systemName: store.muted ? "mic.slash" : "mic") }
+                Button { store.mark() } label: { Image(systemName: "bookmark") }
+                Toggle("字幕", isOn: $store.captionVisible).toggleStyle(.switch)
+                Spacer()
+            }
+            TextField("输入笔记，回车保存", text: $store.note).onSubmit {
+                if !store.note.isEmpty { store.mark(store.note); store.note = "" }
+            }
+        }.padding().background(.bar)
+    }
+}
+
+struct Transcript: View {
+    @ObservedObject var store: Store
+    let meeting: Meeting
+    @State private var follow = true
+    var live: Bool { store.liveID == meeting.id }
+    var rows: [Cue] {
+        live ? (meeting.cues + store.previews.values).sorted { $0.time < $1.time } : meeting.cues
+    }
+    var active: String? {
+        live ? rows.last?.id : meeting.cues.last { $0.track != nil && $0.time <= store.position && store.position < $0.end }?.id
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(rows) { cue in
+                        Button { if !live { store.play(at: cue.time) } } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text(cue.track?.label ?? "★ 笔记").bold()
+                                    Text(clock(cue.time)).monospacedDigit()
+                                }.font(.caption).foregroundStyle(cue.track == nil ? Color.orange : Color.secondary)
+                                Text(cue.text).font(.body).lineSpacing(4)
+                            }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                                .background(active == cue.id ? Color.accentColor.opacity(0.12) : .clear,
+                                            in: RoundedRectangle(cornerRadius: 9))
+                        }.buttonStyle(.plain).id(cue.id)
+                    }
+                }.padding(12)
+            }
+            .onScrollPhaseChange { _, phase in if phase == .interacting { follow = false } }
+            .onChange(of: active) {
+                if follow, let active { proxy.scrollTo(active, anchor: live ? .bottom : .center) }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if !follow {
+                    Button(live ? "回到实时" : "跟随播放") {
+                        follow = true
+                        if let active { proxy.scrollTo(active) }
+                    }.padding()
+                }
+            }
+        }
+    }
+}
