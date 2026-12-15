@@ -6,6 +6,22 @@ static void Check(bool pass, string name)
 }
 
 // Run this executable as a synthetic agent-cloud to exercise the actual pipes and arguments.
+if (args.Length > 0 && args[0] == "-model")
+{
+    Check(args is ["-model", "mock-openai", "openai"], "OpenAI arguments must only contain model and command");
+    Console.InputEncoding = Console.OutputEncoding = new System.Text.UTF8Encoding(false);
+    var input = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(await Console.In.ReadToEndAsync())!;
+    Check(input.Count == 2 && input["key"] == "synthetic-token", "pipe-only API token");
+    switch (input["prompt"])
+    {
+        case "auth": Environment.Exit(5); break;
+        case "quota": Environment.Exit(6); break;
+        case "项目 A\n会议原文": Console.WriteLine("模拟回复"); break;
+        default: throw new Exception("unexpected prompt");
+    }
+    return;
+}
+
 if (args.Length > 0 && args[0] == "-region")
 {
     Console.InputEncoding = Console.OutputEncoding = new System.Text.UTF8Encoding(false);
@@ -570,6 +586,20 @@ Check(translated.Count == 41 && translated.Last().Id == "first", "cancel pending
 Console.WriteLine("PASS ordered and cancellable dual-track translation queue");
 
 var cloud = new Cloud(Environment.ProcessPath!, new CloudSettings { Profile = "test profile", Model = "test-model" });
+Check(!cloud.Settings.UseOpenAI && cloud.Settings.ProviderName == "Amazon Bedrock", "AWS remains default");
+var alternate = cloud.Settings with { UseOpenAI = true, OpenAIModel = "mock-openai" };
+var openAI = new Cloud(Environment.ProcessPath!, alternate, () => "synthetic-token");
+Check(await openAI.Converse("项目 A\n会议原文") == "模拟回复", "OpenAI text reply");
+foreach (var (service, text, expected) in new[] {
+    (new Cloud(Environment.ProcessPath!, alternate), "missing", "保存"),
+    (openAI, "auth", "拒绝访问"),
+    (openAI, "quota", "限制")
+})
+{
+    try { await service.Converse(text); throw new Exception("unexpected cloud reply"); }
+    catch (InvalidOperationException ex) { Check(ex.Message.Contains(expected), "OpenAI errors"); }
+}
+Console.WriteLine("PASS opt-in OpenAI model, pipe-only token, missing key, authorization and quota errors");
 var markerPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
 using (var stop = new CancellationTokenSource())
 {

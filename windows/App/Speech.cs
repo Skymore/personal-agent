@@ -83,10 +83,12 @@ sealed partial class MainWindow
         Refresh();
     }
 
+    Cloud CreateCloud() => new(Path.Combine(AppContext.BaseDirectory, "agent-cloud.exe"), preferences.Cloud, OpenAIKey.Read);
+
     void PrepareSpeech(Meeting meeting)
     {
         var dir = AppContext.BaseDirectory;
-        var service = cloud = new Cloud(Path.Combine(dir, "agent-cloud.exe"), preferences.Cloud);
+        var service = cloud = CreateCloud();
         void Error(string text) => DispatcherQueue.TryEnqueue(() =>
         {
             if (closed || active?.Id != meeting.Id) return;
@@ -191,7 +193,7 @@ sealed partial class MainWindow
         {
             var cues = await library.TranscriptAsync(record.Id, stop.Token);
             if (closed || cues.Count == 0) return;
-            if (active == null) status.Text = "Bedrock 正在整理会议…";
+            if (active == null) status.Text = $"{service.Settings.ProviderName} 正在整理会议…";
             var result = await service.Summarize(record, cues, stop.Token);
             stop.Token.ThrowIfCancellationRequested();
             if (closed || library.Get(record.Id) is not { } latest) return;
@@ -225,7 +227,7 @@ sealed partial class MainWindow
             var panel = new StackPanel { Spacing = 16 };
             panel.Children.Add(summary);
             panel.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.75,
-                Text = "点击生成将向 Bedrock 发送逐字稿和笔记，并更新纪要、默认标题与空白项目。按 AWS 用量计费。" });
+                Text = $"点击生成将向 {preferences.Cloud.ProviderName} 发送逐字稿和笔记，并更新纪要、默认标题与空白项目。按用量计费。" });
             var dialog = new ContentDialog
             {
                 XamlRoot = Content.XamlRoot, Title = "会议纪要", CloseButtonText = "关闭",
@@ -244,7 +246,7 @@ sealed partial class MainWindow
             if (closed) return;
             if (jump != null) await JumpToCue(meeting.Id, jump);
             else if (action == ContentDialogResult.Primary)
-                await Summarize(meeting, new Cloud(Path.Combine(AppContext.BaseDirectory, "agent-cloud.exe"), preferences.Cloud));
+                await Summarize(meeting, CreateCloud());
         }
         finally { dialogOpen = false; }
     }

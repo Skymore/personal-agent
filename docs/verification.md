@@ -17,6 +17,10 @@
 
 Mac 的辅助进程测试会连续模拟 12 组并行的双轨文字请求，检查取消正在运行的请求、关闭应用时保留原有纪要，以及本地补全结束后退出 Whisper。在优化构建中曾观测到子进程已结束、父进程仍停在 `waitUntilExit` 的情况。云端与 Whisper 进程现使用终止回调通知调用者。
 
+## 可选的 OpenAI 文字服务
+
+Go 测试使用内存中的 HTTP 传输替身检查端点、请求头、模型、输入和 `store: false`，覆盖正常回复、过滤、拒绝、截断、鉴权、限流与异常响应。两端各自启动模拟辅助进程，确认密钥只通过标准输入传递，错误不会触发其他服务。测试不访问真实凭据，不联系 OpenAI。
+
 ## 仍需真机验证
 
 - [ ] 首次打开设置时检查麦克风和屏幕录制状态，分别允许和拒绝，返回应用后再次检查。确认仅授权时没有新会议或媒体文件。麦克风使用 [AVCaptureDevice.authorizationStatus](https://developer.apple.com/documentation/avfoundation/avcapturedevice/authorizationstatus%28for%3A%29)，屏幕权限使用 [CGPreflightScreenCaptureAccess](https://developer.apple.com/documentation/coregraphics/cgpreflightscreencaptureaccess%28%29) 和 [CGRequestScreenCaptureAccess](https://developer.apple.com/documentation/coregraphics/cgrequestscreencaptureaccess%28%29)。离线仅用合成错误检查拒绝提示与其他错误的区分。
@@ -24,6 +28,7 @@ Mac 的辅助进程测试会连续模拟 12 组并行的双轨文字请求，检
 - [ ] 用音画同步测试源连续录制一小时，测首尾偏差、字幕延迟、内存、CPU 和操作响应时间。
 - [ ] 检查暂停、单独关麦、切换显示器与窗口、目标窗口退出、视频尾段写入和异常退出恢复。
 - [ ] 逐个测试全屏、多桌面、隐藏所有入口时的恢复、字幕穿透、第三方共享接收端可见性。
+- [ ] 使用测试凭据验证 macOS 钥匙串和 Windows 凭据管理器的保存、更新、拒绝访问和删除。使用已授权的测试账号验证 OpenAI 模型权限与实际返回内容。
 - [ ] 在允许的 AWS 测试账号上用非敏感样本确认实时识别、翻译、纪要、断网和凭据失效。检查双流费用。
 - [ ] Windows 客户端单独验收。调整窗口宽度检查三栏与紧凑模式之间保留分类，搜索后逐个定位，回放时切换分类，再从历史会议返回正在录制的内容。用测试会议确认打开文件夹、回收站和取消删除。切换默认麦克风和指定麦克风，断开指定设备后检查设置及启动提示。回看历史时按笔记快捷键，确认返回正在录制的会议。Go 辅助程序可交叉编译，不代表 Windows 界面和采集已完成。
 

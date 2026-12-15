@@ -25,7 +25,7 @@ sealed partial class MainWindow
             buttons.Children.Add(copy);
             var message = new TextBlock { TextWrapping = TextWrapping.Wrap };
             var disclosure = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.75,
-                Text = "生成时会将当天的会议标题、项目和纪要发送给 Bedrock。没有纪要时发送逐字稿和笔记。按项目分别请求，按量计费。" };
+                Text = $"生成时会将当天的会议标题、项目和纪要发送给 {preferences.Cloud.ProviderName}。没有纪要时发送逐字稿和笔记。按项目分别请求，按量计费。" };
             var content = new StackPanel { Spacing = 12 };
             var body = new StackPanel { Spacing = 12 };
             foreach (var control in new UIElement[] { picker, buttons, disclosure, message, content }) body.Children.Add(control);
@@ -79,7 +79,7 @@ sealed partial class MainWindow
             generate.Click += async (_, _) =>
             {
                 var date = picker.Date?.Date ?? DateTime.Today;
-                var service = new Cloud(Path.Combine(AppContext.BaseDirectory, "agent-cloud.exe"), preferences.Cloud);
+                var service = CreateCloud();
                 var root = library.Root;
                 generate.IsEnabled = picker.IsEnabled = false;
                 message.Text = "正在按项目整理…";

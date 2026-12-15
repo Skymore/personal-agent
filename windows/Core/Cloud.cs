@@ -11,6 +11,10 @@ public sealed record CloudSettings
     public string Region { get; init; } = "us-west-2";
     public string Profile { get; init; } = "";
     public string Model { get; init; } = "";
+    public bool UseOpenAI { get; init; }
+    public string OpenAIModel { get; init; } = "";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string ProviderName => UseOpenAI ? "OpenAI" : "Amazon Bedrock";
     public string Language { get; init; } = "auto";
     public string Target { get; init; } = "简体中文";
     public bool Transcribe { get; init; }
@@ -18,7 +22,7 @@ public sealed record CloudSettings
     public bool Summarize { get; init; }
 }
 
-public sealed class Cloud(string executable, CloudSettings settings)
+public sealed class Cloud(string executable, CloudSettings settings, Func<string>? readOpenAIKey = null)
 {
     public CloudSettings Settings => settings;
 
@@ -29,8 +33,14 @@ public sealed class Cloud(string executable, CloudSettings settings)
             UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true,
             StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = Encoding.UTF8,
-            ArgumentList = { "-region", settings.Region, "-profile", settings.Profile }
         };
+        if (args[^1] != "openai")
+        {
+            info.ArgumentList.Add("-region");
+            info.ArgumentList.Add(settings.Region);
+            info.ArgumentList.Add("-profile");
+            info.ArgumentList.Add(settings.Profile);
+        }
         foreach (var arg in args) info.ArgumentList.Add(arg);
         return Process.Start(info)!;
     }
@@ -38,8 +48,17 @@ public sealed class Cloud(string executable, CloudSettings settings)
     public async Task<string> Converse(string prompt, CancellationToken cancellation = default)
     {
         cancellation.ThrowIfCancellationRequested();
-        if (string.IsNullOrWhiteSpace(settings.Model)) throw new InvalidOperationException("请设置 Bedrock 模型 ID。");
-        using var child = Start("-model", settings.Model, "converse");
+        var model = settings.UseOpenAI ? settings.OpenAIModel : settings.Model;
+        if (string.IsNullOrWhiteSpace(model))
+            throw new InvalidOperationException($"请设置 {settings.ProviderName} 模型 ID。");
+        if (settings.UseOpenAI)
+        {
+            string? key = readOpenAIKey?.Invoke();
+            if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("请先在设置中保存 OpenAI API 密钥。");
+            prompt = JsonSerializer.Serialize(new { key, prompt });
+        }
+        cancellation.ThrowIfCancellationRequested();
+        using var child = Start("-model", model, settings.UseOpenAI ? "openai" : "converse");
         using var stop = cancellation.Register(() =>
         {
             try { child.Kill(); }
@@ -58,8 +77,11 @@ public sealed class Cloud(string executable, CloudSettings settings)
         return child.ExitCode switch
         {
             0 => text,
-            3 => throw new InvalidOperationException("已达到 Bedrock 模型的上下文或输出上限。本次结果未保存，请选择支持更长内容的模型。"),
-            4 => throw new InvalidOperationException("Bedrock 未返回可用的完整文字。本次结果未保存。"),
+            3 => throw new InvalidOperationException("已达到模型的上下文或输出上限。本次结果未保存，请选择支持更长内容的模型。"),
+            4 => throw new InvalidOperationException("模型未返回可用的完整文字。本次结果未保存。"),
+            5 => throw new InvalidOperationException("OpenAI 拒绝访问，请检查 API 密钥和模型权限。"),
+            6 => throw new InvalidOperationException("已达到 OpenAI 用量或请求速率限制。"),
+            _ when settings.UseOpenAI => throw new InvalidOperationException("OpenAI 请求失败，请检查模型 ID 和网络。"),
             _ => throw new InvalidOperationException("Bedrock 请求失败，请检查区域、模型与 AWS 权限。")
         };
     }

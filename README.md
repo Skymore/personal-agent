@@ -77,6 +77,8 @@ Mac 上仍有录制、剩余字幕、翻译、纪要、补全或导出任务时�
 
 Mac 在「设置 → 云服务 → 文字服务」选择 OpenAI，填写支持 [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create/) 的模型 ID，在密钥框输入 API 密钥，点击「存入钥匙串」。密钥不会写入应用偏好设置。可在此处更新或删除密钥。
 
+Windows 在「设置 → 语音与云服务」中选择 OpenAI，填写模型 ID 和 API 密钥后点击保存。密钥使用本机 Windows 凭据管理器，密钥框留空可以保留原值。勾选删除密钥并保存可移除本机凭据。
+
 选择 OpenAI 后，翻译、纪要、每日总结和问答使用同一个文字服务。切换服务会关闭自动翻译和自动纪要，按需重新开启。正在录制的会议沿用开始时的服务。音频仍由本地 Whisper 或启用的 Amazon Transcribe 识别。OpenAI 只接收所选文字任务的内容，请求设置 `store: false`。服务端数据处理取决于账号与[数据控制设置](https://developers.openai.com/api/docs/guides/your-data/)。模型拒绝回答、内容不完整或服务不可用时不会自动转发给其他服务。
 
 [离线测试与真机验收清单](docs/verification.md)
@@ -137,9 +139,9 @@ Windows 会议标题旁的更多菜单可打开媒体文件夹或删除会议。
 
 Windows 侧栏的「每日总结」可以按本地日期查看、生成、复制 Markdown 和打开来源会议。生成规则及本地保存格式与 Mac 一致。
 
-Windows 侧栏的「跨会议问答」支持按项目和时间段在本机查找片段。确认来源后可发送给 Bedrock 生成回答，回看本地保存的历史问答，点击回答中的来源编号或纪要中的时间戳可跳转到原句。有录音时同步开始播放。无法匹配的引用按原文显示。
+Windows 侧栏的「跨会议问答」支持按项目和时间段在本机查找片段。确认来源后可发送给所选文字服务生成回答，回看本地保存的历史问答，点击回答中的来源编号或纪要中的时间戳可跳转到原句。有录音时同步开始播放。无法匹配的引用按原文显示。
 
-「设置」可分别启用 Amazon Transcribe 识别、Bedrock 翻译和自动纪要。默认关闭。选择历史会议，点击「纪要」可查看已保存结果或单次发送给 Bedrock 生成纪要。区域、Profile 和模型的配置方式同上。
+「设置」可分别启用 Amazon Transcribe 识别、翻译和自动纪要。默认关闭。选择历史会议，点击「纪要」可查看已保存结果或单次发送给所选文字服务生成纪要。区域、Profile 和模型的配置方式同上。
 
 在装有 .NET 8 SDK、Visual Studio 2022 C++ 桌面工具、Windows SDK、CMake、Go 1.24+、Git 和 PowerShell 7.3+ 的 Windows 主机运行以下命令。
 

@@ -140,15 +140,35 @@ sealed partial class MainWindow
             var profile = new TextBox { Header = "本机 AWS Profile（留空使用默认值）", Text = config.Profile };
             var language = new ComboBox { Header = "识别语言", ItemsSource = new[] { "auto", "zh-CN", "en-US" }, SelectedItem = config.Language };
             var transcribe = new CheckBox { Content = "Amazon Transcribe 实时识别", IsChecked = config.Transcribe };
+            var provider = new ComboBox { Header = "文字服务", ItemsSource = new[] { "Amazon Bedrock", "OpenAI" },
+                SelectedIndex = config.UseOpenAI ? 1 : 0 };
             var model = new TextBox { Header = "Bedrock 模型 ID", Text = config.Model };
+            var openAIModel = new TextBox { Header = "OpenAI 模型 ID", Text = config.OpenAIModel };
+            var key = new PasswordBox { Header = "OpenAI API 密钥", PlaceholderText = "留空保留 Windows 凭据管理器中的密钥" };
+            var removeKey = new CheckBox { Content = "保存时删除已存的 OpenAI 密钥" };
+            removeKey.Checked += (_, _) => key.IsEnabled = false;
+            removeKey.Unchecked += (_, _) => key.IsEnabled = true;
             var target = new TextBox { Header = "翻译目标语言", Text = config.Target };
             var translate = new CheckBox { Content = "翻译定稿字幕", IsChecked = config.Translate };
             var summarize = new CheckBox { Content = "结束后自动整理会议纪要", IsChecked = config.Summarize };
-            panel.Children.Add(new TextBlock { Text = "语音与 AWS · 下次录音生效", FontSize = 18 });
-            foreach (var control in new Control[] { language, transcribe, region, profile, model, target, translate, summarize })
+            void ShowProvider()
+            {
+                var openAI = provider.SelectedIndex == 1;
+                model.Visibility = openAI ? Visibility.Collapsed : Visibility.Visible;
+                openAIModel.Visibility = key.Visibility = removeKey.Visibility = openAI ? Visibility.Visible : Visibility.Collapsed;
+            }
+            ShowProvider();
+            provider.SelectionChanged += (_, _) =>
+            {
+                translate.IsChecked = summarize.IsChecked = false;
+                ShowProvider();
+            };
+            panel.Children.Add(new TextBlock { Text = "语音与云服务 · 下次录音生效", FontSize = 18 });
+            foreach (var control in new Control[] { language, transcribe, region, profile, provider, model, openAIModel,
+                key, removeKey, target, translate, summarize })
                 panel.Children.Add(control);
             panel.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
-                Text = "默认在本机运行 Whisper。开启云识别将分两条流发送麦克风和系统声音。auto 支持会议中途切换普通话和英语。翻译发送定稿文字，纪要发送逐字稿和笔记。使用本机 AWS 配置，按用量计费。" });
+                Text = "默认在本机运行 Whisper。开启云识别将分两条流发送麦克风和系统声音。auto 支持会议中途切换普通话和英语。翻译向所选文字服务发送定稿文字，纪要发送逐字稿和笔记。按用量计费。切换服务后需重新开启自动翻译和纪要。" });
             var dialog = new ContentDialog
             {
                 Title = "设置", XamlRoot = Content.XamlRoot, Content = new ScrollViewer { Content = panel, MaxHeight = 480 },
@@ -162,6 +182,11 @@ sealed partial class MainWindow
             }
             int requested = limited.IsChecked == true ? (int)limit.Value : 0;
             if (!await ConfirmLimit(requested) || closed) return;
+            if (provider.SelectedIndex == 1)
+            {
+                if (removeKey.IsChecked == true) OpenAIKey.Remove();
+                else if (!string.IsNullOrWhiteSpace(key.Password)) OpenAIKey.Save(key.Password.Trim());
+            }
             preferences.MediaLimitGB = requested;
             preferences.Microphone = devices[microphone.SelectedIndex].Id;
             preferences.Calendar = calendar.IsChecked == true;
@@ -175,6 +200,7 @@ sealed partial class MainWindow
             preferences.Cloud = new CloudSettings
             {
                 Region = region.Text.Trim(), Profile = profile.Text.Trim(), Model = model.Text.Trim(),
+                UseOpenAI = provider.SelectedIndex == 1, OpenAIModel = openAIModel.Text.Trim(),
                 Language = (string)language.SelectedItem, Target = target.Text.Trim(),
                 Transcribe = transcribe.IsChecked == true, Translate = translate.IsChecked == true,
                 Summarize = summarize.IsChecked == true
