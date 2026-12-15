@@ -62,6 +62,8 @@ sealed partial class MainWindow : Window
         sidebar.RowDefinitions.Add(new RowDefinition());
         var tools = new StackPanel { Spacing = 10 };
         recall.Click += async (_, _) => await RecallWindow();
+        daily.Click += async (_, _) => await ReportsWindow();
+        tools.Children.Add(daily);
         tools.Children.Add(recall);
         tools.Children.Add(search);
         sidebar.Children.Add(tools);
@@ -142,7 +144,7 @@ sealed partial class MainWindow : Window
         UpdateOverlay();
         bool running = capture != null;
         record.IsEnabled = !stopping;
-        recall.IsEnabled = !running && !stopping;
+        daily.IsEnabled = recall.IsEnabled = !running && !stopping;
         record.Content = running ? "停止" : "开始录音";
         pause.IsEnabled = mute.IsEnabled = mark.IsEnabled = note.IsEnabled = running && !stopping;
         pause.Content = capture?.Paused == true ? "继续" : "暂停";

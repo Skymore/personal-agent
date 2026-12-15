@@ -161,6 +161,11 @@ struct Checks {
             precondition(record.calendarLink?.attendees == ["周明"] && record.calendarLink?.start == record.created)
             let lines = try library.catalog.cues(record.id)
             precondition(lines.first?.text == "Test note")
+            let day = DailyReport.key(record.created)
+            let report = try library.catalog.report(day: day)
+            precondition(report?.projects.first?.text == "来自 Windows")
+            try library.catalog.save(DailyReport(day: day, created: Date(),
+                projects: [ProjectDay(name: "Alpha", meetings: [record.id], text: "日报 Swift")]))
             let history = try library.catalog.answers()
             let evidence = try history[0].resolve(in: library.catalog, meetings: [record])
             precondition(history[0].text == "来自 C# [1]" && evidence.first?.cue.id == "mic-0.wav")

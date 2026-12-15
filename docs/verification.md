@@ -38,6 +38,6 @@
 
 ## 双端格式往返测试
 
-在同时安装 .NET 8、Swift 和 Mac 构建依赖的机器上执行 `scripts/test-exchange.sh`。测试在临时目录里先用 C# 生成一条麦克风录音、字幕和元数据，再通过 Swift 读取音频并补写另一条音轨、纪要、人工发言人姓名和笔记，最后由 C# 验证日期、姓名、全文检索与两轨叠加后的样本值。两端还会写入并相互解析问答来源引用。测试不读写个人记录库。
+在同时安装 .NET 8、Swift 和 Mac 构建依赖的机器上执行 `scripts/test-exchange.sh`。测试在临时目录里先用 C# 生成一条麦克风录音、字幕和元数据，再通过 Swift 读取音频并补写另一条音轨、纪要、人工发言人姓名和笔记，最后由 C# 验证日期、姓名、全文检索与两轨叠加后的样本值。两端还会写入并相互解析日历关联、按项目汇总的日报及问答来源引用。测试不读写个人记录库。
 
 `dotnet run --project windows/Checks` 可单独测试 C# 音轨、SQLite、Markdown 和双语字幕导出。在 Windows 上还会用 Media Foundation 将同一段合成录音编码成 MP3 和 M4A，重新读取并检查时长。Mac 本地构建和合成语音测试完成后，可以使用 `dotnet run --project windows/Checks -- .build/speech/agent-speech .build/ggml-tiny.bin .build/test-speech.wav` 验证 C# 与原生识别进程的通信。

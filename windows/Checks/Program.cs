@@ -37,6 +37,8 @@ if (args.Length == 2 && args[0] == "--exchange")
         exchange.Save(record with { CalendarLink = new("test", "合成日程", record.Created, record.Created + 60, ["周明"]) });
         exchange.Save(record.Id, new Cue("mic-0.wav", 0, 1, "mic", "Test note"));
         exchange.Save(SavedAnswer.New("测试问题", "来自 C# [1]", exchange.FindEvidence(["note"], [record])));
+        exchange.Save(new DailyReport(DailyReport.Key(record.LocalDate), record.Created,
+            [new ProjectDay("Alpha", [record.Id], "来自 Windows")]));
         var capture = new AudioSession(exchange.Folder(record.Id), _ => {});
         capture.Append("mic", Enumerable.Repeat((short)8192, 16000).ToArray(), 0);
         capture.Finish();
@@ -45,6 +47,7 @@ if (args.Length == 2 && args[0] == "--exchange")
     {
         var record = exchange.Meetings("Swift").Single();
         Check(record.Summary == "来自 Swift", "metadata from Swift");
+        Check(exchange.Report(record.LocalDate)?.Projects.Single().Text == "日报 Swift", "report from Swift");
         Check(record.CalendarLink?.Attendees.Single() == "周明", "calendar round trip");
         var transcript = exchange.Transcript(record.Id);
         Check(transcript.Last().Text == "确认", "note from Swift");
@@ -126,6 +129,22 @@ try
     Check(read.Meetings("周明").Single().Id == meeting.Id && read.Get(meeting.Id)?.CalendarLink?.Title == "合成日程",
         "attendee lookup");
     Console.WriteLine("PASS calendar overlap, pause, ambiguity, custom titles and attendees");
+    var empty = Meeting.New(DateTimeOffset.Now);
+    library.Save(empty);
+    var date = meeting.LocalDate.Date;
+    var all = read.DailySources(date);
+    Check(all.Count == 2 && read.DailySources(date, meeting.Id).Count == 1, "exclude active and empty meetings");
+    List<string> requests = [];
+    var report = await read.MakeReport(date, all, prompt =>
+    {
+        requests.Add(prompt);
+        return Task.FromResult("工作总结");
+    });
+    Check(requests.Count == 2 && requests.Any(s => s.Contains("回答") && !s.Contains("讨论 SQLite")) &&
+        requests.Any(s => s.Contains("使用 SQLite")), "group by project, prefer summary");
+    library.Save(report);
+    Check(read.Report(date)?.Markdown == report.Markdown && report.Projects.Length == 2, "report readback");
+    Console.WriteLine("PASS daily sources, grouping, local day, Markdown and saved report");
     Cue[] rows = [
         new("b", 5, 5, null, "重点"),
         new("c", 3601.456, 3601.9996, "system", "讨论 Swift", Translation: "Discuss Swift", SpeakerName: "Taylor")
