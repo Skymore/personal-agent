@@ -9,11 +9,12 @@ use aws_smithy_types::{
     event_stream::{Header, HeaderValue, Message},
 };
 use bytes::Bytes;
+use futures_util::StreamExt;
 use http::Response;
 use http_body::Frame;
 use http_body_util::{BodyExt, StreamBody};
 use serde_json::{Value, json};
-use std::{io::Cursor, time::Duration};
+use std::{io, time::Duration};
 
 fn synthetic() -> aws_types::sdk_config::Builder {
     SdkConfig::builder()
@@ -115,24 +116,22 @@ async fn language_and_track_options() {
     }
 }
 
-fn transcription_events() -> Bytes {
+fn transcription_event(partial: bool) -> Bytes {
     let mut response = Vec::new();
-    for partial in [true, false] {
-        let body = json!({"Transcript":{"Results":[{"StartTime":0.0,"EndTime":0.1,"IsPartial":partial,
+    let body = json!({"Transcript":{"Results":[{"StartTime":0.0,"EndTime":0.1,"IsPartial":partial,
             "Alternatives":[{"Transcript":"你好！ Hi.","Items":[
                 {"Type":"pronunciation","Content":"你好","Speaker":"0","StartTime":0.01,"EndTime":0.04},
                 {"Type":"punctuation","Content":"！"},
                 {"Type":"pronunciation","Content":"Hi","Speaker":"1","StartTime":0.05,"EndTime":0.1}]}]}]}});
-        let mut event = Message::new(body.to_string());
-        for (name, value) in [
-            (":message-type", "event"),
-            (":event-type", "TranscriptEvent"),
-            (":content-type", "application/json"),
-        ] {
-            event = event.add_header(Header::new(name, HeaderValue::String(value.into())));
-        }
-        write_message_to(&event, &mut response).unwrap();
+    let mut event = Message::new(body.to_string());
+    for (name, value) in [
+        (":message-type", "event"),
+        (":event-type", "TranscriptEvent"),
+        (":content-type", "application/json"),
+    ] {
+        event = event.add_header(Header::new(name, HeaderValue::String(value.into())));
     }
+    write_message_to(&event, &mut response).unwrap();
     response.into()
 }
 
@@ -156,38 +155,70 @@ async fn transcribe_stream() {
                 value
             );
         }
-        let data = futures_util::stream::once(async move {
-            let mut body = request.into_body().collect().await.unwrap().to_bytes();
-            for expected in [&[12u8; 3200][..], &[12u8; 64][..], &[]] {
-                let event = read_message_from(&mut body).unwrap();
-                let packet = read_message_from(event.payload().clone()).unwrap();
-                assert_eq!(packet.payload().as_ref(), expected);
-            }
-            Ok::<_, std::io::Error>(Frame::data(transcription_events()))
-        });
+        let data =
+            futures_util::stream::unfold(Some((request.into_body(), true)), |state| async move {
+                let (mut body, partial) = state?;
+                let mut bytes = if partial {
+                    body.frame().await.unwrap().unwrap().into_data().unwrap()
+                } else {
+                    (&mut body).collect().await.unwrap().to_bytes()
+                };
+                let sizes: &[usize] = if partial { &[3200] } else { &[64, 0] };
+                for &size in sizes {
+                    let event = read_message_from(&mut bytes).unwrap();
+                    let packet = read_message_from(event.payload().clone()).unwrap();
+                    assert_eq!(packet.payload().as_ref(), vec![12; size]);
+                }
+                let frame = Frame::data(transcription_event(partial));
+                Some((Ok::<_, io::Error>(frame), partial.then_some((body, false))))
+            });
         Response::builder()
             .header("content-type", "application/vnd.amazon.eventstream")
-            .body(SdkBody::from_body_1_x(StreamBody::new(data)))
+            .body(SdkBody::from_body_1_x(StreamBody::new(data.fuse())))
             .unwrap()
     });
     let config = synthetic().http_client(client).build();
-    let frames = audio::frames(Cursor::new(vec![12u8; 3264]));
-    let mut buffer = Vec::new();
+    // Withhold the rest of the audio and EOF until the partial reaches stdout.
+    struct Output {
+        bytes: Vec<u8>,
+        input: Option<mpsc::Sender<Result<Vec<u8>>>>,
+    }
+    impl io::Write for Output {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.bytes.write(bytes)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            if let Some(input) = self.input.take() {
+                assert!(self.bytes.ends_with(b"\n"));
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&self.bytes).unwrap()["final"],
+                    false
+                );
+                input.try_send(Ok(vec![12; 64])).unwrap();
+            }
+            Ok(())
+        }
+    }
+    let (input, frames) = mpsc::channel(1);
+    input.try_send(Ok(vec![12; 3200])).unwrap();
+    let mut output = Output {
+        bytes: Vec::new(),
+        input: Some(input),
+    };
     let options = Options {
         language: "auto".into(),
         speakers: true,
         ..Default::default()
     };
-    transcribe(
-        &config,
-        &options,
-        frames,
-        Duration::from_secs(3),
-        &mut buffer,
+    let wait = Duration::from_secs(3);
+    timeout(
+        wait,
+        transcribe(&config, &options, frames, wait, &mut output),
     )
     .await
+    .expect("missing partial before end of input")
     .unwrap();
-    let lines: Vec<Value> = String::from_utf8(buffer)
+    let lines: Vec<Value> = String::from_utf8(output.bytes)
         .unwrap()
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
