@@ -16,7 +16,8 @@
 
 ## 仍需真机验证
 
-- [ ] 权限拒绝、首次授权、设备切换、外放回声、睡眠唤醒和重新录制。
+- [ ] 首次打开设置时检查麦克风和屏幕录制状态，分别允许和拒绝，返回应用后再次检查。确认仅授权时没有新会议或媒体文件。麦克风使用 [AVCaptureDevice.authorizationStatus](https://developer.apple.com/documentation/avfoundation/avcapturedevice/authorizationstatus%28for%3A%29)，屏幕权限使用 [CGPreflightScreenCaptureAccess](https://developer.apple.com/documentation/coregraphics/cgpreflightscreencaptureaccess%28%29) 和 [CGRequestScreenCaptureAccess](https://developer.apple.com/documentation/coregraphics/cgrequestscreencaptureaccess%28%29)。离线仅用合成错误检查拒绝提示与其他错误的区分。
+- [ ] 设备切换、外放回声、睡眠唤醒和重新录制。
 - [ ] 用音画同步测试源连续录制一小时，测首尾偏差、字幕延迟、内存、CPU 和操作响应时间。
 - [ ] 检查暂停、单独关麦、切换显示器与窗口、目标窗口退出、视频尾段写入和异常退出恢复。
 - [ ] 逐个测试全屏、多桌面、隐藏所有入口时的恢复、字幕穿透、第三方共享接收端可见性。

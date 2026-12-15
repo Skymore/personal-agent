@@ -98,9 +98,16 @@ final class SegmentWriter {
 
 enum RecordingError: LocalizedError {
     case microphone, disconnected, display, format, empty, noVideo, video
+    static func startMessage(_ error: Error) -> String {
+        if (error as? SCStreamError)?.code == .userDeclined {
+            return "无法记录系统声音。请在「设置 → 通用 → 录制权限」中检查屏幕与系统音频录制权限。"
+        }
+        return error.localizedDescription
+    }
+
     var errorDescription: String? {
         switch self {
-        case .microphone: return "请在系统设置中允许麦克风访问。"
+        case .microphone: return "请在「设置 → 通用 → 录制权限」中检查麦克风权限。"
         case .disconnected: return "所选麦克风未连接，请在通用设置中重新选择。"
         case .display: return "未找到可采集的显示器，请检查屏幕与系统音频录制权限。"
         case .format: return "无法转换音频格式。"

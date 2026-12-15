@@ -224,7 +224,7 @@ final class Store: ObservableObject {
             timer = clockTimer
             if !options.speech && !Whisper.bundled.available { error = "未安装 Whisper，本次仅录音。" }
         } catch {
-            self.error = error.localizedDescription
+            self.error = RecordingError.startMessage(error)
             await queue?.drain()
             try? library.catalog.remove(id)
             try? FileManager.default.removeItem(at: library.folder(id))

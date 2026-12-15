@@ -1,11 +1,21 @@
 import Foundation
 import AVFoundation
+import ScreenCaptureKit
 
 
 private func sandbox() throws -> Library {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     return Library(root: root)
+}
+
+func recordingPermissionMessages() {
+    let declined = NSError(domain: SCStreamError.errorDomain, code: SCStreamError.Code.userDeclined.rawValue)
+    precondition(RecordingError.startMessage(declined).contains("屏幕与系统音频录制权限"))
+    let other = NSError(domain: "test", code: declined.code, userInfo: [NSLocalizedDescriptionKey: "other"])
+    precondition(RecordingError.startMessage(other) == "other")
+    precondition(RecordingError.startMessage(RecordingError.microphone).contains("麦克风权限"))
+    print("PASS synthetic permission errors preserve unrelated failures")
 }
 
 func pauseAndResume() {
@@ -235,6 +245,7 @@ struct Checks {
             try library.catalog.save(Cue(id: "note", time: 0.5, end: 0.5, track: nil, text: "确认"), in: record.id)
             return
         }
+        recordingPermissionMessages()
         pauseAndResume()
         try convertCaptureBuffers()
         searchAndSubtitles()

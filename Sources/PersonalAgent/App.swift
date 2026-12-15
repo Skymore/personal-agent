@@ -92,6 +92,63 @@ struct MicrophonePicker: View {
     }
 }
 
+struct RecordingPermissions: View {
+    @State private var microphone = AVAuthorizationStatus.notDetermined
+    @State private var screen = false
+    @State private var requestedScreen = false
+
+    private func refresh() {
+        microphone = AVCaptureDevice.authorizationStatus(for: .audio)
+        screen = CGPreflightScreenCaptureAccess()
+    }
+
+    private var allowed: some View {
+        Label("已允许", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+    }
+
+    var body: some View {
+        Section("录制权限") {
+            LabeledContent("麦克风") {
+                switch microphone {
+                case .authorized: allowed
+                case .notDetermined:
+                    Button("请求麦克风权限") {
+                        Task {
+                            _ = await AVCaptureDevice.requestAccess(for: .audio)
+                            refresh()
+                        }
+                    }
+                case .restricted: Text("系统限制访问").foregroundStyle(.orange)
+                default: Text("未允许").foregroundStyle(.orange)
+                }
+            }
+            LabeledContent("屏幕与系统音频录制") {
+                if screen { allowed }
+                else if requestedScreen { Text("未允许").foregroundStyle(.orange) }
+                else {
+                    Button("请求录制权限") {
+                        requestedScreen = true
+                        screen = CGRequestScreenCaptureAccess()
+                    }
+                }
+            }
+            Text("录制系统声音需要第二项权限。只有手动选择录屏范围后才保存画面。请求权限不会开始录制。")
+                .font(.callout).foregroundStyle(.secondary)
+            if microphone == .denied || (requestedScreen && !screen) {
+                Text("在「系统设置 → 隐私与安全性」中允许 Personal Agent 访问对应项目。请按系统提示重新打开应用。")
+                    .font(.callout)
+                Button("打开系统设置") {
+                    if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.systempreferences") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
+        }
+        .onAppear(perform: refresh)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+    }
+}
+
 struct Preferences: View {
     @AppStorage("clickThrough") var clickThrough = false
     @AppStorage("noDock") var noDock = false
@@ -112,6 +169,7 @@ struct Preferences: View {
                     Text("English").tag("en")
                 }
             }
+            RecordingPermissions()
             Section("字幕") {
                 Slider(value: $size, in: 14...32, step: 1) { Text("字号  \(Int(size))") }
                 Slider(value: $opacity, in: 0.1...1) { Text("背景透明度") }
@@ -324,8 +382,13 @@ struct LibraryView: View {
                         .id(meeting.id)
                 }
             } else {
-                ContentUnavailableView("开始一场会议", systemImage: "waveform",
-                    description: Text("按 ⌃⌥⌘R 记录系统声音和麦克风。\n录制前请先征得与会者同意。"))
+                ContentUnavailableView {
+                    Label("开始一场会议", systemImage: "waveform")
+                } description: {
+                    Text("按 ⌃⌥⌘R 记录系统声音和麦克风。\n录制前请先征得与会者同意。")
+                } actions: {
+                    SettingsLink { Label("检查录制权限和麦克风", systemImage: "gearshape") }
+                }
             }
         }
     }
