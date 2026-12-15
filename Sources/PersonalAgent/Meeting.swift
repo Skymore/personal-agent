@@ -52,6 +52,7 @@ struct Meeting: Identifiable, Codable {
     var cues: [Cue] = []
     var summary = ""
     var endedAt: Date?
+    var mediaRemovedAt: Date?
     var calendarLink: CalendarLink?
     var defaultTitle: String { created.formatted(date: .abbreviated, time: .shortened) }
 
@@ -65,7 +66,7 @@ struct Meeting: Identifiable, Codable {
     var hasNotes = false
 
     private enum CodingKeys: String, CodingKey {
-        case id, created, title, project, duration, finished, cues, summary, endedAt, calendarLink
+        case id, created, title, project, duration, finished, cues, summary, endedAt, calendarLink, mediaRemovedAt
     }
 
     mutating func upsert(_ cue: Cue) {

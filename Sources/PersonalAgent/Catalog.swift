@@ -120,7 +120,22 @@ final class Catalog {
     }
 
     func remove(_ id: UUID) throws {
-        try write("DELETE FROM meetings WHERE id=?", [id.uuidString])
+        try execute("BEGIN")
+        do {
+            // A report can quote a deleted transcript even after its source link disappears.
+            try write("""
+                DELETE FROM reports WHERE EXISTS (
+                    SELECT 1 FROM json_each(reports.payload, '$.projects') AS project,
+                                  json_each(project.value, '$.meetings') AS source
+                    WHERE source.value=?
+                )
+                """, [id.uuidString])
+            try write("DELETE FROM meetings WHERE id=?", [id.uuidString])
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
     }
 
     func meetings() throws -> [Meeting] {

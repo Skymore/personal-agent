@@ -36,6 +36,8 @@ final class Store: ObservableObject {
     @Published var videoBusy = false
     @Published var hasVideo = false
     @Published var exporting: UUID?
+    @Published private(set) var pruning: UUID?
+    private var scanning = false
     private var video: ScreenRecorder?
     private var recorder: AudioCapture?
     private var captions: CaptionQueue?
@@ -227,6 +229,7 @@ final class Store: ObservableObject {
             await queue?.drain()
             for stream in pending.values { await stream.drain() }
             if options.summarize { summarize(id, options: options) }
+            await enforceMediaLimit()
         }
     }
 
@@ -336,7 +339,7 @@ final class Store: ObservableObject {
     }
 
     func play(at time: Double? = nil) {
-        guard let id = selected, id != liveID, !loading else { return }
+        guard let id = selected, id != liveID, id != pruning, current?.mediaRemovedAt == nil, !loading else { return }
         if time == nil && playing { player.pause(); playing = false; return }
         loading = true
         Task {
@@ -359,12 +362,42 @@ final class Store: ObservableObject {
         }
     }
 
+    private func enforceMediaLimit() async {
+        let defaults = UserDefaults.standard
+        let limit = Int64(defaults.integer(forKey: "mediaLimitGB")) * 1_000_000_000
+        guard limit > 0, !scanning else { return }
+        scanning = true
+        defer { scanning = false; pruning = nil }
+        do {
+            let batches = try await MediaBatch.scan(meetings, library: library)
+            for batch in MediaBatch.excess(batches, limit: limit) {
+                guard defaults.integer(forKey: "mediaLimitGB") == limit / 1_000_000_000,
+                      batch.id != exporting, meetings.contains(where: { $0.id == batch.id }),
+                      !(batch.id == selected && (player.currentItem != nil || loading)) else { break }
+                pruning = batch.id
+                try await batch.removeFiles()
+                edit(batch.id) { $0.mediaRemovedAt = Date() }
+            }
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func discard(_ id: UUID) {
+        guard id != liveID, id != exporting, id != pruning, !loading else { return }
+        if selected == id { resetPlayer() }
+        do {
+            try library.discard(id)
+            meetings.removeAll { $0.id == id }
+            if selected == id { selected = meetings.first?.id }
+            transcriptRevision += 1
+        } catch { self.error = error.localizedDescription }
+    }
+
     func reveal() {
         if let selected { NSWorkspace.shared.open(library.folder(selected)) }
     }
 
     func export(_ ext: String) {
-        guard let meeting = current, exporting == nil else { return }
+        guard let meeting = current, meeting.id != pruning, exporting == nil else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [UTType(filenameExtension: ext) ?? .data]
         panel.nameFieldStringValue = meeting.title.replacingOccurrences(of: "/", with: "-") + "." + ext

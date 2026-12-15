@@ -128,6 +128,7 @@ struct Checks {
         try recallChecks()
         try calendarChecks()
         try await dailyReportChecks()
+        try await mediaStorageChecks()
         try await interruptionAndMix()
         try await screenSegmentChecks()
         print("PASS timeline, search, subtitles, recovery, audio mix and M4A")

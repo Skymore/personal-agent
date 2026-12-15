@@ -125,3 +125,51 @@ func recallChecks() throws {
     precondition(chinese.first?.meetingID == one.id)
     print("PASS cross-meeting recall, project ranking, scope and source timestamps")
 }
+
+func mediaStorageChecks() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let library = Library(root: root)
+    let db = try library.catalog
+    var oldest = Meeting(created: Date(timeIntervalSince1970: 1), title: "one", finished: true)
+    let newer = Meeting(created: Date(timeIntervalSince1970: 2), title: "two", finished: true)
+    let active = Meeting(created: Date(timeIntervalSince1970: 0), title: "unfinished")
+    for meeting in [newer, active, oldest] {
+        try library.save(meeting)
+        let folder = library.folder(meeting.id)
+        try Data(count: 100).write(to: folder.appending(path: "system-0.wav"))
+        try Data(count: 200).write(to: folder.appending(path: "screen-900.mp4"))
+        try Data(count: 5).write(to: folder.appending(path: "notes.txt"))
+    }
+    let note = Cue(id: "note", time: 0, end: 0, track: nil, text: "preserved note")
+    try db.save(note, in: oldest.id)
+    let batches = try await MediaBatch.scan(library.load(), library: library)
+    precondition(batches.map(\.id) == [oldest.id, newer.id])
+    precondition(MediaBatch.excess(batches, limit: 0).isEmpty)
+    precondition(MediaBatch.excess(batches, limit: 600).isEmpty)
+    let remove = MediaBatch.excess(batches, limit: 300)
+    precondition(remove.map(\.id) == [oldest.id])
+    try await remove[0].removeFiles()
+    oldest.mediaRemovedAt = Date()
+    try library.save(oldest)
+    let originals = try db.cues(oldest.id)
+    precondition(originals == [note])
+    let files = try FileManager.default.contentsOfDirectory(atPath: library.folder(oldest.id).path)
+    precondition(files == ["notes.txt"])
+    let loaded = try library.load()
+    precondition(loaded.first { $0.id == oldest.id }?.mediaRemovedAt != nil)
+    let kept = try library.clips(active.id)
+    precondition(kept.count == 1)
+    let affected = DailyReport(day: "2026-12-10", created: Date(),
+                               projects: [ProjectDay(name: "one", meetings: [oldest.id, newer.id], text: "shared")])
+    let other = DailyReport(day: "2026-12-11", created: Date(),
+                            projects: [ProjectDay(name: "two", meetings: [newer.id], text: "separate")])
+    try db.save(affected)
+    try db.save(other)
+    try db.remove(oldest.id)
+    let references = try db.report(day: affected.day)
+    let remaining = try db.report(day: other.day)
+    let hits = try db.search("preserved")
+    precondition(references == nil && remaining == other && hits.isEmpty)
+    print("PASS default retention, oldest-first media cap, note retention and derived report removal")
+}

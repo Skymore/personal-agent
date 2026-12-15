@@ -19,7 +19,7 @@ swift build -c release
 app=".build/Personal Agent.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 rm -f "$app/Contents/MacOS/whisper-cli"
-cp "$lame/bin/lame" "$app/Contents/MacOS/"
+/usr/bin/install -m 755 "$lame/bin/lame" "$app/Contents/MacOS/lame"
 cp "$lame/COPYING" "$app/Contents/Resources/LAME-COPYING"
 cp "$lame/LICENSE" "$app/Contents/Resources/LAME-LICENSE"
 cp .build/agent-cloud .build/release/PersonalAgent .build/speech/agent-speech "$app/Contents/MacOS/"

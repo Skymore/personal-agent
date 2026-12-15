@@ -15,7 +15,6 @@ struct PersonalAgent: App {
                 .frame(minWidth: 890, minHeight: 540)
                 .background(WindowReader())
                 .onAppear { lifecycle.store = store; Windows.shared.install(store) }
-
         }
         .defaultSize(width: 1120, height: 720)
         .commands { CommandGroup(replacing: .newItem) {} }
@@ -39,6 +38,7 @@ struct PersonalAgent: App {
         Settings {
             TabView {
                 Preferences().tabItem { Label("通用", systemImage: "gear") }
+                StoragePreferences().tabItem { Label("存储", systemImage: "internaldrive") }
                 CloudPreferences().tabItem { Label("AWS", systemImage: "cloud") }
             }.padding()
         }
@@ -119,6 +119,7 @@ struct LibraryView: View {
     @State private var term = ""
     @FocusState private var noteFocused: Bool
     @State private var editing: Meeting?
+    @State private var removal: Meeting?
     @State private var daily = false
     @State private var recall = false
 
@@ -131,107 +132,7 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $category) {
-                Section("记录库") {
-                    Label("全部会议", systemImage: "waveform").tag("all")
-                    Label("含重点和笔记", systemImage: "bookmark").tag("notes")
-                }
-                Section("回顾") {
-                    Button { recall = true } label: {
-                        Label("跨会议问答", systemImage: "text.bubble")
-                    }.buttonStyle(.plain)
-                    Button { daily = true } label: {
-                        Label("每日总结", systemImage: "calendar")
-                    }.buttonStyle(.plain)
-                }
-                Section("项目") {
-                    ForEach(Set(store.meetings.map(\.project)).sorted(), id: \.self) { name in
-                        Label(name.isEmpty ? "未分类" : name, systemImage: "folder").tag("p:" + name)
-                    }
-                }
-            }.navigationSplitViewColumnWidth(min: 145, ideal: 175)
-                .safeAreaInset(edge: .bottom) {
-                    SettingsLink { Label("设置", systemImage: "gearshape") }
-                        .buttonStyle(.plain).padding().frame(maxWidth: .infinity, alignment: .leading)
-                }
-        } content: {
-            List(results, selection: $store.selected) { meeting in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(meeting.title).font(.headline).lineLimit(1)
-                    HStack {
-                        Text(meeting.created, style: .date)
-                        Spacer()
-                        if store.liveID == meeting.id { Text("录制中").foregroundStyle(.red) }
-                        else { Text(clock(meeting.duration)).monospacedDigit() }
-                    }.font(.caption).foregroundStyle(.secondary)
-                    if let match = hits[meeting.id]?.first {
-                        Text(clock(match.time) + " · " + (match.text.localizedCaseInsensitiveContains(term)
-                            ? match.text : match.translation ?? match.text))
-                            .lineLimit(2).foregroundStyle(.secondary)
-                    } else {
-                        Text(meeting.preview ?? (meeting.finished ? "音频" : "录制片段"))
-                            .lineLimit(2).foregroundStyle(.secondary)
-                    }
-                }.padding(.vertical, 6).tag(meeting.id)
-            }.navigationSplitViewColumnWidth(min: 210, ideal: 255)
-                .searchable(text: $query, prompt: "搜索标题、项目或逐字稿")
-        } detail: {
-            VStack(spacing: 0) {
-                if !store.error.isEmpty {
-                    HStack {
-                        Text(store.error).foregroundStyle(.orange).textSelection(.enabled)
-                        Spacer()
-                        Button("关闭") { store.error = "" }
-                    }.padding()
-                }
-                if store.liveID != nil { controls }
-                if let meeting = store.current {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            Text(meeting.title).font(.title2.bold()).lineLimit(2)
-                            Button { editing = meeting } label: {
-                                Image(systemName: "pencil")
-                            }.buttonStyle(.plain)
-                            Spacer()
-                            Menu {
-                                Button("在 Finder 中打开") { store.reveal() }
-                                if meeting.id != store.liveID {
-                                    Button("用 Bedrock 生成纪要并发送逐字稿与笔记") { store.summarize(meeting.id) }
-                                        .disabled(meeting.cues.isEmpty || store.summarizing.contains(meeting.id))
-                                    ForEach(["md", "srt", "vtt", "m4a", "mp3", "mp4"], id: \.self) { ext in
-                                        Button("导出 " + ext.uppercased()) { store.export(ext) }.disabled(store.exporting != nil)
-                                    }
-                                }
-                            } label: { Image(systemName: "ellipsis.circle") }.fixedSize()
-                        }
-                        Text(meeting.created.formatted() + "   ·   " + (meeting.project.isEmpty ? "未分类" : meeting.project))
-                            .foregroundStyle(.secondary)
-                        if let event = meeting.calendarLink {
-                            Label(event.title, systemImage: "calendar").font(.callout)
-                            if !event.attendees.isEmpty {
-                                Text(event.attendees.joined(separator: "、")).lineLimit(2).foregroundStyle(.secondary)
-                            }
-                        }
-                        if meeting.id != store.liveID {
-                            HStack {
-                                Button { store.play() } label: {
-                                    Image(systemName: store.playing ? "pause.fill" : "play.fill").frame(width: 20)
-                                }
-                                SeekBar(store: store, duration: meeting.duration).id(meeting.id)
-                            }
-                        }
-                    }.padding(22)
-                    if store.hasVideo { VideoPlayer(player: store.player).frame(minHeight: 140, maxHeight: 260) }
-                    Divider()
-                    Transcript(store: store, meeting: meeting, matches: hits[meeting.id] ?? [])
-                        .id(meeting.id)
-                } else {
-                    ContentUnavailableView("开始一场会议", systemImage: "waveform",
-                        description: Text("按 ⌃⌥⌘R 记录系统声音和麦克风。\n录制前请先征得与会者同意。"))
-                }
-            }
-        }
+        NavigationSplitView { sidebar } content: { records } detail: { detail }
         .onChange(of: store.liveID) {
             if store.liveID != nil { category = "all"; query = "" }
         }
@@ -271,6 +172,14 @@ struct LibraryView: View {
                 }.disabled(store.busy || store.videoBusy).tint(.red).buttonStyle(.borderedProminent)
             }
         }
+        .alert("删除这场会议？", isPresented: Binding(
+            get: { removal != nil }, set: { if !$0 { removal = nil } }),
+            presenting: removal) { record in
+            Button("取消", role: .cancel) {}
+            Button("删除会议", role: .destructive) { store.discard(record.id) }
+        } message: { record in
+            Text("「" + record.title + "」的媒体目录将移入废纸篓。逐字稿、笔记、纪要及引用本场会议的日报将从记录库永久删除。")
+        }
         .sheet(isPresented: $recall) {
             RecallView(meetings: store.meetings.filter { $0.id != store.liveID }) { source in
                 category = "all"
@@ -296,6 +205,128 @@ struct LibraryView: View {
         .sheet(item: $editing) { meeting in
             MeetingEditor(store: store, meeting: meeting)
         }
+    }
+
+    private var sidebar: some View {
+        List(selection: $category) {
+            Section("记录库") {
+                Label("全部会议", systemImage: "waveform").tag("all")
+                Label("含重点和笔记", systemImage: "bookmark").tag("notes")
+            }
+            Section("回顾") {
+                Button { recall = true } label: {
+                    Label("跨会议问答", systemImage: "text.bubble")
+                }.buttonStyle(.plain)
+                Button { daily = true } label: {
+                    Label("每日总结", systemImage: "calendar")
+                }.buttonStyle(.plain)
+            }
+            Section("项目") {
+                ForEach(Set(store.meetings.map(\.project)).sorted(), id: \.self) { name in
+                    Label(name.isEmpty ? "未分类" : name, systemImage: "folder").tag("p:" + name)
+                }
+            }
+        }.navigationSplitViewColumnWidth(min: 145, ideal: 175)
+            .safeAreaInset(edge: .bottom) {
+                SettingsLink { Label("设置", systemImage: "gearshape") }
+                    .buttonStyle(.plain).padding().frame(maxWidth: .infinity, alignment: .leading)
+            }
+    }
+
+    private var records: some View {
+        List(results, selection: $store.selected) { meeting in
+            VStack(alignment: .leading, spacing: 6) {
+                Text(meeting.title).font(.headline).lineLimit(1)
+                HStack {
+                    Text(meeting.created, style: .date)
+                    Spacer()
+                    if store.liveID == meeting.id { Text("录制中").foregroundStyle(.red) }
+                    else { Text(clock(meeting.duration)).monospacedDigit() }
+                }.font(.caption).foregroundStyle(.secondary)
+                if let match = hits[meeting.id]?.first {
+                    Text(clock(match.time) + " · " + (match.text.localizedCaseInsensitiveContains(term)
+                        ? match.text : match.translation ?? match.text))
+                        .lineLimit(2).foregroundStyle(.secondary)
+                } else {
+                    Text(meeting.preview ?? (meeting.finished ? "音频" : "录制片段"))
+                        .lineLimit(2).foregroundStyle(.secondary)
+                }
+            }.padding(.vertical, 6).tag(meeting.id)
+        }.navigationSplitViewColumnWidth(min: 210, ideal: 255)
+            .searchable(text: $query, prompt: "搜索标题、项目或逐字稿")
+    }
+
+    private var detail: some View {
+        VStack(spacing: 0) {
+            if !store.error.isEmpty {
+                HStack {
+                    Text(store.error).foregroundStyle(.orange).textSelection(.enabled)
+                    Spacer()
+                    Button("关闭") { store.error = "" }
+                }.padding()
+            }
+            if store.liveID != nil { controls }
+            if let meeting = store.current {
+                header(meeting)
+                if store.hasVideo { VideoPlayer(player: store.player).frame(minHeight: 140, maxHeight: 260) }
+                Divider()
+                Transcript(store: store, meeting: meeting, matches: hits[meeting.id] ?? [])
+                    .id(meeting.id)
+            } else {
+                ContentUnavailableView("开始一场会议", systemImage: "waveform",
+                    description: Text("按 ⌃⌥⌘R 记录系统声音和麦克风。\n录制前请先征得与会者同意。"))
+            }
+        }
+    }
+
+    private func header(_ meeting: Meeting) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(meeting.title).font(.title2.bold()).lineLimit(2)
+                Button { editing = meeting } label: {
+                    Image(systemName: "pencil")
+                }.buttonStyle(.plain)
+                Spacer()
+                Menu {
+                    Button("在 Finder 中打开") { store.reveal() }
+                    if meeting.id != store.liveID {
+                        Button("用 Bedrock 生成纪要并发送逐字稿与笔记") { store.summarize(meeting.id) }
+                            .disabled(meeting.cues.isEmpty || store.summarizing.contains(meeting.id))
+                        ForEach(exportFormats(meeting), id: \.self) { ext in
+                            Button("导出 " + ext.uppercased()) { store.export(ext) }
+                                .disabled(store.exporting != nil || store.pruning == meeting.id)
+                        }
+                        Divider()
+                        Button("删除会议…", role: .destructive) { removal = meeting }
+                            .disabled(store.exporting == meeting.id || store.pruning == meeting.id)
+                    }
+                } label: { Image(systemName: "ellipsis.circle") }.fixedSize()
+            }
+            Text(meeting.created.formatted() + "   ·   " + (meeting.project.isEmpty ? "未分类" : meeting.project))
+                .foregroundStyle(.secondary)
+            if let event = meeting.calendarLink {
+                Label(event.title, systemImage: "calendar").font(.callout)
+                if !event.attendees.isEmpty {
+                    Text(event.attendees.joined(separator: "、")).lineLimit(2).foregroundStyle(.secondary)
+                }
+            }
+            if meeting.mediaRemovedAt != nil || meeting.id == store.pruning {
+                Label("已按存储设置清理媒体，文字记录仍可使用。", systemImage: "doc.text")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else if meeting.id != store.liveID {
+                HStack {
+                    Button { store.play() } label: {
+                        Image(systemName: store.playing ? "pause.fill" : "play.fill").frame(width: 20)
+                    }
+                    SeekBar(store: store, duration: meeting.duration).id(meeting.id)
+                }
+            }
+        }.padding(22)
+    }
+
+    private func exportFormats(_ meeting: Meeting) -> [String] {
+        let text = ["md", "srt", "vtt"]
+        return meeting.mediaRemovedAt == nil ? text + ["m4a", "mp3", "mp4"] : text
     }
 
     var controls: some View {
@@ -361,7 +392,7 @@ struct Transcript: View {
                         }.padding(10)
                     }
                     ForEach(rows) { cue in
-                        Button { if !live { follow = true; store.play(at: cue.time) } } label: {
+                        Button { if !live && meeting.mediaRemovedAt == nil { follow = true; store.play(at: cue.time) } } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
                                     Text(cue.label).bold()
