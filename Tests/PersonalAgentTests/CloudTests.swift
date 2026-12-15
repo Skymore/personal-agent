@@ -237,8 +237,13 @@ func captionOutageChecks() throws {
     let meeting = Meeting()
     try db.save(meeting)
     let store = Store(library: db)
-    store.liveID = meeting.id
+    store.startingID = meeting.id
     store.receive(.failure(CloudError.awsAuth), final: true, id: meeting.id, source: .system)
+    store.receive(.failure(CloudError.assemblyAuth), final: true, id: UUID(), source: .mic)
+    precondition(store.captionWarning == nil && store.error.contains("AWS"))
+    store.liveID = meeting.id
+    store.startingID = nil
+    precondition(store.captionWarning == "系统字幕异常")
     let mic = Cue(id: "mic", time: 1, end: 2, track: .mic, text: "我说的话")
     store.receive(.success(mic), final: false, id: meeting.id, source: .mic)
     precondition(store.captionWarning == "系统字幕异常" && store.latest.last == mic)

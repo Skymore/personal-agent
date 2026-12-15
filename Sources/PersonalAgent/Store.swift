@@ -21,6 +21,7 @@ final class Store: ObservableObject {
     @Published private(set) var readingTranscript = false
     private var transcriptTask: Task<Void, Never>?
     @Published var liveID: UUID?
+    var startingID: UUID?
     @Published var busy = false
     @Published var paused = false
     @Published var muted = false
@@ -248,6 +249,9 @@ final class Store: ObservableObject {
         let id = meeting.id
         let options = CloudOptions()
         configuration = options
+        // Whisper may fail while the audio device is still awaiting permission.
+        startingID = id
+        defer { startingID = nil }
         captionFailures.removeAll()
         func delivery(_ source: Track?) -> SpeechStream.Delivery {
             { [weak self] result, final in
@@ -310,10 +314,11 @@ final class Store: ObservableObject {
     func receive(_ result: Result<Cue, Error>, final: Bool, id: UUID, source: Track?) {
         switch result {
         case .failure(let reason):
-            if liveID == id { captionFailures.insert(source) }
-            if liveID == nil || liveID == id { error = reason.localizedDescription }
+            let active = liveID ?? startingID
+            if active == id { captionFailures.insert(source) }
+            if active == nil || active == id { error = reason.localizedDescription }
         case .success(let cue):
-            if liveID == id, !cue.text.isEmpty, captionFailures.contains(source) {
+            if (liveID ?? startingID) == id, !cue.text.isEmpty, captionFailures.contains(source) {
                 captionFailures.remove(source)
             }
             if final {
