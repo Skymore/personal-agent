@@ -19,9 +19,13 @@ sealed partial class MainWindow
         labels.Children.Add(title);
         labels.Children.Add(details);
         header.Children.Add(labels);
-        Grid.SetColumn(edit, 1);
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        Grid.SetColumn(actions, 1);
+        repair.Click += async (_, _) => await RepairCaptions();
+        actions.Children.Add(repair);
         edit.Click += async (_, _) => await EditMeeting();
-        header.Children.Add(edit);
+        actions.Children.Add(edit);
+        header.Children.Add(actions);
         return header;
     }
 

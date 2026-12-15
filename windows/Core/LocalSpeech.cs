@@ -13,11 +13,12 @@ public sealed class LocalSpeech
     readonly Task worker;
     int queuedPreviews;
 
-    public LocalSpeech(string executable, string model, Action<Cue, bool> deliver, Action<string> error, string language = "auto")
+    public LocalSpeech(string executable, string model, Action<Cue, bool> deliver, Action<string> error, string language = "auto",
+        CancellationToken cancellation = default)
     {
         worker = Task.Run(async () =>
         {
-            try { await ProcessAudio(executable, model, deliver, language); }
+            try { await ProcessAudio(executable, model, deliver, language, cancellation); }
             catch (Exception ex) { error(ex.Message); }
             finally { channel.Writer.TryComplete(); }
         });
@@ -41,7 +42,7 @@ public sealed class LocalSpeech
         return worker;
     }
 
-    async Task ProcessAudio(string executable, string model, Action<Cue, bool> deliver, string language)
+    async Task ProcessAudio(string executable, string model, Action<Cue, bool> deliver, string language, CancellationToken cancellation)
     {
         using var process = new Process
         {
@@ -58,6 +59,7 @@ public sealed class LocalSpeech
         var header = new byte[4];
         await foreach (var (chunk, queued) in channel.Reader.ReadAllAsync())
         {
+            if (cancellation.IsCancellationRequested) break;
             if (!chunk.Final)
             {
                 Interlocked.Decrement(ref queuedPreviews);

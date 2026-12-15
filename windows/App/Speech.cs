@@ -13,6 +13,60 @@ sealed partial class MainWindow
     readonly HashSet<string> summarizing = [];
     readonly Button minutes = new() { Content = "纪要" };
 
+    readonly Button repair = new();
+    string? repairing;
+    CancellationTokenSource? cancelRepair;
+
+    string LocalLanguage => preferences.Cloud.Language switch { "en-US" => "en", "zh-CN" => "zh", _ => "auto" };
+
+    async Task RepairCaptions()
+    {
+        if (cancelRepair != null) { cancelRepair.Cancel(); return; }
+        if (Selected is not { } meeting || active != null) return;
+        using var stop = new CancellationTokenSource();
+        cancelRepair = stop;
+        repairing = meeting.Id;
+        Refresh();
+        status.Text = "检查缺失的字幕…";
+        try
+        {
+            var folder = library.Folder(meeting.Id);
+            var existing = rows.ToArray();
+            var parts = await Task.Run(() => AudioPart.Missing(folder, existing));
+            if (closed || stop.IsCancellationRequested) return;
+            if (parts.Count == 0) { status.Text = "没有缺失字幕的音频分段"; return; }
+            var dir = AppContext.BaseDirectory;
+            var queue = DispatcherQueue;
+            int done = 0, added = 0;
+            string? error = null;
+            var worker = new LocalSpeech(Path.Combine(dir, "agent-speech.exe"), Path.Combine(dir, "ggml-tiny.bin"),
+                (cue, _) => queue.TryEnqueue(() =>
+                {
+                    if (closed || stop.IsCancellationRequested) return;
+                    try
+                    {
+                        if (cue.Text.Length > 0) { SaveCue(meeting, cue); added++; }
+                        status.Text = $"正在本机补全字幕 · {++done}/{parts.Count}";
+                    }
+                    catch (Exception ex) { error = ex.Message; stop.Cancel(); }
+                }), message => error = message, LocalLanguage, stop.Token);
+            foreach (var part in parts)
+                worker.Submit(new(Path.GetFileName(part.File), part.Track, part.Frame, [], part.File));
+            await worker.Finish();
+            if (closed) return;
+            await DrainCaptions();
+            if (!closed && active == null)
+                status.Text = error ?? (stop.IsCancellationRequested ? "已停止" : "补全完成") + $" · 已添加 {added} 条字幕";
+        }
+        catch (Exception ex) { if (!closed && active == null) status.Text = ex.Message; }
+        finally
+        {
+            repairing = null;
+            cancelRepair = null;
+            if (!closed) Refresh();
+        }
+    }
+
     void PrepareSpeech(Meeting meeting)
     {
         var dir = AppContext.BaseDirectory;
@@ -56,7 +110,7 @@ sealed partial class MainWindow
         else
         {
             speech = new LocalSpeech(Path.Combine(dir, "agent-speech.exe"), Path.Combine(dir, "ggml-tiny.bin"),
-                Deliver, Error, service.Settings.Language switch { "en-US" => "en", "zh-CN" => "zh", _ => "auto" });
+                Deliver, Error, LocalLanguage);
         }
     }
 
@@ -79,6 +133,11 @@ sealed partial class MainWindow
         speech = null;
         micStream = systemStream = null;
         await pending;
+        await DrainCaptions();
+    }
+
+    async Task DrainCaptions()
+    {
         var drained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         DispatcherQueue.TryEnqueue(() => drained.SetResult());
         await drained.Task;

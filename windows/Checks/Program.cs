@@ -118,6 +118,22 @@ try
     Check(localError == "" && captions.Count == 6 && captions.All(c => c.Text == "ok") && captions.Max(c => c.End) == 10,
         "queued finals and offsets " + localError);
     Console.WriteLine("PASS disk-backed final captions across pause and mute boundaries");
+    var gap = AudioPart.Missing(folder, [
+        new("local", 0, 2, "mic", "校正", "corrected"),
+        new("remote", 6.1, 6.8, "system", "部分"),
+        new("note", 8, 8, null, "笔记")
+    ]);
+    Check(gap.Count == 4 && gap[0].Track == "system" && gap[0].Frame == 0 &&
+          gap[1].Track == "mic" && gap[1].Frame == 96000 && gap[2].Frame == 112000, "track-specific gaps");
+    Check(AudioPart.Missing(folder, captions).Count == 0, "complete captions");
+    using var cancel = new CancellationTokenSource();
+    var repaired = new List<Cue>();
+    var repair = new LocalSpeech(Environment.ProcessPath!, "--fake-model",
+        (cue, _) => { repaired.Add(cue); cancel.Cancel(); }, e => localError = e, cancellation: cancel.Token);
+    foreach (var part in gap) repair.Submit(new(Path.GetFileName(part.File), part.Track, part.Frame, [], part.File));
+    await repair.Finish();
+    Check(localError == "" && repaired.Single().Id == "system-0.wav", "stop after first missing part");
+    Console.WriteLine("PASS local repair preserves partial captions, ignores notes and stops between files");
     var mix = new MeetingMix(folder);
     var data = new float[mix.Frames];
     Check(mix.Read(data, 0, data.Length) == 160000, "mixed length");

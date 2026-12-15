@@ -6,6 +6,23 @@ namespace PersonalAgent.Core;
 
 public sealed record AudioPart(string File, string Track, long Frame, long End)
 {
+    public static List<AudioPart> Missing(string folder, IEnumerable<Cue> existing)
+    {
+        var covered = existing.Where(c => c.Track != null).GroupBy(c => c.Track!)
+            .ToDictionary(g => g.Key, g => new Queue<Cue>(g.OrderBy(c => c.Time)));
+        var missing = new List<AudioPart>();
+        foreach (var part in Scan(folder).OrderBy(c => c.Frame))
+        {
+            if (covered.TryGetValue(part.Track, out var cues))
+            {
+                while (cues.Count > 0 && cues.Peek().End <= part.Frame / 16000d) cues.Dequeue();
+                if (cues.Count > 0 && cues.Peek().Time < part.End / 16000d) continue;
+            }
+            missing.Add(part);
+        }
+        return missing;
+    }
+
     public static IEnumerable<AudioPart> Scan(string folder)
     {
         foreach (var file in Directory.EnumerateFiles(folder, "*.wav"))

@@ -20,7 +20,7 @@
 - [ ] 检查暂停、单独关麦、切换显示器与窗口、目标窗口退出、视频尾段写入和异常退出恢复。
 - [ ] 逐个测试全屏、多桌面、隐藏所有入口时的恢复、字幕穿透、第三方共享接收端可见性。
 - [ ] 在允许的 AWS 测试账号上用非敏感样本确认实时识别、翻译、纪要、断网和凭据失效。检查双流费用。
-- [ ] Windows 客户端单独验收。Go 辅助程序可交叉编译，不代表 Windows 界面和采集已完成。
+- [ ] Windows 客户端单独验收。切换默认麦克风和指定麦克风，断开指定设备后检查设置及启动提示。回看历史时按笔记快捷键，确认返回正在录制的会议。Go 辅助程序可交叉编译，不代表 Windows 界面和采集已完成。
 
 ## 一小时媒体压力测试
 
@@ -40,4 +40,4 @@
 
 在同时安装 .NET 8、Swift 和 Mac 构建依赖的机器上执行 `scripts/test-exchange.sh`。测试在临时目录里先用 C# 生成一条麦克风录音、字幕和元数据，再通过 Swift 读取音频并补写另一条音轨、纪要、人工发言人姓名和笔记，最后由 C# 验证日期、姓名、全文检索与两轨叠加后的样本值。两端还会写入并相互解析日历关联、按项目汇总的日报及问答来源引用。测试不读写个人记录库。
 
-`dotnet run --project windows/Checks` 可单独测试 C# 音轨、暂停与静音前后六个 WAV 分段的异步定稿、SQLite、Markdown 和双语字幕导出。在 Windows 上还会用 Media Foundation 将同一段合成录音编码成 MP3 和 M4A，重新读取并检查时长。Mac 本地构建和合成语音测试完成后，可以使用 `dotnet run --project windows/Checks -- .build/speech/agent-speech .build/ggml-tiny.bin .build/test-speech.wav` 验证 C# 与原生识别进程的通信。
+`dotnet run --project windows/Checks` 可单独测试 C# 音轨、暂停与静音前后六个 WAV 分段的异步定稿、补全缺失字幕及取消、SQLite、Markdown 和双语字幕导出。在 Windows 上还会用 Media Foundation 将同一段合成录音编码成 MP3 和 M4A，重新读取并检查时长。Mac 本地构建和合成语音测试完成后，可以使用 `dotnet run --project windows/Checks -- .build/speech/agent-speech .build/ggml-tiny.bin .build/test-speech.wav` 验证 C# 与原生识别进程的通信。

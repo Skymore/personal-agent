@@ -58,7 +58,12 @@ sealed partial class MainWindow
                 case 'V': await ToggleScreen(); break;
                 case 'M': capture.ToggleMic(); break;
                 case 'B': AddNote("重点"); break;
-                case 'N': Restore(); note.Focus(FocusState.Programmatic); break;
+                case 'N':
+                    Restore();
+                    if (Selected?.Id != active?.Id) { search.Text = ""; Load(active?.Id); }
+                    follow.IsChecked = true;
+                    note.Focus(FocusState.Programmatic);
+                    break;
             }
             Refresh();
         }
@@ -71,6 +76,13 @@ sealed partial class MainWindow
         dialogOpen = true;
         try
         {
+            var devices = await Task.Run(Capture.Microphones);
+            if (closed) return;
+            if (!devices.Any(d => d.Id == preferences.Microphone))
+                devices.Add((preferences.Microphone, "已选麦克风不可用"));
+            var microphone = new ComboBox { Header = "麦克风（下次录音生效）",
+                ItemsSource = devices.Select(d => d.Name).ToArray(),
+                SelectedIndex = devices.FindIndex(d => d.Id == preferences.Microphone) };
             var captions = new CheckBox { Content = "录音时显示悬浮字幕", IsChecked = preferences.Captions };
             var mode = new ComboBox { Header = "字幕内容", ItemsSource = new[] { "原文", "双语", "译文" },
                 SelectedItem = preferences.CaptionMode };
@@ -80,7 +92,7 @@ sealed partial class MainWindow
             var size = new Slider { Header = "字号", Minimum = 14, Maximum = 30, Value = preferences.Size };
             var opacity = new Slider { Header = "不透明度", Minimum = 25, Maximum = 100, Value = preferences.Opacity };
             var panel = new StackPanel { Spacing = 6 };
-            foreach (var control in new Control[] { captions, mode, through, hide, size, opacity }) panel.Children.Add(control);
+            foreach (var control in new Control[] { microphone, captions, mode, through, hide, size, opacity }) panel.Children.Add(control);
             panel.Children.Add(new TextBlock
             {
                 Text = "Ctrl + Alt + Shift 加以下字母\nR 录音　P 暂停　M 麦克风　B 重点\nN 笔记　L 字幕　V 录屏　H 隐藏或恢复\n" +
@@ -112,6 +124,7 @@ sealed partial class MainWindow
                 PrimaryButtonText = "保存", CloseButtonText = "取消"
             };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            preferences.Microphone = devices[microphone.SelectedIndex].Id;
             preferences.Calendar = calendar.IsChecked == true;
             preferences.CaptionMode = (string)mode.SelectedItem;
             preferences.Captions = captions.IsChecked == true;

@@ -127,7 +127,7 @@ sealed partial class MainWindow : Window
             if (!stopping && active != null) await Toggle();
             else Refresh();
         };
-        Closed += (_, _) => { closed = true; desktop.Dispose(); StopPlayback(); ClosePicture(); library.Dispose(); };
+        Closed += (_, _) => { closed = true; cancelRepair?.Cancel(); desktop.Dispose(); StopPlayback(); ClosePicture(); library.Dispose(); };
         Load();
         Refresh();
     }
@@ -155,8 +155,12 @@ sealed partial class MainWindow : Window
         minutes.Visibility = play.Visibility = export.Visibility =
             running ? Visibility.Collapsed : Visibility.Visible;
         play.IsEnabled = Selected != null && Selected.Id != active?.Id;
-        minutes.IsEnabled = play.IsEnabled && !draining.Contains(Selected!.Id) && !summarizing.Contains(Selected.Id);
-        export.IsEnabled = !exporting && play.IsEnabled && !draining.Contains(Selected!.Id);
+        bool ready = play.IsEnabled && !draining.Contains(Selected!.Id) && repairing != Selected.Id;
+        minutes.IsEnabled = ready && !summarizing.Contains(Selected!.Id);
+        export.IsEnabled = !exporting && ready;
+        repair.Visibility = running || Selected == null ? Visibility.Collapsed : Visibility.Visible;
+        repair.Content = repairing == null ? "本地补全字幕" : "停止补全";
+        repair.IsEnabled = repairing != null || (minutes.IsEnabled && !exporting);
         transport.Visibility = !running && Selected != null ? Visibility.Visible : Visibility.Collapsed;
         follow.Visibility = Selected != null ? Visibility.Visible : Visibility.Collapsed;
         follow.Content = running ? "跟随实时" : "跟随播放";
@@ -170,6 +174,7 @@ sealed partial class MainWindow : Window
         if (stopping || (quitting && active == null)) return;
         if (active == null)
         {
+            cancelRepair?.Cancel();
             StopPlayback();
             ClosePicture();
             recent.Clear();
@@ -186,7 +191,7 @@ sealed partial class MainWindow : Window
                     {
                         if (active?.Id == meeting.Id && !stopping) await Toggle();
                         status.Text = error;
-                    }), micStream, systemStream);
+                    }), micStream, systemStream, preferences.Microphone);
                 capture.Start();
                 search.Text = "";
                 Load(meeting.Id);
@@ -268,7 +273,7 @@ sealed partial class MainWindow : Window
             int index = rows.Count;
             while (index > 0 && rows[index - 1].Time > cue.Time) index--;
             rows.Insert(index, cue);
-            if (follow.IsChecked == true) transcript.ScrollIntoView(cue);
+            if (active?.Id == meeting.Id && follow.IsChecked == true) transcript.ScrollIntoView(rows[^1]);
         }
     }
 }

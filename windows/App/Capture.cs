@@ -7,8 +7,19 @@ namespace PersonalAgent;
 
 sealed class Capture : IDisposable
 {
-    readonly WasapiCapture mic = new();
-    readonly WasapiLoopbackCapture system = new();
+    readonly WasapiCapture mic;
+    readonly MMDevice? device;
+    readonly WasapiLoopbackCapture system;
+
+    public static List<(string Id, string Name)> Microphones()
+    {
+        var result = new List<(string, string)> { ("", "系统默认麦克风") };
+        using var devices = new MMDeviceEnumerator();
+        foreach (var input in devices.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active))
+            using (input) result.Add((input.ID, input.FriendlyName));
+        return result;
+    }
+
     readonly AudioSession session;
     readonly StreamingTrack? microphoneStream;
     readonly StreamingTrack? systemStream;
@@ -21,8 +32,24 @@ sealed class Capture : IDisposable
     public bool Paused => session.Paused;
 
     public Capture(string directory, Action<SpeechChunk> caption, Action<string> failure,
-        StreamingTrack? microphoneStream, StreamingTrack? systemStream)
+        StreamingTrack? microphoneStream, StreamingTrack? systemStream, string microphone)
     {
+        if (microphone.Length > 0)
+        {
+            using var devices = new MMDeviceEnumerator();
+            try { device = devices.GetDevice(microphone); }
+            catch (System.Runtime.InteropServices.COMException)
+            {
+                throw new InvalidOperationException("所选麦克风不可用，请在设置中重新选择。");
+            }
+            if (device.State != DeviceState.Active)
+            {
+                device.Dispose();
+                throw new InvalidOperationException("所选麦克风不可用，请在设置中重新选择。");
+            }
+        }
+        mic = device == null ? new WasapiCapture() : new WasapiCapture(device);
+        system = new WasapiLoopbackCapture();
         this.microphoneStream = microphoneStream;
         this.systemStream = systemStream;
         session = new AudioSession(directory, caption);
@@ -90,7 +117,7 @@ sealed class Capture : IDisposable
             closed = true;
             clock.Stop();
         }
-        try { mic.Dispose(); system.Dispose(); }
+        try { mic.Dispose(); device?.Dispose(); system.Dispose(); }
         finally { session.Finish(); }
     }
 }
