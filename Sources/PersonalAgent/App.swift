@@ -47,7 +47,7 @@ struct PersonalAgent: App {
             TabView {
                 Preferences().tabItem { Label("通用", systemImage: "gear") }
                 StoragePreferences().tabItem { Label("存储", systemImage: "internaldrive") }
-                CloudPreferences().tabItem { Label("AWS", systemImage: "cloud") }
+                CloudPreferences().tabItem { Label("云服务", systemImage: "cloud") }
             }.padding()
         }
     }
@@ -217,6 +217,7 @@ struct Preferences: View {
 
 struct LibraryView: View {
     @ObservedObject var store: Store
+    @AppStorage("textProvider") private var provider = TextProvider.bedrock
     @State private var category: String? = "all"
     @State private var query = ""
     @State private var hits: [UUID: [Cue]] = [:]
@@ -419,7 +420,7 @@ struct LibraryView: View {
                                 .disabled(store.liveID != nil || store.busy || store.repairing != nil ||
                                           store.finalizing.contains(meeting.id) || store.pruning == meeting.id)
                         }
-                        Button("用 Bedrock 生成纪要并发送逐字稿与笔记") { store.summarize(meeting.id) }
+                        Button("用 \(provider.rawValue) 生成纪要并发送逐字稿与笔记") { store.summarize(meeting.id) }
                             .disabled(meeting.cues.isEmpty || store.summaryTasks[meeting.id] != nil || store.repairing == meeting.id || store.finalizing.contains(meeting.id))
                         ForEach(store.media?.formats ?? PlaybackFiles.textFormats, id: \.self) { ext in
                             Button("导出 " + ext.uppercased()) { store.export(ext) }
@@ -641,6 +642,8 @@ struct CloudPreferences: View {
     @AppStorage("region") var region = "us-west-2"
     @AppStorage("profile") var profile = ""
     @AppStorage("model") var model = ""
+    @AppStorage("textProvider") var provider = TextProvider.bedrock
+    @AppStorage("openAIModel") var openAIModel = ""
     @AppStorage("translate") var translate = false
     @AppStorage("target") var target = "简体中文"
     @AppStorage("summarize") var summarize = false
@@ -655,8 +658,24 @@ struct CloudPreferences: View {
                 Text("启用后，麦克风与系统声音分两条流发送到 AWS 并分别计费。自动检测支持会议中途切换普通话和英语。关闭时使用本地 Whisper。")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Amazon Bedrock") {
-                TextField("模型 ID", text: $model)
+            Section("文字服务") {
+                Picker("服务", selection: $provider) {
+                    Text("Amazon Bedrock").tag(TextProvider.bedrock)
+                    Text("OpenAI").tag(TextProvider.openAI)
+                }.pickerStyle(.segmented)
+                    .onChange(of: provider) {
+                        translate = false
+                        summarize = false
+                    }
+                if provider == .bedrock {
+                    TextField("Bedrock 模型 ID", text: $model)
+                    Text("凭据来自本机 AWS 配置。").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    TextField("OpenAI 模型 ID", text: $openAIModel)
+                    OpenAIKeyEditor()
+                }
+                Text("切换服务后需重新开启自动翻译和纪要。录制中的会议继续使用原服务。")
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("翻译定稿字幕", isOn: $translate)
                 TextField("目标语言", text: $target)
                 Picker("悬浮字幕", selection: $captionMode) {
@@ -665,10 +684,46 @@ struct CloudPreferences: View {
                     Text("译文").tag("target")
                 }
                 Toggle("结束后生成纪要、标题和项目", isOn: $summarize)
-                Text("翻译发送定稿文字，纪要发送逐字稿和笔记。按 AWS 用量计费。凭据来自本机 AWS 配置。")
+                Text("翻译向 \(provider.rawValue) 发送定稿文字，纪要发送逐字稿和笔记。按用量计费。")
                     .font(.caption).foregroundStyle(.secondary)
             }
-        }.formStyle(.grouped).frame(width: 450, height: 470)
+        }.formStyle(.grouped).frame(width: 490, height: 580)
+    }
+}
+
+private struct OpenAIKeyEditor: View {
+    @State private var key = ""
+    @State private var message = ""
+    @State private var updating = false
+    @State private var removing = false
+
+    var body: some View {
+        HStack {
+            SecureField("API 密钥", text: $key, prompt: Text("输入新密钥以更新"))
+            Button("存入钥匙串") { update(remove: false) }
+                .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("删除…") { removing = true }
+        }
+        .disabled(updating)
+        .alert("从钥匙串删除 OpenAI 密钥？", isPresented: $removing) {
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) { update(remove: true) }
+        }
+        if !message.isEmpty { Text(message).font(.caption) }
+    }
+
+    private func update(remove: Bool) {
+        let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        updating = true
+        Task {
+            defer { updating = false }
+            do {
+                if remove { try await OpenAIKey.remove() }
+                else { try await OpenAIKey.save(value) }
+                key = ""
+                message = remove ? "密钥已删除。" : "密钥已存入本机钥匙串。"
+            } catch { message = error.localizedDescription }
+        }
     }
 }
 

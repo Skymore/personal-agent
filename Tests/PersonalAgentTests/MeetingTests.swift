@@ -251,7 +251,7 @@ struct Checks {
             try mockSpeechWorker()
             return
         }
-        if CommandLine.arguments.dropFirst().first == "-region" {
+        if let first = CommandLine.arguments.dropFirst().first, first == "-region" || first == "-model" {
             syntheticCloudWorker()
             return
         }
@@ -683,7 +683,7 @@ func exportRequests() async throws {
     let closing = Store(library: db)
     precondition(closing.unfinishedWork.isEmpty)
     closing.beginExport(meeting, to: url)
-    closing.summarize(meeting.id, options: CloudOptions(model: ""))
+    closing.summarize(meeting.id, options: CloudOptions(model: "", provider: .bedrock))
     precondition(closing.unfinishedWork == ["生成纪要", "导出"])
     await closing.prepareForQuit()
     let kept = try String(contentsOf: url, encoding: .utf8)

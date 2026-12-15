@@ -4,8 +4,20 @@ import os
 // Run the test process itself as the worker. No credentials or service calls are involved.
 func syntheticCloudWorker() {
     let args = Array(CommandLine.arguments.dropFirst())
-    precondition(args.prefix(4) == ["-region", "unit", "-profile", "test profile"])
     let data = FileHandle.standardInput.readDataToEndOfFile()
+    if args.last == "openai" {
+        precondition(args == ["-model", "mock-openai", "openai"])
+        let input = try! JSONDecoder().decode([String: String].self, from: data)
+        precondition(input["key"] == "synthetic-token")
+        switch input["prompt"] {
+        case "auth": exit(5)
+        case "limit": exit(6)
+        case "项目 A\n会议原文": print("模拟回复")
+        default: preconditionFailure("unexpected input")
+        }
+        return
+    }
+    precondition(args.prefix(4) == ["-region", "unit", "-profile", "test profile"])
     if args.last == "converse" {
         if args[5].hasPrefix("slow:") {
             let marker = String(args[5].dropFirst(5))
@@ -33,7 +45,7 @@ func syntheticCloudWorker() {
 
 func cloudPipelineChecks() async throws {
     let options = CloudOptions(executable: Bundle.main.executableURL!, region: "unit", profile: "test profile",
-                               model: "mock", language: "zh")
+                               model: "mock", language: "zh", provider: .bedrock)
     let replies = OSAllocatedUnfairLock(initialState: [(Cue, Bool)]())
     let stream = SpeechStream(.system, config: options) { result, final in
         if case .failure(let error) = result { preconditionFailure(error.localizedDescription) }
@@ -69,6 +81,24 @@ func cloudPipelineChecks() async throws {
         precondition(pair.0 == "模拟结果" && pair.1 == "模拟结果")
     }
     print("PASS offline AWS worker pipes, PCM, gaps, resume, partial IDs and Converse")
+    var alternate = options
+    alternate.provider = .openAI
+    alternate.openAIModel = "mock-openai"
+    alternate.readOpenAIKey = { throw CloudError.missingKey }
+    do {
+        _ = try await alternate.converse("项目 A\n会议原文")
+        preconditionFailure("missing OpenAI key was ignored")
+    } catch CloudError.missingKey {}
+    alternate.readOpenAIKey = { "synthetic-token" }
+    let reply = try await alternate.converse("项目 A\n会议原文")
+    precondition(reply == "模拟回复")
+    for (prompt, expected) in [("auth", CloudError.openAIAuth), ("limit", .openAILimit)] {
+        do {
+            _ = try await alternate.converse(prompt)
+            preconditionFailure("OpenAI worker error was ignored")
+        } catch { precondition(error.localizedDescription == expected.localizedDescription) }
+    }
+    print("PASS opt-in OpenAI model, pipe-only token, missing key, authorization and quota errors")
 }
 
 @MainActor
@@ -111,7 +141,7 @@ func incompleteMinutesChecks() async throws {
     let store = Store(library: db)
     for (model, expected) in [("limit", CloudError.truncated), ("filtered", .noAnswer)] {
         let options = CloudOptions(executable: Bundle.main.executableURL!, region: "unit", profile: "test profile",
-                                   model: model, language: "zh")
+                                   model: model, language: "zh", provider: .bedrock)
         store.summarize(record.id, options: options)
         while store.summaryTasks[record.id] != nil { try await Task.sleep(for: .milliseconds(5)) }
         let saved = try db.load().first!
@@ -119,7 +149,7 @@ func incompleteMinutesChecks() async throws {
         precondition(store.error == expected.localizedDescription, store.error)
     }
     let previousError = store.error
-    store.summarize(record.id, options: CloudOptions(model: ""))
+    store.summarize(record.id, options: CloudOptions(model: "", provider: .bedrock))
     let task = store.summaryTasks[record.id]!
     task.cancel()
     await task.value
@@ -128,7 +158,7 @@ func incompleteMinutesChecks() async throws {
 
     let marker = root.appending(path: "worker-ready")
     let slow = CloudOptions(executable: Bundle.main.executableURL!, region: "unit", profile: "test profile",
-                            model: "slow:" + marker.path, language: "zh")
+                            model: "slow:" + marker.path, language: "zh", provider: .bedrock)
     store.summarize(record.id, options: slow)
     for _ in 0..<400 {
         if FileManager.default.fileExists(atPath: marker.path) { break }

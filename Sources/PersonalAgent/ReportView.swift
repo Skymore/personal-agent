@@ -3,6 +3,7 @@ import SwiftUI
 struct ReportView: View {
     @ObservedObject var store: Store
     let open: (UUID) -> Void
+    @AppStorage("textProvider") private var provider = TextProvider.bedrock
     @Environment(\.dismiss) private var dismiss
     @State private var date = Date()
     @State private var report: DailyReport?
@@ -53,7 +54,7 @@ struct ReportView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
             Divider()
-            Text("生成时会将当天 \(sources.count) 场会议的标题、项目和纪要发送给 Bedrock。没有纪要时发送逐字稿与笔记。每个项目单独请求，按用量计费。")
+            Text("生成时会将当天 \(sources.count) 场会议的标题、项目和纪要发送给 \(provider.rawValue)。没有纪要时发送逐字稿与笔记。每个项目单独请求，按用量计费。")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 if let report {

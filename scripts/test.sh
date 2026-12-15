@@ -13,6 +13,6 @@ if [[ -x .build/speech/agent-speech && -f .build/ggml-tiny.bin ]]; then
     afconvert -f WAVE -d LEI16@16000 -c 1 .build/test-system.aiff .build/test-system.wav
   fi
 fi
-swiftc -j 4 -target "$(uname -m)-apple-macosx15.0" -parse-as-library Sources/PersonalAgent/{Meeting,MediaStorage,Recall,CalendarLink,Reports,Catalog,Audio,MP3,Playback,Whisper,AWS,Video,Store,Windows}.swift \
+swiftc -j 4 -target "$(uname -m)-apple-macosx15.0" -parse-as-library Sources/PersonalAgent/{Meeting,MediaStorage,Recall,CalendarLink,Reports,Catalog,Audio,MP3,Playback,Whisper,TextProvider,AWS,Video,Store,Windows}.swift \
   Tests/PersonalAgentTests/*.swift -o .build/checks
 LAME="$(command -v lame)" .build/checks "$@"

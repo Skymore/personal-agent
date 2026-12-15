@@ -1,4 +1,4 @@
-// Command agent-cloud connects to AWS only when explicitly started by the app.
+// Command agent-cloud connects to selected cloud services only when explicitly started by the app.
 // PCM and meeting text use private pipes, never command-line arguments.
 package main
 
@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -195,8 +196,8 @@ func converse(ctx context.Context, cfg aws.Config, model string) error {
 	return err
 }
 
-var errTruncated = errors.New("Bedrock context or output limit reached")
-var errNoAnswer = errors.New("Bedrock did not return a complete text answer")
+var errTruncated = errors.New("model context or output limit reached")
+var errNoAnswer = errors.New("model did not return a complete text answer")
 
 func bedrockText(output *bedrockruntime.ConverseOutput) (string, error) {
 	switch output.StopReason {
@@ -226,11 +227,14 @@ func bedrockText(output *bedrockruntime.ConverseOutput) (string, error) {
 func run() error {
 	region := flag.String("region", "", "AWS region")
 	profile := flag.String("profile", "", "shared AWS profile")
-	model := flag.String("model", "", "Bedrock model ID")
+	model := flag.String("model", "", "text model ID")
 	language := flag.String("language", "auto", "Transcribe language")
 	speakers := flag.Bool("speakers", false, "partition speakers")
 	flag.Parse()
 	ctx := context.Background()
+	if flag.Arg(0) == "openai" {
+		return openAI(ctx, http.DefaultClient, *model, os.Stdin, os.Stdout)
+	}
 	opts := []func(*config.LoadOptions) error{config.WithRegion(*region)}
 	if *profile != "" {
 		opts = append(opts, config.WithSharedConfigProfile(*profile))
@@ -245,7 +249,7 @@ func run() error {
 	case "converse":
 		return converse(ctx, cfg, *model)
 	}
-	return errors.New("expected transcribe or converse")
+	return errors.New("expected transcribe, converse or openai")
 }
 
 func main() {
@@ -256,6 +260,10 @@ func main() {
 			os.Exit(3)
 		case errNoAnswer:
 			os.Exit(4)
+		case errOpenAIAuth:
+			os.Exit(5)
+		case errOpenAILimit:
+			os.Exit(6)
 		default:
 			os.Exit(1)
 		}

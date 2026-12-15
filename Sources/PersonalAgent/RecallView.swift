@@ -3,6 +3,7 @@ import SwiftUI
 struct RecallView: View {
     let meetings: [Meeting]
     let open: (Evidence) -> Void
+    @AppStorage("textProvider") private var provider = TextProvider.bedrock
     @Environment(\.dismiss) private var dismiss
     @State private var question = ""
     @State private var sources: [Evidence] = []
@@ -78,7 +79,7 @@ struct RecallView: View {
                     if sources.isEmpty && !working {
                         ContentUnavailableView(searched ? "未找到匹配的字幕或笔记" : "先在本地查找资料",
                             systemImage: "text.magnifyingglass",
-                            description: Text(searched ? "试试项目中的具体人名或关键词。" : "可以直接回放原话，也可以将检索到的片段发送给 Bedrock。"))
+                            description: Text(searched ? "试试项目中的具体人名或关键词。" : "可以直接回放原话，也可以将检索到的片段发送给 \(provider.rawValue)。"))
                     }
                     ForEach(Array(sources.enumerated()), id: \.element.id) { index, source in
                         Button { open(source) } label: {
@@ -94,12 +95,12 @@ struct RecallView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack {
-                Text(selectedAnswer == nil ? "只发送问题与所列片段。按 AWS 用量计费。回答与来源索引保存在本机。" :
+                Text(selectedAnswer == nil ? "只发送问题与所列片段。按用量计费。回答与来源索引保存在本机。" :
                      "显示已保存的回答。来源展示当前逐字稿，校正后可能与原回答有出入。")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 if working { ProgressView().controlSize(.small) }
-                Button("发送给 Bedrock 回答") { ask() }.buttonStyle(.borderedProminent)
+                Button("发送给 \(provider.rawValue) 回答") { ask() }.buttonStyle(.borderedProminent)
                     .disabled(sources.isEmpty || working || selectedAnswer != nil)
             }
         }.frame(width: 630, height: 520).padding(24)
@@ -165,12 +166,13 @@ struct RecallView: View {
     }
 
     private func ask() {
+        let options = CloudOptions()
         working = true
         error = ""
         job = Task {
             defer { working = false }
             do {
-                let response = try await CloudOptions().converse(Recall.prompt(question: question, sources: sources))
+                let response = try await options.converse(Recall.prompt(question: question, sources: sources))
                 try Task.checkCancellation()
                 answer = response
                 let entry = SavedAnswer(question: question, text: response, evidence: sources)

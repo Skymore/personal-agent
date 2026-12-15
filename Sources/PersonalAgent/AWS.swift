@@ -24,18 +24,30 @@ struct CloudOptions {
     var summarize = UserDefaults.standard.bool(forKey: "summarize")
     var target = UserDefaults.standard.string(forKey: "target") ?? "简体中文"
 
+    var provider = TextProvider.selected
+    var openAIModel = UserDefaults.standard.string(forKey: "openAIModel") ?? ""
+    var readOpenAIKey: () throws -> String = OpenAIKey.read
+
     func process(_ args: [String]) -> Process {
         let process = Process()
         process.executableURL = executable
-        process.arguments = ["-region", region, "-profile", profile] + args
+        process.arguments = args.last == "openai" ? args : ["-region", region, "-profile", profile] + args
         process.standardError = FileHandle.nullDevice
         return process
     }
 
     func converse(_ prompt: String) async throws -> String {
         try Task.checkCancellation()
-        guard !model.isEmpty else { throw CloudError.model }
-        let tool = process(["-model", model, "converse"])
+        let id = (provider == .openAI ? openAIModel : model).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { throw CloudError.model(provider) }
+        let payload: Data
+        switch provider {
+        case .bedrock: payload = Data(prompt.utf8)
+        case .openAI:
+            payload = try JSONEncoder().encode(["key": readOpenAIKey(), "prompt": prompt])
+        }
+        try Task.checkCancellation()
+        let tool = process(["-model", id, provider == .openAI ? "openai" : "converse"])
         let input = Pipe(), output = Pipe()
         tool.standardInput = input
         tool.standardOutput = output
@@ -44,7 +56,7 @@ struct CloudOptions {
             let result = await Task.detached(priority: .utility) {
                 do {
                     defer { try? input.fileHandleForWriting.close() }
-                    try input.fileHandleForWriting.write(contentsOf: Data(prompt.utf8))
+                    try input.fileHandleForWriting.write(contentsOf: payload)
                 }
                 let response = output.fileHandleForReading.readDataToEndOfFile()
                 var statuses = exits.makeAsyncIterator()
@@ -56,7 +68,9 @@ struct CloudOptions {
             case 0: break
             case 3: throw CloudError.truncated
             case 4: throw CloudError.noAnswer
-            default: throw CloudError.bedrock
+            case 5: throw CloudError.openAIAuth
+            case 6: throw CloudError.openAILimit
+            default: throw provider == .openAI ? CloudError.openAI : CloudError.bedrock
             }
             return String(decoding: response, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         } onCancel: {
@@ -66,15 +80,21 @@ struct CloudOptions {
 }
 
 enum CloudError: LocalizedError {
-    case speech, bedrock, model, backlog, truncated, noAnswer
+    case speech, bedrock, model(TextProvider), backlog, truncated, noAnswer
+    case missingKey, keychain, openAI, openAIAuth, openAILimit
     var errorDescription: String? {
         switch self {
         case .backlog: return "云端识别积压，已停止发送此音轨。录音继续保存，可在会后用本地模型补全。"
         case .speech: return "Amazon Transcribe 连接失败，请检查 AWS 配置。已采集的录音仍保存在本机。"
         case .bedrock: return "Bedrock 请求失败，请检查 AWS 配置及模型权限。"
-        case .truncated: return "已达到 Bedrock 模型的上下文或输出上限。本次结果未保存，请选择支持更长内容的模型。"
-        case .noAnswer: return "Bedrock 未返回可用的完整文字。本次结果未保存。"
-        case .model: return "请先设置 Bedrock 模型 ID。"
+        case .truncated: return "已达到模型的上下文或输出上限。本次结果未保存，请选择支持更长内容的模型。"
+        case .noAnswer: return "模型未返回可用的完整文字。本次结果未保存。"
+        case .model(let provider): return "请先设置 \(provider.rawValue) 模型 ID。"
+        case .missingKey: return "请先在「设置 → 云服务」中保存 OpenAI API 密钥。"
+        case .keychain: return "无法访问钥匙串中的 OpenAI 密钥，请检查钥匙串权限。"
+        case .openAI: return "OpenAI 请求失败，请检查模型 ID 和网络。"
+        case .openAIAuth: return "OpenAI 拒绝访问，请检查 API 密钥和模型权限。"
+        case .openAILimit: return "已达到 OpenAI 用量或请求速率限制。"
         }
     }
 }
@@ -183,7 +203,7 @@ final class SpeechStream {
     }
 }
 
-// A slow Bedrock request should not launch an extra process for every incoming sentence.
+// A slow translation should not launch an extra process for every incoming sentence.
 @MainActor
 final class CaptionTranslations {
     private var inputs: [Track: AsyncStream<Cue>.Continuation] = [:]
