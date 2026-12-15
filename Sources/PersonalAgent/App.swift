@@ -535,13 +535,10 @@ struct Transcript: View {
     @State private var follow = true
 
     var live: Bool { store.liveID == meeting.id }
-    var rows: [Cue] {
-        live ? meeting.cues.withPreviews(Array(store.previews.values)) : meeting.cues
-    }
     var body: some View {
-        let rows = self.rows
+        let rows = meeting.cues.withPreviews(live ? Array(store.previews.values) : [])
         let matches = results.cues
-        let current = live ? rows.last : rows.active(at: store.position)
+        let current = live ? rows.last : meeting.cues.active(at: store.position)
         let active = current?.id
         ScrollViewReader { proxy in
             if !matches.isEmpty {

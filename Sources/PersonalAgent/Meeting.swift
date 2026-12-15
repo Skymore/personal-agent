@@ -39,16 +39,39 @@ extension Array where Element == Cue {
         return low
     }
 
-    func withPreviews(_ previews: [Cue]) -> [Cue] {
-        var rows = self
-        for cue in previews.sorted(by: { $0.id < $1.id }) {
-            rows.insert(cue, at: rows.insertionPoint(after: cue.time))
-        }
-        return rows
+    func withPreviews(_ previews: [Cue]) -> TranscriptRows {
+        TranscriptRows(self, previews: previews)
     }
 
     func active(at time: Double) -> Cue? {
         self[..<insertionPoint(after: time)].last { $0.track != nil && time < $0.end }
+    }
+}
+
+// SwiftUI can read the two live previews in place without copying a whole day's transcript.
+struct TranscriptRows: RandomAccessCollection {
+    private let committed: [Cue]
+    private let pending: [(index: Int, cue: Cue)]
+
+    init(_ rows: [Cue], previews: [Cue]) {
+        committed = rows
+        let ordered = previews.sorted { $0.time == $1.time ? $0.id < $1.id : $0.time < $1.time }
+        pending = ordered.enumerated().map { offset, cue in
+            (rows.insertionPoint(after: cue.time) + offset, cue)
+        }
+    }
+
+    var startIndex: Int { 0 }
+    var endIndex: Int { committed.count + pending.count }
+
+    subscript(position: Int) -> Cue {
+        var index = position
+        for preview in pending {
+            if preview.index == position { return preview.cue }
+            if preview.index > position { break }
+            index -= 1
+        }
+        return committed[index]
     }
 }
 

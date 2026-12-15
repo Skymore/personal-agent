@@ -657,8 +657,21 @@ func transcriptTimelineChecks() {
     let rows = timeline.withPreviews([preview])
     precondition(rows[9998] == preview && rows.count == 10001 && timeline.count == 10000)
     for i in stride(from: 0, to: 10000, by: 7) {
-        precondition(rows.active(at: Double(i))?.id == String(i))
+        precondition(timeline.active(at: Double(i))?.id == String(i))
+        precondition(rows[i < 9998 ? i : i + 1] == timeline[i])
     }
+    var early = preview
+    early.id = "early"
+    early.time = 0
+    var late = preview
+    late.id = "late"
+    late.time = 2
+    precondition(Array(meeting.cues.withPreviews([late, early])) == [early, translated, b, note, late])
+    late.time = 1
+    early.time = 1
+    precondition(Array(meeting.cues.withPreviews([late, early])) == [translated, b, early, late, note])
+    precondition(Array([Cue]().withPreviews([late, early])) == [early, late])
+    precondition(Array(meeting.cues.withPreviews([])) == meeting.cues)
     print("PASS 10,000-cue timeline, preview ordering, simultaneous speakers and stable translation")
 }
 
