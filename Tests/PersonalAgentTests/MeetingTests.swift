@@ -687,7 +687,14 @@ func playbackRequests() async throws {
     store.play()
     try await Task.sleep(for: .milliseconds(50))
     precondition(!store.loading && store.player.currentItem == nil && !store.playing)
-    print("PASS rapid selection, coalesced seeks and cancellation with muted AVPlayer")
+    // Simulate an old playback request reaching AVPlayer after its item was removed.
+    store.player.play()
+    try await Task.sleep(for: .milliseconds(20))
+    precondition(!store.playing && store.player.currentItem == nil)
+    store.scrub(to: 3)
+    for _ in 0..<300 where store.loading { try await Task.sleep(for: .milliseconds(10)) }
+    precondition(!store.playing && store.player.rate == 0 && abs(store.player.currentTime().seconds - 3) < 0.01)
+    print("PASS rapid selection, coalesced seeks, cancellation and a late rate change with muted AVPlayer")
 }
 
 func referenceChecks() {

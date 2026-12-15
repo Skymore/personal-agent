@@ -41,6 +41,8 @@ final class Store: ObservableObject {
     @Published var focusCue: String?
     @Published var captionVisible = true
     let player = AVPlayer()
+    // A late AVPlayer rate change can arrive after removing a playing item.
+    private var playerRunning: Bool { player.currentItem != nil && player.rate != 0 }
     private var playback: Playback?
     var dualAudio: Bool { playback?.dualAudio ?? media?.dualAudio ?? false }
     @Published var solo: Track? {
@@ -129,7 +131,7 @@ final class Store: ObservableObject {
         rateObserver = player.observe(\.rate, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in
                 guard let self, !self.loading else { return }
-                self.playing = self.player.rate != 0
+                self.playing = self.playerRunning
             }
         }
         observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 5), queue: .main) {
@@ -602,6 +604,7 @@ final class Store: ObservableObject {
             }
         }
         hasVideo = item.videoComposition != nil
+        player.pause()
         player.replaceCurrentItem(with: item)
     }
 
@@ -618,7 +621,7 @@ final class Store: ObservableObject {
     }
 
     func scrub(to time: Double) {
-        requestPlayback(at: time, autoplay: loading ? playAfterSeek : player.rate != 0)
+        requestPlayback(at: time, autoplay: loading ? playAfterSeek : playerRunning)
     }
 
     func play(at time: Double? = nil) {
@@ -627,7 +630,7 @@ final class Store: ObservableObject {
 
     private func requestPlayback(at time: Double?, autoplay: Bool) {
         guard let current, current.id != liveID, current.id != pruning, current.mediaRemovedAt == nil else { return }
-        if time == nil && (player.rate != 0 || loading) {
+        if time == nil && (playerRunning || loading) {
             stopLoading()
             player.pause()
             playing = false
@@ -646,6 +649,7 @@ final class Store: ObservableObject {
                 }
             }
             do {
+                try Task.checkCancellation()
                 if player.currentItem == nil {
                     await mediaTask?.value
                     try Task.checkCancellation()
@@ -668,7 +672,7 @@ final class Store: ObservableObject {
                     try Task.checkCancellation()
                 }
                 if playAfterSeek { player.play() }
-                playing = player.rate != 0
+                playing = playerRunning
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
