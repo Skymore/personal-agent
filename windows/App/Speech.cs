@@ -105,7 +105,7 @@ sealed partial class MainWindow
                 if (final && cue.Text.Length > 0) SaveCue(meeting, cue);
                 if (active?.Id == meeting.Id)
                 {
-                    liveCaptions.Update(cue, start);
+                    liveCaptions.Update(cue, final, start);
                     ShowRecent();
                 }
                 if (final && cue.Text.Length > 0) translations.GetValueOrDefault(meeting.Id)?.Submit(cue);

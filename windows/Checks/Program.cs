@@ -893,7 +893,7 @@ if (args.Length == 3)
 
 var localized = new LiveCaptions();
 var sampleCue = new Cue("translation", 0, 1, "system", "原文", "Original", "2");
-localized.Update(sampleCue);
+localized.Update(sampleCue, true);
 localized.Fail("mic", "detail");
 Ui.SetLanguage("en");
 Check(sampleCue.Label == "Speaker 2" && LibrarySection.All.Title == "All Meetings" &&
@@ -906,21 +906,42 @@ Check(sampleCue.Label == "发言人 2" && LibrarySection.All.Title == "全部会
     "Chinese labels preserve the transcript and custom speaker names");
 Console.WriteLine("PASS Windows interface language and bilingual captions");
 
+var sentences = new LiveCaptions();
+var sentence = new Cue("first", 1, 3, "system", "第一句");
+var nextSentence = new Cue("next", 3, 4, "system", "下");
+sentences.Update(sentence, true);
+sentences.Update(nextSentence, false);
+sentences.Update(nextSentence with { End = 5, Text = "下一句" }, false);
+Check(sentences.Translate(sentence with { Translation = "First" }) &&
+    sentences.Text("双语") == "系统　第一句\nFirst\n系统　下一句", "translation during same-track speech");
+sentences.Update(nextSentence with { End = 6, Text = "第二句" }, true);
+sentences.Update(new("note", 7, 7, null, "笔记"), true);
+Check(sentences.Text("译文") == "系统　First\n系统　第二句", "final replaces preview and ignores notes");
+var longSentence = new Cue("overlap", 0, 8, "mic", "长句");
+sentences.Update(longSentence, false);
+sentences.Update(nextSentence with { Text = "" }, true);
+Check(sentences.Text("原文") == "系统　第二句\n我　长句", "overlap ordered by speech end");
+sentences.Update(longSentence with { Text = "" }, true);
+Check(sentences.Text("译文") == "系统　First\n系统　第二句", "interrupted preview restores previous sentences");
+sentences.Update(longSentence, true);
+Check(!sentences.Translate(sentence with { Translation = "Late" }) &&
+    sentences.Text("译文") == "系统　第二句\n我　长句", "stale translation cannot replace newer speech");
+Console.WriteLine("PASS continuous speech, late translations and interrupted overlapping previews");
+
 var liveCaptions = new LiveCaptions();
 var oldCaption = new Cue("a", 1, 2, "system", "原文");
-liveCaptions.Update(oldCaption);
+liveCaptions.Update(oldCaption, true);
 liveCaptions.Fail("system", "synthetic private detail");
-liveCaptions.Update(new("b", 2, 3, "mic", "我说的话"));
+liveCaptions.Update(new("b", 2, 3, "mic", "我说的话"), true);
 Check(liveCaptions.Warning == "系统字幕异常" && liveCaptions.Details.Contains("private") &&
     !liveCaptions.Text("双语").Contains("private") && liveCaptions.Text("双语").Contains("我说的话"), "overlay details");
 Check(liveCaptions.Translate(oldCaption with { Translation = "译文" }) && liveCaptions.Warning != "" &&
     liveCaptions.Text("译文").Contains("译文"), "a delayed translation cannot clear a speech error");
-liveCaptions.Update(oldCaption with { Text = "" });
-Check(liveCaptions.Warning != "" && !liveCaptions.Text("双语").Contains("译文"), "interrupted preview");
-liveCaptions.Update(new("c", 3, 4, "system", "恢复"));
+
+liveCaptions.Update(new("c", 3, 4, "system", "恢复"), true);
 Check(liveCaptions.Warning == "" && !liveCaptions.Translate(oldCaption), "track recovery and stale translation");
 liveCaptions.Fail("system", "backlog", 96000);
-liveCaptions.Update(new("d", 4, 5, "system", "迟到的定稿"), 48000);
+liveCaptions.Update(new("d", 4, 5, "system", "迟到的定稿"), true, 48000);
 Check(liveCaptions.Warning == "系统字幕异常" && liveCaptions.Details == "backlog", "late final cleared outage");
 Check(liveCaptions.CanReconnect && liveCaptions.BeginReconnect().SequenceEqual(["system"]) &&
     !liveCaptions.CanReconnect && liveCaptions.Warning == "字幕重连中" && liveCaptions.Details == "", "manual reconnect");
@@ -929,7 +950,7 @@ Check(liveCaptions.Warning == "字幕重连中" && liveCaptions.Text("双语").C
 liveCaptions.Fail("system", "retry failed", 100000);
 Check(liveCaptions.CanReconnect && liveCaptions.Details == "retry failed", "retry enabled after new failure");
 liveCaptions.BeginReconnect();
-liveCaptions.Update(new("e", 7, 8, "system", "恢复后"), 112000);
+liveCaptions.Update(new("e", 7, 8, "system", "恢复后"), true, 112000);
 liveCaptions.Fail("system", "late failure", 48000);
 Check(liveCaptions.Warning == "" && liveCaptions.Text("原文").Contains("恢复后"), "late outage after resume");
 Console.WriteLine("PASS per-track caption outage, continued speech, private error details and recovery");

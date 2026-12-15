@@ -133,7 +133,8 @@ public sealed class LocalSpeech
 // Keep recognition errors separate from caption text. Only the library shows error details.
 public sealed class LiveCaptions
 {
-    readonly Dictionary<string, Cue> recent = [];
+    readonly Dictionary<string, Cue> previews = [];
+    Cue[] finals = [];
     readonly Dictionary<string, string> failures = [];
     readonly Dictionary<string, long> starts = [];
     readonly HashSet<string> reconnecting = [];
@@ -174,30 +175,33 @@ public sealed class LiveCaptions
         if (Current(source, start)) failures[source] = reason;
     }
 
-    public void Update(Cue cue, long start = 0)
+    // Keep the previous sentence available for translation while the next one is spoken.
+    static IEnumerable<Cue> Latest(IEnumerable<Cue> cues) => cues.OrderBy(c => c.End)
+        .ThenBy(c => c.Time).ThenBy(c => c.Id, StringComparer.Ordinal).TakeLast(2);
+
+    IEnumerable<Cue> Visible => Latest(finals.Concat(previews.Values));
+
+    public void Update(Cue cue, bool final, long start = 0)
     {
         if (cue.Track is not string track) return;
-        var current = recent.GetValueOrDefault(track);
-        if (cue.Text.Length == 0)
-        {
-            if (current?.Id == cue.Id) recent.Remove(track);
-            return;
-        }
-        if (!Current(track, start)) return;
-        if (current != null && current.Time > cue.Time && current.Id != cue.Id) return;
+        if ((final || cue.Text.Length == 0) && previews.GetValueOrDefault(track)?.Id == cue.Id)
+            previews.Remove(track);
+        if (cue.Text.Length == 0 || !Current(track, start)) return;
         failures.Remove(track);
         failures.Remove("local");
-        recent[track] = cue;
+        if (final) finals = Latest(finals.Where(c => c.Id != cue.Id).Append(cue)).ToArray();
+        else previews[track] = cue;
     }
 
     public bool Translate(Cue cue)
     {
-        if (cue.Track == null || recent.GetValueOrDefault(cue.Track)?.Id != cue.Id) return false;
-        recent[cue.Track] = cue;
-        return true;
+        int index = Array.FindIndex(finals, c => c.Id == cue.Id && c.Track == cue.Track);
+        if (index < 0) return false;
+        finals[index] = cue;
+        return Visible.Contains(cue);
     }
 
-    public string Text(string mode) => string.Join("\n", recent.Values.OrderBy(x => x.Time).Select(c =>
+    public string Text(string mode) => string.Join("\n", Visible.Select(c =>
         c.Label + "　" + (mode switch
         {
             "原文" => c.Text,
