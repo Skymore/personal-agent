@@ -28,6 +28,8 @@ final class Catalog {
             throw error
         }
         db = connection
+        // Short search terms can scan the entire corpus before SQLite yields its first row.
+        sqlite3_progress_handler(db, 1000, { _ in Task.isCancelled ? 1 : 0 }, nil)
     }
 
     init(root: URL) throws {
@@ -221,6 +223,7 @@ final class Catalog {
             switch sqlite3_step(statement) {
             case SQLITE_ROW: rows.append(try read(statement))
             case SQLITE_DONE: return rows
+            case SQLITE_INTERRUPT: throw CancellationError()
             default: throw CatalogError(db)
             }
         }

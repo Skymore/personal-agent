@@ -105,24 +105,32 @@ func calendarChecks() throws {
     print("PASS calendar boundaries, ambiguous events, attendee lookup and manual title preservation")
 }
 
-func recallChecks() throws {
+func recallChecks() async throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let store = try Library(root: root).catalog
-    let one = Meeting(title: "周一", project: "Alpha", finished: true)
-    let two = Meeting(title: "周二", project: "Beta", finished: true)
+    let one = Meeting(created: Date(timeIntervalSince1970: 1), title: "周一", project: "Alpha", finished: true)
+    let two = Meeting(created: Date(timeIntervalSince1970: 2), title: "周二", project: "Beta", finished: true)
     let three = Meeting(title: "周三", project: "Beta", finished: true)
     for m in [one, two, three] { try store.save(m) }
     try store.save(Cue(id: "x", time: 8, end: 10, track: .system, text: "选择 SQLite 数据库"), in: one.id)
     try store.save(Cue(id: "x", time: 12, end: 14, track: .mic, text: "SQLite 已上线"), in: two.id)
     try store.save(Cue(id: "x", time: 15, end: 18, track: .mic, text: "SQLite excluded"), in: three.id)
     let question = "Why did Alpha choose SQLite?"
-    let hits = try Recall.retrieve(question, meetings: [one, two], root: root)
+    let hits = try await Recall.retrieve(question, meetings: [one, two], root: root)
     precondition(hits.map(\.meetingID) == [one.id, two.id])
     let prompt = Recall.prompt(question: question, sources: hits)
     precondition(prompt.contains("[1]") && prompt.contains("00:00:12") && !prompt.contains("excluded"))
-    let chinese = try Recall.retrieve("数据库", meetings: [one, two, three], root: root)
+    let chinese = try await Recall.retrieve("数据库", meetings: [one, two, three], root: root)
     precondition(chinese.first?.meetingID == one.id)
+    for i in 0..<30 {
+        try store.save(Cue(id: "many-\(i)", time: Double(30 + i), end: Double(31 + i),
+                           track: .mic, text: "SQLite"), in: two.id)
+    }
+    let spread = try await Recall.retrieve("SQLite", meetings: [one, two], root: root)
+    precondition(spread.count == 20 && spread.prefix(2).map(\.meetingID) == [two.id, one.id])
+    precondition(spread[2].cue.id == "many-0")
+    print("PASS balanced cross-meeting recall under 30 repeated matches")
     let combined = SavedAnswer(question: question, text: "结论 [1][2]", evidence: hits)
     let single = SavedAnswer(question: "数据库", text: "决定 [1]", evidence: chinese)
     try store.save(combined)
@@ -236,6 +244,16 @@ func transcriptSelectionChecks() async throws {
         try library.catalog.save(Cue(id: "s-\(i)", time: Double(i), end: Double(i+1), track: .system,
                                      text: "测试语音 \(i)"), in: big.id)
     }
+    let read = try Catalog(reading: root)
+    let scan = Task { try read.search("无") }
+    scan.cancel()
+    do {
+        _ = try await scan.value
+        preconditionFailure("cancelled scan reached the end")
+    } catch is CancellationError {}
+    let fresh = try read.search("音")
+    precondition(fresh.count == 2000)
+    print("PASS SQLite cancels a no-match scan and reuses the reader")
     let store = Store(library: library)
     precondition(store.readingTranscript && store.selected == big.id && store.current?.cues.isEmpty == true)
     for _ in 0..<10 {

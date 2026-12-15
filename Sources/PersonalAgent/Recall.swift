@@ -33,32 +33,46 @@ enum Recall {
         return tokens
     }
 
-    static func retrieve(_ question: String, meetings: [Meeting], root: URL) throws -> [Evidence] {
+    static func retrieve(_ question: String, meetings: [Meeting], root: URL) async throws -> [Evidence] {
+        try Task.checkCancellation()
         let catalog = try Catalog(reading: root)
         let byID = Dictionary(uniqueKeysWithValues: meetings.map { ($0.id, $0) })
-        var evidence: [String: Evidence] = [:]
-        var score: [String: Int] = [:]
         let keywords = terms(question)
+        var hits: [String: (source: Evidence, score: Int)] = [:]
         for keyword in keywords {
             try Task.checkCancellation()
             for hit in try catalog.search(keyword) {
                 guard let meeting = byID[hit.meeting] else { continue }
                 let row = Evidence(meetingID: hit.meeting, title: meeting.title, project: meeting.project,
                                    date: meeting.created, cue: hit.cue)
-                if evidence[row.id] == nil {
-                    evidence[row.id] = row
-                    score[row.id] = keywords.filter { meeting.matchesMetadata($0) }.count
-                }
-                score[row.id, default: 0] += 2
+                hits[row.id, default: (row, 0)].score += 2
             }
         }
-        let ranked = evidence.values.sorted { a, b in
-            if score[a.id] != score[b.id] { return score[a.id]! > score[b.id]! }
-            if a.date != b.date { return a.date > b.date }
-            if a.cue.time != b.cue.time { return a.cue.time < b.cue.time }
-            return a.id < b.id
+
+        // For equally relevant matches, include one quote per meeting before a second quote.
+        var ranked: [(source: Evidence, score: Int, round: Int)] = []
+        for (id, rows) in Dictionary(grouping: hits.values, by: { $0.source.meetingID }) {
+            try Task.checkCancellation()
+            guard let meeting = byID[id] else { continue }
+            let weight = keywords.filter { meeting.matchesMetadata($0) }.count
+            let sorted = rows.sorted { a, b in
+                if a.score != b.score { return a.score > b.score }
+                if a.source.cue.time != b.source.cue.time { return a.source.cue.time < b.source.cue.time }
+                return a.source.cue.id < b.source.cue.id
+            }
+            var rounds: [Int: Int] = [:]
+            for hit in sorted.prefix(20) {
+                ranked.append((hit.source, hit.score + weight, rounds[hit.score, default: 0]))
+                rounds[hit.score, default: 0] += 1
+            }
         }
-        return Array(ranked.prefix(20))
+        ranked.sort { a, b in
+            if a.score != b.score { return a.score > b.score }
+            if a.round != b.round { return a.round < b.round }
+            if a.source.date != b.source.date { return a.source.date > b.source.date }
+            return a.source.id < b.source.id
+        }
+        return ranked.prefix(20).map { $0.source }
     }
 
     static func prompt(question: String, sources: [Evidence]) -> String {

@@ -278,7 +278,7 @@ struct Checks {
             try writer.flushAll()
             try library.catalog.save(Cue(id: "system-0.wav", time: 0.1, end: 0.5, track: .system, text: "测试",
                                          speakerName: "Taylor"), in: record.id)
-            let found = try Recall.retrieve("Taylor", meetings: [record], root: library.root)
+            let found = try await Recall.retrieve("Taylor", meetings: [record], root: library.root)
             try library.catalog.save(SavedAnswer(question: "跨平台", text: "来自 Swift [1]", evidence: found))
             record.summary = "来自 Swift"
             try library.save(record)
@@ -296,7 +296,7 @@ struct Checks {
         try catalogChecks()
         try speakerChecks()
         try await transcriptSelectionChecks()
-        try recallChecks()
+        try await recallChecks()
         referenceChecks()
         try calendarChecks()
         try await dailyReportChecks()

@@ -152,13 +152,14 @@ struct RecallView: View {
         working = true
         let records = filtered
         let root = Library.local.root
-        Task {
+        job = Task {
             defer { working = false }
             do {
-                sources = try await Task.detached(priority: .userInitiated) {
-                    try Recall.retrieve(query, meetings: records, root: root)
-                }.value
+                let matches = try await Recall.retrieve(query, meetings: records, root: root)
+                try Task.checkCancellation()
+                sources = matches
                 searched = true
+            } catch is CancellationError {
             } catch { self.error = error.localizedDescription }
         }
     }
