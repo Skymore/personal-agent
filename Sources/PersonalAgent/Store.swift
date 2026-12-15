@@ -27,6 +27,7 @@ final class Store: ObservableObject {
     @Published var elapsed = 0.0
     @Published var error = ""
     @Published var previews: [String: Cue] = [:]
+    @Published private var captionFailures = Set<Track?>()
     @Published var position = 0.0
     @Published var playing = false
     @Published var note = ""
@@ -66,9 +67,17 @@ final class Store: ObservableObject {
     private var repairTask: Task<Void, Never>?
     var current: Meeting? { meetings.first { $0.id == selected } }
     var live: Meeting? { meetings.first { $0.id == liveID } }
+    var captionWarning: String? {
+        guard liveID != nil, !captionFailures.isEmpty else { return nil }
+        if captionFailures == [.mic] { return "麦克风字幕异常" }
+        if captionFailures == [.system] { return "系统字幕异常" }
+        return "字幕异常"
+    }
+
     var recordingStatus: String {
         var fields = [paused ? "已暂停" : "录音中", clock(elapsed)]
         if muted { fields.append("麦克风已关闭") }
+        if let captionWarning { fields.append(captionWarning) }
         if videoSource != nil { fields.append(paused ? "录屏暂停" : "录屏中") }
         return fields.joined(separator: " · ")
     }
@@ -239,14 +248,17 @@ final class Store: ObservableObject {
         let id = meeting.id
         let options = CloudOptions()
         configuration = options
-        let deliver: SpeechStream.Delivery = { [weak self] result, final in
-            DispatchQueue.main.async { self?.receive(result, final: final, id: id) }
+        captionFailures.removeAll()
+        func delivery(_ source: Track?) -> SpeechStream.Delivery {
+            { [weak self] result, final in
+                DispatchQueue.main.async { self?.receive(result, final: final, id: id, source: source) }
+            }
         }
-        let queue = options.speech || !Whisper.bundled.available ? nil : CaptionQueue(deliver: deliver)
+        let queue = options.speech || !Whisper.bundled.available ? nil : CaptionQueue(deliver: delivery(nil))
         streams = [:]
         if options.speech {
             for track in Track.allCases {
-                streams[track] = SpeechStream(track, config: options, deliver: deliver)
+                streams[track] = SpeechStream(track, config: options, deliver: delivery(track))
             }
         }
         let device = AudioCapture(folder: library.folder(id), streams: streams, emit: { queue?.submit($0) }) { [weak self] reason in
@@ -283,7 +295,10 @@ final class Store: ObservableObject {
             }
             RunLoop.main.add(clockTimer, forMode: .common)
             timer = clockTimer
-            if !options.speech && !Whisper.bundled.available { error = "未安装 Whisper，本次仅录音。" }
+            if !options.speech && !Whisper.bundled.available {
+                captionFailures.insert(nil)
+                error = "未安装 Whisper，本次仅录音。"
+            }
         } catch {
             self.error = RecordingError.startMessage(error)
             await queue?.drain()
@@ -292,10 +307,15 @@ final class Store: ObservableObject {
         }
     }
 
-    private func receive(_ result: Result<Cue, Error>, final: Bool, id: UUID) {
+    func receive(_ result: Result<Cue, Error>, final: Bool, id: UUID, source: Track?) {
         switch result {
-        case .failure(let reason): error = reason.localizedDescription
+        case .failure(let reason):
+            if liveID == id { captionFailures.insert(source) }
+            if liveID == nil || liveID == id { error = reason.localizedDescription }
         case .success(let cue):
+            if liveID == id, !cue.text.isEmpty, captionFailures.contains(source) {
+                captionFailures.remove(source)
+            }
             if final {
                 if liveID == id { previews[cue.id] = nil }
                 guard !cue.text.isEmpty else { return }

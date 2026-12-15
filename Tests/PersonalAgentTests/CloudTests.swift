@@ -229,3 +229,31 @@ func incompleteMinutesChecks() async throws {
     precondition(store.summaryTasks.isEmpty && store.error == previousError && saved.summary == record.summary)
     print("PASS quitting stops a running Bedrock worker and preserves the prior minutes")
 }
+
+@MainActor
+func captionOutageChecks() throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let meeting = Meeting()
+    try db.save(meeting)
+    let store = Store(library: db)
+    store.liveID = meeting.id
+    store.receive(.failure(CloudError.awsAuth), final: true, id: meeting.id, source: .system)
+    let mic = Cue(id: "mic", time: 1, end: 2, track: .mic, text: "我说的话")
+    store.receive(.success(mic), final: false, id: meeting.id, source: .mic)
+    precondition(store.captionWarning == "系统字幕异常" && store.latest.last == mic)
+    precondition(store.error.contains("AWS") && !store.recordingStatus.contains("AWS"))
+    var remote = Cue(id: "remote", time: 2, end: 3, track: .system, text: "")
+    store.receive(.success(remote), final: true, id: meeting.id, source: .system)
+    precondition(store.captionWarning != nil)
+    store.receive(.failure(CloudError.assemblyAuth), final: true, id: UUID(), source: .mic)
+    precondition(store.captionWarning == "系统字幕异常" && store.error.contains("AWS"))
+    remote.text = "恢复"
+    store.receive(.success(remote), final: false, id: meeting.id, source: .system)
+    precondition(store.captionWarning == nil && store.latest.last == remote)
+    store.receive(.failure(RecognitionError.failed), final: true, id: meeting.id, source: nil)
+    precondition(store.captionWarning == "字幕异常")
+    store.liveID = nil
+    precondition(store.captionWarning == nil)
+    print("PASS per-track caption outage, private error details, stale callbacks and resumed speech")
+}

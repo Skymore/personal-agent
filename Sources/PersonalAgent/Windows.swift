@@ -220,10 +220,12 @@ struct CaptionPanel: View {
                     LiveMeters(meters: meters, paused: store.paused, muted: store.muted)
                 }
                 Spacer()
-                Text("Personal Agent").foregroundStyle(.secondary)
+                if let warning = store.captionWarning {
+                    Text(warning).foregroundStyle(.orange)
+                } else { Text("Personal Agent").foregroundStyle(.secondary) }
             }.font(.caption)
             if latest.isEmpty {
-                Text("等待语音…").foregroundStyle(.secondary)
+                Text(store.captionWarning == nil ? "等待语音…" : "请在记录库查看详情").foregroundStyle(.secondary)
             }
             if !latest.isEmpty {
                 CaptionLines(cues: latest, mode: mode, size: size)

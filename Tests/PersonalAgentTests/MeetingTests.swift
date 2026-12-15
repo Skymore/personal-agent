@@ -319,6 +319,7 @@ struct Checks {
         try await screenSegmentChecks()
         print("PASS timeline, search, subtitles, recovery, audio mix and M4A")
         try await cloudPipelineChecks()
+        try captionOutageChecks()
         try await incompleteMinutesChecks()
         await translationQueueChecks()
         try await interruptedWhisper()
