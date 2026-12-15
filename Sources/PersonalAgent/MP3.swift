@@ -30,28 +30,36 @@ enum MP3 {
                           "-s", "16", "-m", "m", "-b", "64", "-", destination.path]
         task.standardInput = pipe
         task.standardError = FileHandle.nullDevice
-        try task.run()
-        do {
-            while let sample = output.copyNextSampleBuffer() {
-                try Task.checkCancellation()
-                guard let block = sample.dataBuffer else { throw RecordingError.format }
-                var data = Data(count: block.dataLength)
-                let status = data.withUnsafeMutableBytes { bytes in
-                    CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: bytes.count, destination: bytes.baseAddress!)
+        let exit = try task.runWithExitStatus()
+        let status = try await withTaskCancellationHandler {
+            do {
+                while let sample = output.copyNextSampleBuffer() {
+                    try Task.checkCancellation()
+                    guard let block = sample.dataBuffer else { throw RecordingError.format }
+                    var data = Data(count: block.dataLength)
+                    let status = data.withUnsafeMutableBytes { bytes in
+                        CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: bytes.count, destination: bytes.baseAddress!)
+                    }
+                    guard status == noErr else { throw RecordingError.format }
+                    try pipe.fileHandleForWriting.write(contentsOf: data)
                 }
-                guard status == noErr else { throw RecordingError.format }
-                try pipe.fileHandleForWriting.write(contentsOf: data)
+                try pipe.fileHandleForWriting.close()
+            } catch {
+                reader.cancelReading()
+                try? pipe.fileHandleForWriting.close()
+                if !Task.isCancelled, task.isRunning { task.terminate() }
+                _ = await exit.value
+                try Task.checkCancellation()
+                throw error
             }
-            try pipe.fileHandleForWriting.close()
-            task.waitUntilExit()
-            guard task.terminationStatus == 0, reader.status == .completed else {
-                throw reader.error ?? RecordingError.format
-            }
-        } catch {
-            reader.cancelReading()
-            try? pipe.fileHandleForWriting.close()
+            return await exit.value
+        } onCancel: {
+            // A stalled encoder can block either a pipe write or the final flush.
             if task.isRunning { task.terminate() }
-            throw error
+        }
+        try Task.checkCancellation()
+        guard status == 0, reader.status == .completed else {
+            throw reader.error ?? RecordingError.format
         }
     }
 }

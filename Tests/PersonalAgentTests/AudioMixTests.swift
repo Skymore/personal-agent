@@ -88,3 +88,39 @@ func dualTrackPlayback() async throws {
     precondition(store.solo == nil && !store.dualAudio)
     print("PASS mixed MP3, M4A and MP4 levels independent of solo playback and track gap")
 }
+
+func cancelStalledEncoder() async throws {
+    let db = try sandbox()
+    let fm = FileManager.default
+    defer { try? fm.removeItem(at: db.root) }
+    let clip = Clip(folder: db.root, track: .mic, time: 0)
+    try AudioChunk.wav(Array(repeating: 16000, count: 96000)).write(to: clip.url)
+    let original = Data("original".utf8)
+    for phase in ["write", "flush"] {
+        let folder = db.root.appending(path: phase)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        let url = folder.appending(path: "meeting.mp3")
+        try original.write(to: url)
+        let export = Task {
+            try await Playback.export([clip], to: url, encoder: Bundle.main.executableURL!)
+        }
+        // The mock writes a partial file either before reading PCM or after EOF.
+        for _ in 0..<200 {
+            if try fm.contentsOfDirectory(atPath: folder.path).count == 2 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let pending = try fm.contentsOfDirectory(atPath: folder.path)
+        precondition(pending.count == 2)
+        let start = ContinuousClock.now
+        export.cancel()
+        do {
+            try await export.value
+            preconditionFailure("stalled encoder replaced prior export")
+        } catch is CancellationError {}
+        precondition(start.duration(to: .now) < .seconds(2))
+        let files = try fm.contentsOfDirectory(atPath: folder.path)
+        let saved = try Data(contentsOf: url)
+        precondition(files == ["meeting.mp3"] && saved == original)
+    }
+    print("PASS cancellation unblocks stalled MP3 writes and flushes without replacing prior files")
+}

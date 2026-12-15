@@ -1,15 +1,18 @@
 import Foundation
 
-private extension Process {
-    // The task reading stdout may run on a different thread from the process launcher.
-    func startCloudWorker() throws -> AsyncStream<Int32> {
+extension Process {
+    // Observe exit even if the calling task is cancelled or resumes on a different thread.
+    func runWithExitStatus() throws -> Task<Int32?, Never> {
         let (exits, signal) = AsyncStream<Int32>.makeStream()
         terminationHandler = { child in
             signal.yield(child.terminationStatus)
             signal.finish()
         }
         try run()
-        return exits
+        return Task {
+            var statuses = exits.makeAsyncIterator()
+            return await statuses.next()
+        }
     }
 }
 
@@ -53,7 +56,7 @@ struct CloudOptions {
         let input = Pipe(), output = Pipe()
         tool.standardInput = input
         tool.standardOutput = output
-        let exits = try tool.startCloudWorker()
+        let exit = try tool.runWithExitStatus()
         return try await withTaskCancellationHandler {
             let result = await Task.detached(priority: .utility) {
                 do {
@@ -61,8 +64,7 @@ struct CloudOptions {
                     try input.fileHandleForWriting.write(contentsOf: payload)
                 }
                 let response = output.fileHandleForReading.readDataToEndOfFile()
-                var statuses = exits.makeAsyncIterator()
-                return (response, await statuses.next())
+                return (response, await exit.value)
             }.result
             try Task.checkCancellation()
             let (response, status) = try result.get()
@@ -172,7 +174,7 @@ final class SpeechStream {
         let input = Pipe(), output = Pipe()
         tool.standardInput = input
         tool.standardOutput = output
-        let exits = try tool.startCloudWorker()
+        let exit = try tool.runWithExitStatus()
         handle = input.fileHandleForWriting
         readers.enter()
         Task.detached { [self] in
@@ -196,8 +198,7 @@ final class SpeechStream {
                     deliver(.success(cue), row.final, offset)
                     if row.final { index += 1 }
                 }
-                var statuses = exits.makeAsyncIterator()
-                switch await statuses.next() {
+                switch await exit.value {
                 case 0: break
                 case 5: throw service == .assemblyAI ? CloudError.assemblyAuth : CloudError.awsAuth
                 case 6: throw CloudError.speechLimit(service)

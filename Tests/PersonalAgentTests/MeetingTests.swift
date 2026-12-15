@@ -249,6 +249,16 @@ func whisperSample() async throws {
 @main
 struct Checks {
     static func main() async throws {
+        signal(SIGPIPE, SIG_IGN)
+        if CommandLine.arguments.dropFirst().first == "--silent" {
+            let destination = URL(fileURLWithPath: CommandLine.arguments.last!)
+            if destination.deletingLastPathComponent().lastPathComponent == "flush" {
+                _ = FileHandle.standardInput.readDataToEndOfFile()
+            }
+            try Data("partial".utf8).write(to: destination)
+            sleep(4)
+            return
+        }
         if CommandLine.arguments.dropFirst().first?.hasSuffix("/mock-speech") == true {
             try mockSpeechWorker()
             return
@@ -314,6 +324,7 @@ struct Checks {
         try await interruptionAndMix()
         try await quietTimeline()
         try await dualTrackPlayback()
+        try await cancelStalledEncoder()
         try await screenOnlyPlayback()
         try await damagedPlayback()
         try await playbackRequests()
