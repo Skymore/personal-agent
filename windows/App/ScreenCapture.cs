@@ -38,11 +38,16 @@ static class ScreenCapture
     sealed class Picture(Direct3D11CaptureFrame frame)
     {
         int references = 1;
+        public Picture Retain()
+        {
+            Interlocked.Increment(ref references);
+            return this;
+        }
         public MediaStreamSample Sample(TimeSpan at)
         {
             var sample = MediaStreamSample.CreateFromDirect3D11Surface(frame.Surface, at);
             sample.Duration = TimeSpan.FromSeconds(1d / ScreenEncoder.Fps);
-            Interlocked.Increment(ref references);
+            Retain();
             sample.Processed += (_, _) => Release();
             return sample;
         }
@@ -61,7 +66,7 @@ static class ScreenCapture
         using var session = pool.CreateCaptureSession(item);
         object gate = new();
         var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Picture? latest = null;
+        Picture? latest = null, boundary = null;
         bool closed = false;
         string? error = null;
 
@@ -103,26 +108,31 @@ static class ScreenCapture
             session.StartCapture();
             try { await first.Task.WaitAsync(stop); }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
+            var timeline = new ScreenClock(clock());
+            lock (gate) boundary = latest?.Retain();
+            async Task<MediaStreamSample?> Next()
+            {
+                double delay = timeline.Due - clock();
+                if (delay > 0) await Task.Delay(TimeSpan.FromSeconds(delay));
+                lock (gate)
+                {
+                    if (stop.IsCancellationRequested || error != null) return null;
+                    if (timeline.Take(clock()) is not { } at)
+                    {
+                        // Freeze the boundary image until the next encoder requests its first frame.
+                        boundary = latest!.Retain();
+                        return null;
+                    }
+                    var sample = (boundary ?? latest!).Sample(at);
+                    boundary?.Release();
+                    boundary = null;
+                    return sample;
+                }
+            }
             while (!stop.IsCancellationRequested)
             {
                 lock (gate) if (error != null) throw new InvalidOperationException(error);
-                double start = clock();
-                double due = 0;
-                async Task<MediaStreamSample?> Next()
-                {
-                    // The encoder pulls at real time. A static screen reuses its last surface.
-                    double delay = due - (clock() - start);
-                    if (delay > 0) await Task.Delay(TimeSpan.FromSeconds(delay));
-                    lock (gate)
-                    {
-                        double elapsed = Math.Max(0, clock() - start);
-                        if (stop.IsCancellationRequested || error != null || elapsed >= 30) return null;
-                        var at = due == 0 ? 0 : elapsed;
-                        due = Math.Max(due + 1d / ScreenEncoder.Fps, elapsed);
-                        return latest!.Sample(TimeSpan.FromSeconds(at));
-                    }
-                }
-                await ScreenEncoder.Write(folder, size.Width, size.Height, start, Next);
+                await ScreenEncoder.Write(folder, size.Width, size.Height, timeline.Start, Next);
             }
         }
         finally
@@ -132,6 +142,7 @@ static class ScreenCapture
             lock (gate)
             {
                 closed = true;
+                boundary?.Release();
                 latest?.Release();
             }
         }

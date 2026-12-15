@@ -27,6 +27,38 @@ if (ScreenEncoder.Dimensions(3840, 2160) != (1920, 1080) || ScreenEncoder.Dimens
 var root = Directory.CreateTempSubdirectory().FullName;
 try
 {
+    // Drive the real encoder with a synthetic clock. Opening each encoder takes 230 ms.
+    var continuous = Directory.CreateDirectory(Path.Combine(root, "continuous")).FullName;
+    var cadence = new ScreenClock(0);
+    var pixels = new byte[96 * 64 * 4];
+    for (int segment = 0; segment < 2; segment++)
+    {
+        double origin = cadence.Start;
+        double now = origin + .230;
+        int calls = 0;
+        TimeSpan lastStamp = TimeSpan.MinValue;
+        Task<MediaStreamSample?> TimedFrame()
+        {
+            now = Math.Max(now, cadence.Due) + (++calls % 100 == 0 ? .110 : .003);
+            if (cadence.Take(now) is not { } at) return Task.FromResult<MediaStreamSample?>(null);
+            if (at <= lastStamp || (calls == 1 && at != TimeSpan.Zero)) throw new Exception("invalid time stamp");
+            lastStamp = at;
+            using var data = new DataWriter();
+            data.WriteBytes(pixels);
+            var sample = MediaStreamSample.CreateFromBuffer(data.DetachBuffer(), at);
+            sample.Duration = TimeSpan.FromSeconds(1d / ScreenEncoder.Fps);
+            return Task.FromResult<MediaStreamSample?>(sample);
+        }
+        await ScreenEncoder.Write(continuous, 96, 64, origin, TimedFrame);
+        if (calls >= 451 || calls < 400 || cadence.Start != origin + 30 ||
+            Math.Abs(lastStamp.TotalSeconds - 449d / 15) > .0001) throw new Exception("segment clock slip");
+    }
+    var (joined, _, _) = await ScreenMovie.Timeline(continuous, TimeSpan.FromSeconds(60));
+    if (joined.Clips.Count != 2 || Math.Abs(joined.Duration.TotalSeconds - 60) > .001 ||
+        Math.Abs(joined.Clips[1].StartTimeInComposition.TotalSeconds - 30) > .001)
+        throw new Exception($"rollover gap: {joined.Clips.Count} clips, {joined.Duration}");
+    Console.WriteLine("PASS contiguous 30s H.264 rollover with late frames and delayed encoder startup");
+
     int frame = 0;
     Task<MediaStreamSample?> Next()
     {

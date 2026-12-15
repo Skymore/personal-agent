@@ -5,6 +5,30 @@ using Windows.Storage;
 
 namespace PersonalAgent;
 
+// Keep segment boundaries on the meeting clock even when closing an MP4 takes time.
+sealed class ScreenClock(double start)
+{
+    const int Length = 30;
+    const int Frames = Length * ScreenEncoder.Fps;
+    int next;
+    public double Start { get; private set; } = start;
+    public double Due => Start + (double)next / ScreenEncoder.Fps;
+
+    public TimeSpan? Take(double now)
+    {
+        if (next == Frames)
+        {
+            Start += Length;
+            next = 0;
+            return null;
+        }
+        // Skip overdue slots, retaining the first and last frame of each segment.
+        int slot = next == 0 ? 0 : Math.Clamp((int)((now - Start) * ScreenEncoder.Fps), next, Frames - 1);
+        next = slot + 1;
+        return TimeSpan.FromSeconds((double)slot / ScreenEncoder.Fps);
+    }
+}
+
 static class ScreenEncoder
 {
     public const int Fps = 15;
