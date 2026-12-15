@@ -271,6 +271,10 @@ struct Checks {
             try await interruptSyntheticRecording(root: URL(fileURLWithPath: CommandLine.arguments[2]))
             return
         }
+        if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--realtime" {
+            try await realtimeCaptions(seconds: Int(CommandLine.arguments[2])!)
+            return
+        }
         if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--exchange" {
             let library = Library(root: URL(fileURLWithPath: CommandLine.arguments[2]))
             var record = try library.load().first!
