@@ -211,6 +211,10 @@ func whisperSample() async throws {
 @main
 struct Checks {
     static func main() async throws {
+        if CommandLine.arguments.dropFirst().first?.hasSuffix("/mock-speech") == true {
+            try mockSpeechWorker()
+            return
+        }
         if CommandLine.arguments.dropFirst().first == "-region" {
             syntheticCloudWorker()
             return
@@ -268,6 +272,7 @@ struct Checks {
         print("PASS timeline, search, subtitles, recovery, audio mix and M4A")
         try await cloudPipelineChecks()
         await translationQueueChecks()
+        try await interruptedWhisper()
         try await whisperSample()
         if CommandLine.arguments.contains("--hour") { try await hourOfAudio() }
     }
@@ -633,4 +638,55 @@ func quietTimeline() async throws {
     let original = try db.clips(meeting.id)
     precondition(original == clips)
     print("PASS 9s silent head, gap and tail, exact PCM and full M4A, MP3 and MP4 duration")
+}
+
+// The child reads three synthetic requests. In interruption mode it exits during the third reply.
+func mockSpeechWorker() throws {
+    let input = FileHandle.standardInput, output = FileHandle.standardOutput
+    for request in 1...3 {
+        guard let header = try input.read(upToCount: 4), header.count == 4 else { return }
+        let size = Int(header.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) })
+        let samples = try input.read(upToCount: size)
+        precondition(samples?.count == size)
+        if request == 3 && CommandLine.arguments.last == "interrupt" { return }
+        try output.write(contentsOf: Data([2, 0, 0, 0, 111, 107]))
+    }
+}
+
+func interruptedWhisper() async throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let mic = Clip(folder: db.root, track: .mic, time: 0)
+    let system = Clip(folder: db.root, track: .system, time: 0)
+    let samples = [Int16](repeating: 1024, count: 160)
+    try AudioChunk.wav(samples).write(to: system.url)
+    for mode in ["missing", "interrupt"] {
+        let worker = Whisper(binary: Bundle.main.executableURL!, model: URL(filePath: "mock-speech"), language: mode)
+        var pending = Set<String>()
+        var finals = [String]()
+        var failures = [RecognitionError]()
+        var drafts = 0
+        let queue = CaptionQueue(whisper: worker) { result, final in
+            switch result {
+            case .success(let cue):
+                if final {
+                    pending.remove(cue.id)
+                    if !cue.text.isEmpty { finals.append(cue.id) }
+                } else {
+                    pending.insert(cue.id)
+                    drafts += 1
+                }
+            case .failure(let error): failures.append(error as! RecognitionError)
+            }
+        }
+        queue.submit(AudioChunk(clip: mic, samples: samples, final: false))
+        queue.submit(AudioChunk(clip: system, samples: samples, final: false))
+        if mode == "missing" { queue.submit(AudioChunk(clip: mic, samples: samples, final: true)) }
+        queue.submit(AudioChunk(clip: system, samples: samples, final: true))
+        await queue.drain()
+        precondition(drafts == 2 && pending.isEmpty)
+        precondition(failures == (mode == "missing" ? [.unreadableClip] : [.failed]))
+        precondition(finals == (mode == "missing" ? [system.id] : []))
+    }
+    print("PASS missing WAV isolated from next caption and worker exit clears both previews")
 }

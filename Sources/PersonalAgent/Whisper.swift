@@ -19,8 +19,13 @@ struct Whisper {
 }
 
 enum RecognitionError: LocalizedError {
-    case failed
-    var errorDescription: String? { "Whisper 识别失败，录音继续保存。" }
+    case failed, unreadableClip
+    var errorDescription: String? {
+        switch self {
+        case .failed: return "Whisper 识别失败，录音继续保存。"
+        case .unreadableClip: return "无法读取一个音频分段，已跳过该段字幕。"
+        }
+    }
 }
 
 // The caption queue is the only client. Requests and replies are both length-prefixed.
@@ -86,6 +91,7 @@ final class CaptionQueue: @unchecked Sendable {
     private let queue = DispatchQueue(label: "agent.whisper", qos: .userInitiated)
     private let previews = DispatchSemaphore(value: 2)
     private var session: WhisperSession?
+    private var partials: [Track: Cue] = [:]
     private let deliver: (Result<Cue, Error>, Bool) -> Void
 
     init(whisper: Whisper = .bundled, deliver: @escaping (Result<Cue, Error>, Bool) -> Void) {
@@ -106,15 +112,30 @@ final class CaptionQueue: @unchecked Sendable {
             defer { if preview != nil { previews.signal() } }
             guard let session else { return }
             if preview != nil && CACurrentMediaTime() - submitted > 1.5 { return }
+            let input: AudioChunk
+            do { input = try preview ?? clip.read() }
+            catch {
+                clearPreview(clip.track)
+                deliver(.failure(RecognitionError.unreadableClip), true)
+                return
+            }
             do {
-                let cue = try session.recognize(preview ?? clip.read())
-                deliver(.success(cue), preview == nil)
+                let cue = try session.recognize(input)
+                partials[clip.track] = input.final || cue.text.isEmpty ? nil : cue
+                deliver(.success(cue), input.final)
             } catch {
+                for track in Track.allCases { clearPreview(track) }
                 session.close()
                 self.session = nil
-                deliver(.failure(RecognitionError.failed), preview == nil)
+                deliver(.failure(RecognitionError.failed), true)
             }
         }
+    }
+
+    private func clearPreview(_ track: Track) {
+        guard var pending = partials.removeValue(forKey: track) else { return }
+        pending.text = ""
+        deliver(.success(pending), true)
     }
 
     func drain() async {
