@@ -802,6 +802,15 @@ final class Lifecycle: NSObject, NSApplicationDelegate {
         NSApp.appearance = Appearance(rawValue: mode)?.native
     }
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard !UserDefaults.standard.bool(forKey: "awsSpeech") else { return }
+        // Let Metal compile the local kernels before the first meeting. No audio is sent.
+        DispatchQueue.global(qos: .utility).async {
+            let whisper = Whisper.bundled
+            if whisper.available { try? WhisperSession(whisper).close() }
+        }
+    }
+
     func applicationDidUnhide(_ notification: Notification) { Windows.shared.update() }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
