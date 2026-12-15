@@ -1,0 +1,95 @@
+using System.Text.Json;
+
+namespace PersonalAgent.Core;
+
+public sealed record Evidence(Meeting Record, Cue Cue)
+{
+    public string Heading => $"{Record.LocalDate:g} · {Record.Project} · {Record.Title} · {Cue.Heading}";
+    public string Quote => $"{Heading}\n{Cue.Body}";
+}
+
+public sealed record Reference(string Meeting, string Cue);
+
+public sealed record SavedAnswer(string Id, double Created, string Question, string Text, Reference[] Sources)
+{
+    public static SavedAnswer New(string question, string text, IEnumerable<Evidence> sources) =>
+        new(Guid.NewGuid().ToString().ToUpperInvariant(), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000d - 978307200,
+            question, text, sources.Select(s => new Reference(s.Record.Id, s.Cue.Id)).ToArray());
+
+    public override string ToString() => Question;
+}
+
+public sealed partial class Library
+{
+    static string MatchRows(string query) => query.EnumerateRunes().Take(3).Count() < 3
+        ? "FROM cues WHERE instr(lower(body),lower($p0))>0"
+        : """
+          FROM transcripts JOIN cues ON cues.rowid=transcripts.rowid
+          WHERE transcripts MATCH ('"' || replace($p0,'"','""') || '"')
+          """;
+
+    public List<Evidence> FindEvidence(IEnumerable<string> terms, IEnumerable<Meeting> records)
+    {
+        var scope = records.ToDictionary(m => m.Id);
+        var hits = new Dictionary<Reference, (Evidence Evidence, int Score)>();
+        var words = terms.Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        foreach (var word in words)
+        {
+            using var cmd = Command("SELECT meeting,id,payload " + MatchRows(word), word);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var key = new Reference(reader.GetString(0), reader.GetString(1));
+                if (!scope.TryGetValue(key.Meeting, out var meeting)) continue;
+                if (hits.TryGetValue(key, out var hit)) hits[key] = (hit.Evidence, hit.Score + 2);
+                else
+                {
+                    var cue = JsonSerializer.Deserialize<Cue>(reader.GetString(2), Json)!;
+                    int weight = words.Count(w => meeting.Title.Contains(w, StringComparison.OrdinalIgnoreCase) ||
+                        meeting.Project.Contains(w, StringComparison.OrdinalIgnoreCase));
+                    hits.Add(key, (new Evidence(meeting, cue), weight + 2));
+                }
+            }
+        }
+        return hits.Values.OrderByDescending(t => t.Score).ThenByDescending(t => t.Evidence.Record.Created)
+            .ThenBy(t => t.Evidence.Cue.Time).Take(20).Select(t => t.Evidence).ToList();
+    }
+
+    public List<Evidence> Resolve(SavedAnswer answer)
+    {
+        var result = new List<Evidence>();
+        foreach (var key in answer.Sources)
+        {
+            using var cmd = Command("""
+                SELECT m.metadata,c.payload FROM meetings m JOIN cues c ON m.id=c.meeting
+                WHERE m.id=$p0 AND c.id=$p1
+                """, key.Meeting, key.Cue);
+            using var reader = cmd.ExecuteReader();
+            if (!reader.Read()) throw new InvalidOperationException("找不到这条问答的来源。");
+            result.Add(new Evidence(JsonSerializer.Deserialize<Meeting>(reader.GetString(0), Json)!,
+                JsonSerializer.Deserialize<Cue>(reader.GetString(1), Json)!));
+        }
+        return result;
+    }
+
+    public List<SavedAnswer> Answers()
+    {
+        using var cmd = Command("SELECT payload FROM answers ORDER BY rowid DESC");
+        using var reader = cmd.ExecuteReader();
+        var history = new List<SavedAnswer>();
+        while (reader.Read()) history.Add(JsonSerializer.Deserialize<SavedAnswer>(reader.GetString(0), Json)!);
+        return history;
+    }
+
+    public void Save(SavedAnswer entry)
+    {
+        using var cmd = Command("INSERT INTO answers(id,payload) VALUES($p0,$p1)", entry.Id, JsonSerializer.Serialize(entry, Json));
+        cmd.ExecuteNonQuery();
+    }
+
+    public void RemoveAnswer(string id)
+    {
+        using var cmd = Command("DELETE FROM answers WHERE id=$p0", id);
+        cmd.ExecuteNonQuery();
+    }
+}

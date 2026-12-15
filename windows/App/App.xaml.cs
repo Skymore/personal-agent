@@ -60,7 +60,11 @@ sealed partial class MainWindow : Window
         var sidebar = new Grid { RowSpacing = 12 };
         sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         sidebar.RowDefinitions.Add(new RowDefinition());
-        sidebar.Children.Add(search);
+        var tools = new StackPanel { Spacing = 10 };
+        recall.Click += async (_, _) => await RecallWindow();
+        tools.Children.Add(recall);
+        tools.Children.Add(search);
+        sidebar.Children.Add(tools);
         Grid.SetRow(meetings, 1);
         sidebar.Children.Add(meetings);
         root.Children.Add(sidebar);
@@ -138,6 +142,7 @@ sealed partial class MainWindow : Window
         UpdateOverlay();
         bool running = capture != null;
         record.IsEnabled = !stopping;
+        recall.IsEnabled = !running && !stopping;
         record.Content = running ? "停止" : "开始录音";
         pause.IsEnabled = mute.IsEnabled = mark.IsEnabled = note.IsEnabled = running && !stopping;
         pause.Content = capture?.Paused == true ? "继续" : "暂停";

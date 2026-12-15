@@ -160,6 +160,9 @@ struct Checks {
             precondition(record.created.timeIntervalSince1970 == 1800000000 && record.title == "跨平台")
             let lines = try library.catalog.cues(record.id)
             precondition(lines.first?.text == "Test note")
+            let history = try library.catalog.answers()
+            let evidence = try history[0].resolve(in: library.catalog, meetings: [record])
+            precondition(history[0].text == "来自 C# [1]" && evidence.first?.cue.id == "mic-0.wav")
             let mix = try await Playback.mix(library.clips(record.id))
             let duration = try await mix.load(.duration)
             precondition(duration.seconds == 1)
@@ -168,6 +171,8 @@ struct Checks {
             try writer.flushAll()
             try library.catalog.save(Cue(id: "system-0.wav", time: 0.1, end: 0.5, track: .system, text: "测试",
                                          speakerName: "Taylor"), in: record.id)
+            let found = try Recall.retrieve("Taylor", meetings: [record], root: library.root)
+            try library.catalog.save(SavedAnswer(question: "跨平台", text: "来自 Swift [1]", evidence: found))
             record.summary = "来自 Swift"
             try library.save(record)
             try library.catalog.save(Cue(id: "note", time: 0.5, end: 0.5, track: nil, text: "确认"), in: record.id)

@@ -12,6 +12,8 @@ public sealed record Meeting(string Id, double Created, string Title, string Pro
     public static Meeting New(DateTimeOffset now) =>
         new(Guid.NewGuid().ToString().ToUpperInvariant(), now.ToUnixTimeMilliseconds() / 1000d - 978307200,
             now.LocalDateTime.ToString("g"));
+    [JsonIgnore] public DateTime LocalDate =>
+        DateTimeOffset.FromUnixTimeMilliseconds((long)((Created + 978307200) * 1000)).LocalDateTime;
     public override string ToString() => Title;
 }
 
@@ -26,22 +28,24 @@ public sealed record Cue(string Id, double Time, double End, string? Track, stri
     [JsonIgnore] public string Body => string.IsNullOrEmpty(Translation) ? Text : Text + "\n" + Translation;
 }
 
-public sealed class Library : IDisposable
+public sealed partial class Library : IDisposable
 {
     static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     readonly SqliteConnection db;
     public string Root { get; }
     public string Folder(string id) => Path.Combine(Root, id);
 
-    public Library(string root)
+    public Library(string root, bool readOnly = false)
     {
         Root = root;
-        Directory.CreateDirectory(root);
+        if (!readOnly) Directory.CreateDirectory(root);
         db = new SqliteConnection(new SqliteConnectionStringBuilder
         {
-            DataSource = Path.Combine(root, "Meetings.sqlite"), Pooling = false
+            DataSource = Path.Combine(root, "Meetings.sqlite"), Pooling = false,
+            Mode = readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWriteCreate
         }.ToString());
         db.Open();
+        if (readOnly) return;
         using var schema = new StreamReader(typeof(Library).Assembly.GetManifestResourceStream("catalog.sql")!);
         using var init = Command(schema.ReadToEnd() + "\nPRAGMA user_version=1;");
         init.ExecuteNonQuery();
@@ -78,14 +82,16 @@ public sealed class Library : IDisposable
 
     public List<Meeting> Meetings(string query = "")
     {
-        using var command = Command("""
+        query = query.Trim();
+        using var command = Command($"""
             SELECT metadata FROM meetings WHERE $p0=''
                 OR instr(lower(json_extract(metadata, '$.title')),lower($p0))>0
                 OR instr(lower(json_extract(metadata, '$.project')),lower($p0))>0
                 OR instr(lower(json_extract(metadata, '$.summary')),lower($p0))>0
-                OR id IN (SELECT meeting FROM cues WHERE instr(lower(body),lower($p0))>0)
+                OR instr(lower(json_extract(metadata, '$.calendarLink.attendees')),lower($p0))>0
+                OR id IN (SELECT meeting {MatchRows(query)})
             ORDER BY json_extract(metadata, '$.created') DESC
-            """, query.Trim());
+            """, query);
         using var reader = command.ExecuteReader();
         var records = new List<Meeting>();
         while (reader.Read())

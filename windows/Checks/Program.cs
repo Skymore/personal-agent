@@ -36,6 +36,7 @@ if (args.Length == 2 && args[0] == "--exchange")
         var record = Meeting.New(DateTimeOffset.FromUnixTimeSeconds(1800000000)) with { Title = "跨平台", Duration = 1, Finished = true };
         exchange.Save(record);
         exchange.Save(record.Id, new Cue("mic-0.wav", 0, 1, "mic", "Test note"));
+        exchange.Save(SavedAnswer.New("测试问题", "来自 C# [1]", exchange.FindEvidence(["note"], [record])));
         var capture = new AudioSession(exchange.Folder(record.Id), _ => {});
         capture.Append("mic", Enumerable.Repeat((short)8192, 16000).ToArray(), 0);
         capture.Finish();
@@ -47,6 +48,8 @@ if (args.Length == 2 && args[0] == "--exchange")
         var transcript = exchange.Transcript(record.Id);
         Check(transcript.Last().Text == "确认", "note from Swift");
         Check(transcript[1].Label == "Taylor" && exchange.Meetings("Taylor").Count == 1, "speaker name from Swift");
+        var saved = exchange.Answers().First();
+        Check(saved.Text == "来自 Swift [1]" && exchange.Resolve(saved).Single().Cue.Label == "Taylor", "Swift answer");
         var samples = new float[16000];
         var mix = new MeetingMix(exchange.Folder(record.Id));
         Check(mix.Read(samples, 0, samples.Length) == 16000 && samples[0] == 0.1875f, "Swift and C# audio");
@@ -94,6 +97,20 @@ try
     Check(library.Meetings("draft").Count == 0 && library.Meetings("sqlite").Count == 1 &&
           library.Meetings("讨论").Count == 1, "search");
     Console.WriteLine("PASS dual tracks, pause, mute, recovery, mixed seek and SQLite transcript");
+    var other = Meeting.New(DateTimeOffset.Now) with { Finished = true, Project = "Alpha" };
+    library.Save(other);
+    library.Save(other.Id, new Cue("a", 2, 3, "system", "使用 SQLite 数据库 100% \"Swift\""));
+    using var read = new Library(root, readOnly: true);
+    Check(read.Meetings("100%").Count == 1 && read.Meetings("\"Swift\"").Count == 1, "FTS literal");
+    var found = read.FindEvidence(["SQLite", "Alpha"], read.Meetings());
+    Check(found.Count == 2 && found[0].Record.Id == other.Id, "recall ranking with duplicate cue IDs");
+    var entry = SavedAnswer.New("查询", "来源 [1][2]", found);
+    library.Save(entry);
+    var restored = read.Resolve(read.Answers().Single());
+    Check(restored[0].Record.Id == other.Id && restored[1].Cue.Text == "讨论 SQLite", "ordered references");
+    library.RemoveAnswer(entry.Id);
+    Check(read.Answers().Count == 0 && read.Meetings("SQLite").Count == 2, "forget answer without deleting meeting");
+    Console.WriteLine("PASS trigram search, cross-meeting ranking and saved references");
     Cue[] rows = [
         new("b", 5, 5, null, "重点"),
         new("c", 3601.456, 3601.9996, "system", "讨论 Swift", Translation: "Discuss Swift", SpeakerName: "Taylor")

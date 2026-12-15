@@ -97,6 +97,8 @@ Windows x64 使用 WinUI 3、WASAPI 和同一个本地 Whisper 进程。已接�
 
 录音期间按 Ctrl + Alt + Shift + V，通过 Windows 系统选择器指定显示器或窗口。系统音轨仍然覆盖所有应用。关闭录屏不影响录音。画面通过 Windows Graphics Capture 和 Media Foundation 写入约 30 秒的无声 H.264 分段。暂停后继续使用同一目标，窗口关闭或尺寸变化时会停止录屏，请重新选择。回放和 MP4 导出按同一时间轴拼接视频，录屏空白时段显示黑帧。导出期间会在系统临时目录生成混音 WAV，完成后删除。
 
+Windows 侧栏的「跨会议问答」支持按项目和时间段在本机查找片段。确认来源后可发送给 Bedrock 生成回答，回看本地保存的历史问答，或点击原句跳转。
+
 「设置」可分别启用 Amazon Transcribe 识别、Bedrock 翻译和自动纪要。默认关闭。选择历史会议，点击「纪要」可查看已保存结果或单次发送给 Bedrock 生成纪要。区域、Profile 和模型的配置方式同上。
 
 在装有 .NET 8 SDK、Visual Studio 2022 C++ 桌面工具、Windows SDK、CMake、Go 1.24+、Git 和 PowerShell 7.3+ 的 Windows 主机运行以下命令。
