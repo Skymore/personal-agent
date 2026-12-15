@@ -59,7 +59,12 @@ async fn bedrock_requests_and_exit_status() {
                 .unwrap(),
         ));
         let config = synthetic().http_client(client).build();
-        let result = converse(&config, "test-model", "项目 A\n会议原文".into()).await;
+        let result = converse(
+            &bedrock::Client::new(&config),
+            "test-model",
+            "项目 A\n会议原文".into(),
+        )
+        .await;
         assert_eq!(result, expected.map(str::to_string), "{status} {reason}");
         let request = capture.expect_request();
         assert_eq!(

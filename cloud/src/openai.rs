@@ -10,16 +10,25 @@ struct Task {
     prompt: String,
 }
 
-pub async fn respond(endpoint: &str, model: &str, input: &str) -> Result<String> {
+pub fn client() -> Result<reqwest::Client> {
+    // Reuse the AWS SDK's TLS provider for the Responses API client.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    reqwest::Client::builder()
+        .build()
+        .map_err(|_| Failure::Service)
+}
+
+pub async fn respond(
+    client: &reqwest::Client,
+    endpoint: &str,
+    model: &str,
+    input: &str,
+) -> Result<String> {
     let task: Task = serde_json::from_str(input).map_err(|_| Failure::Service)?;
     if task.key.is_empty() || task.prompt.is_empty() || model.is_empty() {
         return Err(Failure::Service);
     }
-    // Reuse the AWS SDK's TLS provider for the Responses API client.
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let response = reqwest::Client::builder()
-        .build()
-        .map_err(|_| Failure::Service)?
+    let response = client
         .post(endpoint)
         .bearer_auth(task.key)
         .json(&json!({"model":model, "input":task.prompt, "store":false}))
@@ -147,6 +156,7 @@ mod tests {
                     .unwrap();
             });
             let result = respond(
+                &client().unwrap(),
                 &endpoint,
                 "test-model",
                 r#"{"key":"synthetic-token","prompt":"项目 A\n会议原文"}"#,

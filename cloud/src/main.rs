@@ -49,6 +49,7 @@ struct Options {
     profile: String,
     language: String,
     speakers: bool,
+    session: bool,
     model: String,
     command: String,
 }
@@ -65,6 +66,10 @@ impl Options {
                 "-profile" => &mut options.profile,
                 "-model" => &mut options.model,
                 "-language" => &mut options.language,
+                "-session" => {
+                    options.session = true;
+                    continue;
+                }
                 "-speakers" => {
                     options.speakers = true;
                     continue;
@@ -81,16 +86,59 @@ impl Options {
     }
 }
 
-fn text_input() -> Result<String> {
-    let mut text = String::new();
-    io::stdin()
-        .read_to_string(&mut text)
-        .map_err(|_| Failure::Service)?;
-    Ok(text)
+enum TextClient {
+    Bedrock(aws_sdk_bedrockruntime::Client),
+    OpenAI(reqwest::Client),
+}
+
+impl TextClient {
+    async fn request(&self, model: &str, input: String, session: bool) -> Result<String> {
+        let request = async {
+            match self {
+                Self::Bedrock(client) => {
+                    // In a session the prompt is a JSON string so it can span multiple lines.
+                    let prompt = if session {
+                        serde_json::from_str(&input).map_err(|_| Failure::Service)?
+                    } else {
+                        input
+                    };
+                    aws::converse(client, model, prompt).await
+                }
+                Self::OpenAI(client) => {
+                    openai::respond(client, openai::ENDPOINT, model, &input).await
+                }
+            }
+        };
+        timeout(TEXT_WAIT, request).await?
+    }
+
+    async fn serve(&self, options: &Options) -> Result<()> {
+        if !options.session {
+            let mut input = String::new();
+            io::stdin()
+                .read_to_string(&mut input)
+                .map_err(|_| Failure::Service)?;
+            let answer = self.request(&options.model, input, false).await?;
+            return io::stdout()
+                .write_all(answer.as_bytes())
+                .map_err(|_| Failure::Service);
+        }
+        // One request in flight per track. Reuse the SDK client, never the conversation.
+        use tokio::io::AsyncBufReadExt;
+        let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
+        while let Some(line) = lines.next_line().await.map_err(|_| Failure::Service)? {
+            let reply = match self.request(&options.model, line, true).await {
+                Ok(text) => serde_json::json!({"status":0, "text":text}),
+                Err(error) => serde_json::json!({"status":error as u8}),
+            };
+            writeln!(io::stdout(), "{reply}").map_err(|_| Failure::Service)?;
+        }
+        Ok(())
+    }
 }
 
 async fn run(options: Options) -> Result<()> {
-    let answer = match options.command.as_str() {
+    match options.command.as_str() {
         "assemblyai" => {
             let mut input = io::BufReader::new(io::stdin());
             let mut key = String::new();
@@ -98,7 +146,7 @@ async fn run(options: Options) -> Result<()> {
             if !key.ends_with('\n') || key.trim().is_empty() {
                 return Err(Failure::Auth);
             }
-            return assembly::stream(
+            assembly::stream(
                 assembly::ENDPOINT,
                 &options,
                 key.trim(),
@@ -106,39 +154,28 @@ async fn run(options: Options) -> Result<()> {
                 STREAM_WAIT,
                 &mut io::stdout(),
             )
-            .await;
+            .await
         }
-        "openai" => {
-            timeout(
-                TEXT_WAIT,
-                openai::respond(openai::ENDPOINT, &options.model, &text_input()?),
-            )
-            .await??
-        }
+        "openai" => TextClient::OpenAI(openai::client()?).serve(&options).await,
         "transcribe" => {
             let config = timeout(STREAM_WAIT, aws::load(&options)).await??;
-            return aws::transcribe(
+            aws::transcribe(
                 &config,
                 &options,
                 audio::frames(io::stdin()),
                 STREAM_WAIT,
                 &mut io::stdout(),
             )
-            .await;
+            .await
         }
         "converse" => {
             let config = timeout(TEXT_WAIT, aws::load(&options)).await??;
-            timeout(
-                TEXT_WAIT,
-                aws::converse(&config, &options.model, text_input()?),
-            )
-            .await??
+            TextClient::Bedrock(aws_sdk_bedrockruntime::Client::new(&config))
+                .serve(&options)
+                .await
         }
-        _ => return Err(Failure::Service),
-    };
-    io::stdout()
-        .write_all(answer.as_bytes())
-        .map_err(|_| Failure::Service)
+        _ => Err(Failure::Service),
+    }
 }
 
 #[tokio::main(flavor = "current_thread")]

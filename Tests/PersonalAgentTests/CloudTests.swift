@@ -4,6 +4,28 @@ import os
 // Run the test process itself as the worker. No credentials or service calls are involved.
 func syntheticCloudWorker() {
     let args = Array(CommandLine.arguments.dropFirst())
+    if args.contains("-session") {
+        let openAI = args.last == "openai"
+        var count = 0
+        while let line = readLine() {
+            let data = Data(line.utf8)
+            let prompt: String
+            if openAI {
+                let request = try! JSONDecoder().decode([String: String].self, from: data)
+                precondition(request["key"] == "synthetic-token")
+                prompt = request["prompt"]!
+            } else {
+                prompt = try! JSONDecoder().decode(String.self, from: data)
+            }
+            count += 1
+            if prompt.hasSuffix("stall") { sleep(8); return }
+            let reply: [String: Any] = prompt.hasSuffix("limit") ? ["status": 6]
+                : ["status": 0, "text": "\(count)\n" + prompt.components(separatedBy: "\n").dropFirst().joined(separator: "\n")]
+            let bytes = try! JSONSerialization.data(withJSONObject: reply)
+            FileHandle.standardOutput.write(bytes + Data([10]))
+        }
+        return
+    }
     if args.first == "-region", args[3] == "recover" {
         let first = FileHandle.standardInput.readData(ofLength: 2)
         if first == Data([0, 4]) { exit(7) }
@@ -76,6 +98,33 @@ func syntheticCloudWorker() {
 func cloudPipelineChecks() async throws {
     let options = CloudOptions(executable: Bundle.main.executableURL!, region: "unit", profile: "test profile",
                                model: "mock", language: "zh", speechProvider: .transcribe, provider: .bedrock)
+    for provider in [TextProvider.bedrock, .openAI] {
+        var config = options
+        config.provider = provider
+        config.openAIModel = "mock"
+        config.readKey = { _ in "synthetic-token" }
+        let session = TranslationSession()
+        let first = try await session.translate("first\n原文", options: config)
+        precondition(first == "1\nfirst\n原文")
+        do {
+            _ = try await session.translate("limit", options: config)
+            preconditionFailure("expected quota failure")
+        } catch let error as CloudError {
+            let expected: CloudError = provider == .openAI ? .openAILimit : .bedrockLimit
+            precondition(error.localizedDescription == expected.localizedDescription)
+        }
+        let long = String(repeating: "会议", count: 20000)
+        let third = try await session.translate(long, options: config)
+        precondition(third == "3\n" + long)
+        let stalled = Task { try await session.translate("stall", options: config) }
+        try await Task.sleep(for: .milliseconds(100))
+        let start = ContinuousClock.now
+        stalled.cancel()
+        do { _ = try await stalled.value; preconditionFailure("expected cancellation") }
+        catch is CancellationError {}
+        precondition(start.duration(to: .now) < .seconds(2))
+    }
+    print("PASS reusable per-track translation pipes, multiline replies, quota recovery and cancellation")
     let replies = OSAllocatedUnfairLock(initialState: [(Cue, Bool)]())
     let stream = SpeechStream(.system, config: options) { result, final, start in
         precondition([1, 4, 4.1].contains(start))
@@ -231,7 +280,7 @@ func translationQueueChecks() async {
     var active = Set<Track>()
     var finished: [Track: [String]] = [:]
     var peak = 0
-    let queue = CaptionTranslations { cue in
+    let queue = CaptionTranslations { cue, _ in
         let track = cue.track!
         precondition(active.insert(track).inserted)
         peak = max(peak, active.count)
@@ -248,7 +297,7 @@ func translationQueueChecks() async {
     queue.submit(Cue(id: "note", time: 0, end: 0, track: nil, text: "重点"))
     await queue.drain()
     precondition(peak == 2 && finished[.mic] == ids && finished[.system] == ids)
-    let cancelled = CaptionTranslations { _ in preconditionFailure("cancelled work started") }
+    let cancelled = CaptionTranslations { _, _ in preconditionFailure("cancelled work started") }
     cancelled.submit(Cue(id: "queued", time: 0, end: 1, track: .mic, text: "取消"))
     cancelled.cancel()
     await cancelled.drain()

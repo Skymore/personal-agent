@@ -5,6 +5,26 @@ static void Check(bool pass, string name)
     if (!pass) throw new InvalidOperationException(name);
 }
 
+if (args.Contains("-session"))
+{
+    Console.InputEncoding = Console.OutputEncoding = new System.Text.UTF8Encoding(false);
+    int count = 0;
+    while (await Console.In.ReadLineAsync() is string line)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(line);
+        var value = doc.RootElement;
+        if (args.Last() == "openai") Check(value.GetProperty("key").GetString() == "synthetic-token", "session key");
+        var prompt = (args.Last() == "openai" ? value.GetProperty("prompt") : value).GetString()!;
+        count++;
+        if (prompt.EndsWith("stall")) { await Task.Delay(8000); return; }
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            status = prompt.EndsWith("quota") ? 6 : 0, text = count + prompt[prompt.IndexOf('\n')..]
+        }));
+    }
+    return;
+}
+
 if (args is ["--native-speech", var binary, var testModel])
 {
     var dir = Directory.CreateTempSubdirectory("会议 音频 é ");
@@ -883,7 +903,7 @@ Check(!liveCaptions.CanReconnect && liveCaptions.BeginReconnect().Length == 0, "
 
 var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 var translated = new System.Collections.Concurrent.ConcurrentQueue<Cue>();
-var translations = new CaptionTranslations(async (cue, _) =>
+var translations = new CaptionTranslations(async (cue, _, _) =>
 {
     translated.Enqueue(cue);
     await gate.Task;
@@ -899,7 +919,7 @@ gate.SetResult();
 await translations.Finish();
 Check(translated.Count == 40 && translated.GroupBy(c => c.Track).All(g =>
     g.Select(c => (int)c.Time).SequenceEqual(Enumerable.Range(0, 20))), "ordered translations");
-var stopped = new CaptionTranslations((c, token) =>
+var stopped = new CaptionTranslations((c, _, token) =>
 {
     translated.Enqueue(c);
     return Task.Delay(Timeout.Infinite, token);
@@ -1046,7 +1066,19 @@ foreach (var cue in finals)
     Check(cue.Track == "system" && cue.Text == "远端" && cue.Speaker == "0", "speaker");
     Check(events.Single(e => !e.Final && e.Cue.Id == cue.Id).Cue.Text == "draft", "partial");
 }
-Check(await cloud.Translate(finals[0].Text) == "译文", "translation");
+foreach (var service in new[] { cloud, openAI })
+{
+    using var session = new Cloud.TranslationSession();
+    Check(await session.Translate(service, "first\n会议") == "1\nfirst\n会议", "first translation");
+    try { await session.Translate(service, "quota"); throw new Exception("quota not reported"); }
+    catch (InvalidOperationException ex) { Check(ex.Message.Contains("限制"), "quota in session"); }
+    var large = new string('会', 40000);
+    Check(await session.Translate(service, large) == "3\n" + large, "reuse after quota and large line");
+    using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+    try { await session.Translate(service, "stall", cancel.Token); throw new Exception("cancellation"); }
+    catch (OperationCanceledException) { }
+}
+Console.WriteLine("PASS shared translation workers, multiline replies, quota recovery and cancellation");
 foreach (var (prompt, message) in new[] { ("limit", "上下文或输出上限"), ("filtered", "完整文字") })
 {
     try

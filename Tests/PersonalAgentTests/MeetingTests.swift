@@ -282,7 +282,7 @@ struct Checks {
             try mockSpeechWorker()
             return
         }
-        if let first = CommandLine.arguments.dropFirst().first, ["-region", "-model", "-language"].contains(first) {
+        if let first = CommandLine.arguments.dropFirst().first, ["-region", "-model", "-language", "-session"].contains(first) {
             syntheticCloudWorker()
             return
         }

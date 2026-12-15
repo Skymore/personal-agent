@@ -36,11 +36,13 @@ Windows 用 WASAPI 回调时的单调时钟和输入帧数估算缓冲起点。�
 
 ## 云服务辅助进程
 
-agent-cloud 访问 AWS 时使用 AWS SDK 默认凭据链，公共参数为 `-region <region> -profile <profile>`。所有选项放在子命令前。标准输入、输出通过进程管道传输。结束时关闭标准输入，继续读取直到标准输出结束。
+Rust 程序 `agent-cloud` 访问 AWS 时，指定 Profile 使用该配置的凭据，留空使用 AWS SDK 默认凭据链，公共参数为 `-region <region> -profile <profile>`。所有选项放在子命令前。标准输入、输出通过进程管道传输。结束时关闭标准输入，继续读取直到标准输出结束。
 
 - `-language <auto|en-US|zh-CN> [-speakers] transcribe` 每条音轨单独一个进程。auto 通过 [IdentifyMultipleLanguages](https://docs.aws.amazon.com/transcribe/latest/APIReference/API_streaming_StartStreamTranscription.html) 指定 en-US 和 zh-CN，固定语言仅设置 LanguageCode。连续输入单声道 PCM S16LE 16 kHz。输出为逐行 JSON，包含 start、end、text、final 和可选 speaker。时间是相对当前流的秒数，客户端加上流的起点。临时文字覆盖同一条正在识别的字幕，final 为真时定稿。依据 [Amazon Transcribe 流式 Item 字段](https://docs.aws.amazon.com/transcribe/latest/APIReference/API_streaming_Item.html)中的 speaker、起止时间与单词位置，遇到发言人变化时连续输出多条定稿。第一条沿用预览的 ID，后续条目在同一条流中递增。
 - `-language <auto|en-US|zh-CN> [-speakers] assemblyai` 标准输入首行为 API 密钥，后接同样的 PCM。密钥放在 [WebSocket 请求头](https://www.assemblyai.com/docs/streaming/api-spec/streaming-websocket)中，使用 `assemblyai-stt-3-7-realtime` 模型。按[消息顺序](https://www.assemblyai.com/docs/streaming/message-sequence)等候 Begin，再发送 100 毫秒音频块，尾块不足 20 毫秒时补零。Turn 按单词毫秒时间转换为字幕秒数，同一 turn_order 只接受一次定稿。遇到 EOF 后发送 Terminate，读取尾句直到 Termination。输出与 transcribe 相同。
 - `-model <模型 ID> converse` 输入一段 UTF-8 提示，关闭输入后读取完整的 UTF-8 回复。辅助进程检查 [Amazon Bedrock Converse 的 stopReason](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html)。仅接受 end_turn 或 stop_sequence 结束的非空文字。退出码 3 表示上下文或输出长度超限，4 表示模型未返回可用的完整内容。两种情况都不会写出部分结果。
 - `-model <模型 ID> openai` 使用 [OpenAI Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create/)。通过标准输入传递含 `key` 和 `prompt` 的 UTF-8 JSON。进程将密钥放入 Authorization 头，发送 `model`、`input` 和 `store: false`，忽略推理项，只提取已完成消息中的 `output_text`。遇到拒绝、未完成、空内容时不写出部分结果。退出码 3 和 4 与 Bedrock 一致，5 代表认证或权限错误，6 代表限流或配额不足。此模式不加载 AWS 配置。
+
+字幕翻译在 `-model` 前增加 `-session`，每条音轨独立启动一个进程。同一音轨按顺序发送请求，收到一条回复后再发送下一条。输入输出均为 UTF-8，每行一个 JSON 值。Bedrock 输入为 JSON 字符串，OpenAI 输入为包含 `key` 和 `prompt` 的对象。正文中的换行需转义。成功返回 `{"status":0,"text":"…"}`，失败只返回包含同一组状态码的 `status`。单条失败不影响后续请求。初始化失败时进程以相应状态码退出。每次请求只包含当前句，不附加前文。音轨翻译结束时关闭输入，取消时终止进程。
 
 AWS 和 AssemblyAI 请求遇到可识别的凭证或权限错误时返回 5，限流或配额不足返回 6，超时返回 7。两种语音服务的建连、单次发送和结束后等待定稿各有 15 秒期限，Bedrock 单次请求期限为 90 秒。AWS 本地配置加载失败或无法确定区域时返回 8。即使辅助程序在读完逐字稿前就已退出，应用也优先报告服务错误。应用根据退出码显示对应提示，辅助进程不会打印服务返回的错误正文。

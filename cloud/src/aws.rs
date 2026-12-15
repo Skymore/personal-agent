@@ -73,13 +73,13 @@ fn failure<E: ProvideErrorMetadata>(error: SdkError<E>) -> Failure {
     classify(error.as_service_error().and_then(|e| e.code()), status)
 }
 
-pub async fn converse(config: &SdkConfig, model: &str, prompt: String) -> Result<String> {
+pub async fn converse(client: &bedrock::Client, model: &str, prompt: String) -> Result<String> {
     let message = Message::builder()
         .role(ConversationRole::User)
         .content(ContentBlock::Text(prompt))
         .build()
         .map_err(|_| Failure::Service)?;
-    let reply = bedrock::Client::new(config)
+    let reply = client
         .converse()
         .model_id(model)
         .messages(message)

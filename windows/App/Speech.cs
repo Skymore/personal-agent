@@ -115,11 +115,11 @@ sealed partial class MainWindow
 
         if (service.Settings.Translate)
         {
-            translations[meeting.Id] = new CaptionTranslations(async (cue, token) =>
+            translations[meeting.Id] = new CaptionTranslations(async (cue, session, token) =>
             {
                 try
                 {
-                    var translation = await Task.Run(() => service.Translate(cue.Text, token), token);
+                    var translation = await Task.Run(() => session.Translate(service, cue.Text, token), token);
                     // Re-read the final speaker name after the editor commits on its own connection.
                     if (savingEdit != null) await savingEdit.Task;
                     if (closed || !translations.ContainsKey(meeting.Id) ||
