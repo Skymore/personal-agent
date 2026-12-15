@@ -13,6 +13,7 @@ struct Cue: Identifiable, Codable, Equatable {
     var text: String
     var translation: String?
     var speaker: String?
+    var searchText: String { [text, translation, speaker].compactMap { $0 }.joined(separator: "\n") }
     var label: String {
         if track == .system, let speaker { return "发言人 " + speaker }
         return track?.label ?? "笔记"
@@ -50,15 +51,22 @@ struct Meeting: Identifiable, Codable {
     var finished = false
     var cues: [Cue] = []
     var summary = ""
+    var preview: String?
+    var hasNotes = false
+
+    private enum CodingKeys: String, CodingKey {
+        case id, created, title, project, duration, finished, cues, summary
+    }
 
     mutating func upsert(_ cue: Cue) {
         cues.removeAll { $0.id == cue.id }
         cues.insert(cue, at: cues.firstIndex { $0.time > cue.time } ?? cues.count)
+        preview = cues.first?.text
+        if cue.track == nil { hasNotes = true }
     }
 
-    func matches(_ query: String) -> Bool {
+    func matchesMetadata(_ query: String) -> Bool {
         query.isEmpty || [title, project, summary].contains { $0.localizedCaseInsensitiveContains(query) }
-            || cues.contains { $0.text.localizedCaseInsensitiveContains(query) }
     }
 
     func markdown() -> String {
@@ -88,6 +96,14 @@ private func timestamp(_ seconds: Double, vtt: Bool) -> String {
 
 struct Library {
     let root: URL
+    private let connection: Result<Catalog, Error>
+    var catalog: Catalog { get throws { try connection.get() } }
+
+    init(root: URL) {
+        self.root = root
+        connection = Result { try Catalog(root: root) }
+    }
+
     static let local = Library(root: URL.applicationSupportDirectory.appending(path: "PersonalAgent/Meetings"))
 
     func folder(_ id: UUID) -> URL { root.appending(path: id.uuidString, directoryHint: .isDirectory) }
@@ -95,7 +111,7 @@ struct Library {
     func save(_ meeting: Meeting) throws {
         let dir = folder(meeting.id)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try JSONEncoder().encode(meeting).write(to: dir.appending(path: "record.json"), options: .atomic)
+        try catalog.save(meeting)
     }
 
     func clips(_ id: UUID) throws -> [Clip] {
@@ -104,21 +120,16 @@ struct Library {
     }
 
     func load() throws -> [Meeting] {
-        let fm = FileManager.default
-        try fm.createDirectory(at: root, withIntermediateDirectories: true)
-        return try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
-            .filter { UUID(uuidString: $0.lastPathComponent) != nil }
-            .map { dir in
-                let data = try Data(contentsOf: dir.appending(path: "record.json"))
-                var meeting = try JSONDecoder().decode(Meeting.self, from: data)
-                if !meeting.finished {
-                    for clip in try clips(meeting.id).suffix(2) {
-                        let bytes = try clip.url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 44
-                        meeting.duration = max(meeting.duration, clip.time + Double(bytes - 44) / 32000)
-                    }
+        return try catalog.meetings().map { header in
+            var meeting = header
+            if !meeting.finished {
+                for clip in try clips(meeting.id).suffix(2) {
+                    let bytes = try clip.url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 44
+                    meeting.duration = max(meeting.duration, clip.time + Double(bytes - 44) / 32000)
                 }
-                return meeting
-            }.sorted { $0.created > $1.created }
+            }
+            return meeting
+        }.sorted { $0.created > $1.created }
     }
 }
 

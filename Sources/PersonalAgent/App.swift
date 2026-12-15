@@ -97,14 +97,17 @@ struct LibraryView: View {
     @ObservedObject var store: Store
     @State private var category: String? = "all"
     @State private var query = ""
+    @State private var hits: [UUID: [Cue]] = [:]
+    @State private var term = ""
     @State private var editing = false
     @State private var title = ""
     @State private var project = ""
 
     var results: [Meeting] {
         store.meetings.filter { meeting in
-            meeting.matches(query) && (category == "all" || category == nil ||
-                category == "p:" + meeting.project || (category == "notes" && meeting.cues.contains { $0.track == nil }))
+            (hits[meeting.id] != nil || meeting.matchesMetadata(term)) &&
+                (category == "all" || category == nil || category == "p:" + meeting.project ||
+                 (category == "notes" && meeting.hasNotes))
         }
     }
 
@@ -135,8 +138,14 @@ struct LibraryView: View {
                         if store.liveID == meeting.id { Text("录制中").foregroundStyle(.red) }
                         else { Text(clock(meeting.duration)).monospacedDigit() }
                     }.font(.caption).foregroundStyle(.secondary)
-                    Text(meeting.cues.first?.text ?? (meeting.finished ? "音频" : "录制片段"))
-                        .lineLimit(2).foregroundStyle(.secondary)
+                    if let match = hits[meeting.id]?.first {
+                        Text(clock(match.time) + " · " + (match.text.localizedCaseInsensitiveContains(term)
+                            ? match.text : match.translation ?? match.text))
+                            .lineLimit(2).foregroundStyle(.secondary)
+                    } else {
+                        Text(meeting.preview ?? (meeting.finished ? "音频" : "录制片段"))
+                            .lineLimit(2).foregroundStyle(.secondary)
+                    }
                 }.padding(.vertical, 6).tag(meeting.id)
             }.navigationSplitViewColumnWidth(min: 210, ideal: 255)
                 .searchable(text: $query, prompt: "搜索标题、项目或逐字稿")
@@ -184,12 +193,41 @@ struct LibraryView: View {
                     }.padding(22)
                     if store.hasVideo { VideoPlayer(player: store.player).frame(minHeight: 140, maxHeight: 260) }
                     Divider()
-                    Transcript(store: store, meeting: meeting).id(meeting.id)
+                    Transcript(store: store, meeting: meeting, matches: hits[meeting.id] ?? [])
+                        .id(meeting.id)
                 } else {
                     ContentUnavailableView("开始一场会议", systemImage: "waveform",
                         description: Text("按 ⌃⌥⌘R 记录系统声音和麦克风。\n录制前请先征得与会者同意。"))
                 }
             }
+        }
+        .onChange(of: store.liveID) {
+            if store.liveID != nil { category = "all"; query = "" }
+        }
+        .task(id: query + "-" + String(store.transcriptRevision)) {
+            let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.isEmpty {
+                if !term.isEmpty {
+                    term = ""
+                    hits = [:]
+                    if store.selected == nil { store.selected = results.first?.id }
+                }
+                return
+            }
+            do {
+                try await Task.sleep(for: .milliseconds(180))
+                let found = try await store.search(text)
+                try Task.checkCancellation()
+                hits = found
+                term = text
+                if !results.contains(where: { $0.id == store.selected }) {
+                    store.selected = results.first?.id
+                }
+            } catch is CancellationError {
+            } catch { store.error = error.localizedDescription }
+        }
+        .onChange(of: category) {
+            if !results.contains(where: { $0.id == store.selected }) { store.selected = results.first?.id }
         }
         .toolbar {
             ToolbarItem {
@@ -238,17 +276,32 @@ struct LibraryView: View {
 struct Transcript: View {
     @ObservedObject var store: Store
     let meeting: Meeting
+    let matches: [Cue]
+    @State private var hitIndex = 0
     @State private var follow = true
+    var focused: String? { matches.indices.contains(hitIndex) ? matches[hitIndex].id : nil }
     var live: Bool { store.liveID == meeting.id }
     var rows: [Cue] {
         live ? (meeting.cues + store.previews.values).sorted { $0.time < $1.time } : meeting.cues
     }
-    var active: String? {
-        live ? rows.last?.id : meeting.cues.last { $0.track != nil && $0.time <= store.position && store.position < $0.end }?.id
-    }
-
     var body: some View {
+        let rows = self.rows
+        let active = live ? rows.last?.id : rows.last {
+            $0.track != nil && $0.time <= store.position && store.position < $0.end
+        }?.id
         ScrollViewReader { proxy in
+            if !matches.isEmpty {
+                HStack {
+                    Text("匹配 \(hitIndex + 1) / \(matches.count)").monospacedDigit()
+                    Spacer()
+                    Button { hitIndex = (hitIndex + matches.count - 1) % matches.count } label: {
+                        Image(systemName: "chevron.up")
+                    }.help("上一个匹配")
+                    Button { hitIndex = (hitIndex + 1) % matches.count } label: {
+                        Image(systemName: "chevron.down")
+                    }.help("下一个匹配")
+                }.padding(.horizontal).padding(.vertical, 6).background(.bar)
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     if store.summarizing.contains(meeting.id) { ProgressView("生成纪要中…") }
@@ -258,7 +311,7 @@ struct Transcript: View {
                         }.padding(10)
                     }
                     ForEach(rows) { cue in
-                        Button { if !live { store.play(at: cue.time) } } label: {
+                        Button { if !live { follow = true; store.play(at: cue.time) } } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
                                     Text(cue.label).bold()
@@ -267,11 +320,20 @@ struct Transcript: View {
                                 Text(cue.text).font(.body).lineSpacing(4)
                                 if let translation = cue.translation { Text(translation).foregroundStyle(.secondary) }
                             }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                                .background(active == cue.id ? Color.accentColor.opacity(0.12) : .clear,
+                                .background(focused == cue.id ? Color.yellow.opacity(0.18) :
+                                            (active == cue.id ? Color.accentColor.opacity(0.12) : .clear),
                                             in: RoundedRectangle(cornerRadius: 9))
                         }.buttonStyle(.plain).id(cue.id)
                     }
                 }.padding(12)
+            }
+            .onChange(of: matches, initial: true) {
+                hitIndex = 0
+                follow = matches.isEmpty
+                if let first = matches.first { proxy.scrollTo(first.id, anchor: .center) }
+            }
+            .onChange(of: focused) {
+                if let focused { follow = false; proxy.scrollTo(focused, anchor: .center) }
             }
             .onScrollPhaseChange { _, phase in if phase == .interacting { follow = false } }
             .onChange(of: active) {

@@ -1,0 +1,187 @@
+import Foundation
+import SQLite3
+
+struct CatalogError: LocalizedError {
+    let errorDescription: String?
+    init(_ db: OpaquePointer?) {
+        errorDescription = "记录库 · " + String(cString: sqlite3_errmsg(db))
+    }
+}
+
+struct SearchHit {
+    let meeting: UUID
+    let cue: Cue
+}
+
+// Metadata stays small. Each final caption, translation or note updates just one row.
+final class Catalog {
+    private let db: OpaquePointer
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
+
+    init(reading root: URL) throws {
+        var connection: OpaquePointer?
+        let path = root.appending(path: "Meetings.sqlite").path
+        guard sqlite3_open_v2(path, &connection, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let connection else {
+            let error = CatalogError(connection)
+            sqlite3_close(connection)
+            throw error
+        }
+        db = connection
+    }
+
+    init(root: URL) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let url = root.appending(path: "Meetings.sqlite")
+        var connection: OpaquePointer?
+        guard sqlite3_open(url.path, &connection) == SQLITE_OK, let connection else {
+            let error = CatalogError(connection)
+            sqlite3_close(connection)
+            throw error
+        }
+        db = connection
+        try execute("""
+            PRAGMA journal_mode=WAL;
+            PRAGMA foreign_keys=ON;
+            CREATE TABLE IF NOT EXISTS meetings(id TEXT PRIMARY KEY, metadata TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS cues(
+              meeting TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+              id TEXT NOT NULL, start REAL NOT NULL, payload TEXT NOT NULL,
+              body TEXT NOT NULL, note INTEGER NOT NULL, UNIQUE(meeting, id)
+            );
+            CREATE INDEX IF NOT EXISTS cue_time ON cues(meeting, start);
+            CREATE INDEX IF NOT EXISTS cue_notes ON cues(meeting) WHERE note=1;
+            CREATE VIRTUAL TABLE IF NOT EXISTS transcripts USING fts5(body, content=cues, tokenize='trigram');
+            CREATE TRIGGER IF NOT EXISTS cue_insert AFTER INSERT ON cues BEGIN
+              INSERT INTO transcripts(rowid,body) VALUES(new.rowid,new.body);
+            END;
+            CREATE TRIGGER IF NOT EXISTS cue_delete AFTER DELETE ON cues BEGIN
+              INSERT INTO transcripts(transcripts,rowid,body) VALUES('delete',old.rowid,old.body);
+            END;
+            CREATE TRIGGER IF NOT EXISTS cue_update AFTER UPDATE OF body ON cues BEGIN
+              INSERT INTO transcripts(transcripts,rowid,body) VALUES('delete',old.rowid,old.body);
+              INSERT INTO transcripts(rowid,body) VALUES(new.rowid,new.body);
+            END;
+            """)
+        if try query("PRAGMA user_version", [], { $0.string(0) }).first == "0" {
+            try importRecords(root)
+        }
+    }
+
+    deinit { sqlite3_close(db) }
+
+    // Import the first public build's record.json files exactly once, keeping the originals.
+    private func importRecords(_ root: URL) throws {
+        try execute("BEGIN")
+        do {
+            for folder in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+                where UUID(uuidString: folder.lastPathComponent) != nil {
+                let file = folder.appending(path: "record.json")
+                guard FileManager.default.fileExists(atPath: file.path) else { continue }
+                let meeting = try decoder.decode(Meeting.self, from: Data(contentsOf: file))
+                try save(meeting)
+                for cue in meeting.cues { try save(cue, in: meeting.id) }
+            }
+            try execute("PRAGMA user_version=1; COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    func save(_ meeting: Meeting) throws {
+        var metadata = meeting
+        metadata.cues = []
+        let json = String(decoding: try encoder.encode(metadata), as: UTF8.self)
+        try write("INSERT INTO meetings VALUES(?,?) ON CONFLICT(id) DO UPDATE SET metadata=excluded.metadata",
+                  [meeting.id.uuidString, json])
+    }
+
+    func save(_ cue: Cue, in meeting: UUID) throws {
+        let json = String(decoding: try encoder.encode(cue), as: UTF8.self)
+        try write("""
+            INSERT INTO cues(meeting,id,start,payload,body,note) VALUES(?,?,?,?,?,?)
+            ON CONFLICT(meeting,id) DO UPDATE SET start=excluded.start,payload=excluded.payload,
+               body=excluded.body,note=excluded.note
+            """, [meeting.uuidString, cue.id, String(cue.time), json, cue.searchText, cue.track == nil ? "1" : "0"])
+    }
+
+    func remove(_ id: UUID) throws {
+        try write("DELETE FROM meetings WHERE id=?", [id.uuidString])
+    }
+
+    func meetings() throws -> [Meeting] {
+        try query("""
+            SELECT metadata,
+                (SELECT payload FROM cues WHERE meeting=meetings.id ORDER BY start LIMIT 1),
+                EXISTS(SELECT 1 FROM cues WHERE meeting=meetings.id AND note=1)
+            FROM meetings
+            """, []) { row in
+                var meeting = try decoder.decode(Meeting.self, from: row.data(0))
+                if sqlite3_column_type(row, 1) != SQLITE_NULL {
+                    meeting.preview = try decoder.decode(Cue.self, from: row.data(1)).text
+                }
+                meeting.hasNotes = sqlite3_column_int(row, 2) != 0
+                return meeting
+            }
+    }
+
+    func cues(_ id: UUID) throws -> [Cue] {
+        try query("SELECT payload FROM cues WHERE meeting=? ORDER BY start,rowid", [id.uuidString]) {
+            try decoder.decode(Cue.self, from: $0.data(0))
+        }
+    }
+
+    func search(_ text: String) throws -> [SearchHit] {
+        let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return [] }
+        // Trigrams require at least three characters. Short Chinese searches use literal matching.
+        let indexed = term.unicodeScalars.count >= 3
+        let sql = indexed
+            ? "SELECT meeting,payload FROM transcripts JOIN cues ON cues.rowid=transcripts.rowid WHERE transcripts MATCH ?"
+            : "SELECT meeting,payload FROM cues WHERE instr(lower(body),lower(?))>0"
+        let literal = indexed ? "\"" + term.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : term
+        return try query(sql + " ORDER BY meeting,start", [literal]) {
+            let cue = try decoder.decode(Cue.self, from: $0.data(1))
+            return SearchHit(meeting: UUID(uuidString: $0.string(0))!, cue: cue)
+        }
+    }
+
+    private func execute(_ sql: String) throws {
+        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw CatalogError(db) }
+    }
+
+    private func write(_ sql: String, _ values: [String]) throws {
+        _ = try query(sql, values) { _ in () }
+    }
+
+    private func query<T>(_ sql: String, _ values: [String], _ read: (OpaquePointer) throws -> T) throws -> [T] {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw CatalogError(db)
+        }
+        defer { sqlite3_finalize(statement) }
+        for (i, value) in values.enumerated() {
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            guard sqlite3_bind_text(statement, Int32(i + 1), value, -1, transient) == SQLITE_OK else {
+                throw CatalogError(db)
+            }
+        }
+        var rows: [T] = []
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_ROW: rows.append(try read(statement))
+            case SQLITE_DONE: return rows
+            default: throw CatalogError(db)
+            }
+        }
+    }
+}
+
+private extension OpaquePointer {
+    func string(_ column: Int32) -> String { String(cString: sqlite3_column_text(self, column)) }
+    func data(_ column: Int32) -> Data {
+        Data(bytes: sqlite3_column_blob(self, column), count: Int(sqlite3_column_bytes(self, column)))
+    }
+}
