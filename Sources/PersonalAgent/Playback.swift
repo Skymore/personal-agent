@@ -31,13 +31,12 @@ struct PlaybackFiles {
     }
 
     static let textFormats = ["md", "srt", "vtt"]
+    var playable: Bool { !clips.isEmpty || !videos.isEmpty }
 
     var formats: [String] {
         var formats = Self.textFormats
-        if !clips.isEmpty {
-            formats += ["m4a", "mp3"]
-            if !videos.isEmpty { formats.append("mp4") }
-        }
+        if !clips.isEmpty { formats += ["m4a", "mp3"] }
+        if !videos.isEmpty { formats.append("mp4") }
         return formats
     }
 }
@@ -62,7 +61,7 @@ enum Playback {
     }
 
     static func mix(_ clips: [Clip], videos: [VideoPart] = [], duration: Double = 0) async throws -> (AVMutableComposition, AVVideoComposition?) {
-        guard !clips.isEmpty else { throw RecordingError.empty }
+        guard !clips.isEmpty || !videos.isEmpty else { throw RecordingError.empty }
         let result = AVMutableComposition()
         var longest: AVMutableCompositionTrack?
         var audioEnd = CMTime.zero
@@ -87,7 +86,10 @@ enum Playback {
 
         // AVFoundation drops a trailing empty time range. Anchor it with one silent sample.
         let target = CMTime(seconds: duration, preferredTimescale: 16000)
-        if let longest, target > audioEnd {
+        if target > audioEnd {
+            // A screen recording can survive an interruption before either WAV was closed.
+            guard let destination = longest ?? result.addMutableTrack(withMediaType: .audio,
+                preferredTrackID: kCMPersistentTrackID_Invalid) else { throw RecordingError.format }
             let url = FileManager.default.temporaryDirectory.appending(path: "PersonalAgent-silence-16k.wav")
             if !FileManager.default.fileExists(atPath: url.path) {
                 try AudioChunk.wav(Array(repeating: 0, count: 160)).write(to: url, options: .atomic)
@@ -95,7 +97,7 @@ enum Playback {
             let asset = AVURLAsset(url: url)
             guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw RecordingError.format }
             let frame = CMTime(value: 1, timescale: 16000)
-            try longest.insertTimeRange(CMTimeRange(start: .zero, duration: frame), of: track, at: target - frame)
+            try destination.insertTimeRange(CMTimeRange(start: .zero, duration: frame), of: track, at: target - frame)
         }
         guard !videos.isEmpty else { return (result, nil) }
         guard let video = result.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)

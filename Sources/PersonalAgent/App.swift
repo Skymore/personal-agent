@@ -381,7 +381,7 @@ struct LibraryView: View {
                 header(meeting)
                 if store.hasVideo {
                     VideoPlayer(player: store.player).frame(minHeight: 140, maxHeight: 260)
-                } else if let media = store.media, !media.clips.isEmpty, let first = media.videos.first,
+                } else if let first = store.media?.videos.first,
                           meeting.mediaRemovedAt == nil && meeting.id != store.pruning {
                     VideoPoster(part: first) { store.play(at: first.time) }.id(first.url)
                 }
@@ -464,8 +464,8 @@ struct LibraryView: View {
             if meeting.mediaRemovedAt != nil || meeting.id == store.pruning {
                 Label("已按存储设置清理媒体，文字记录仍可使用。", systemImage: "doc.text")
                     .font(.callout).foregroundStyle(.secondary)
-            } else if meeting.id != store.liveID && store.media?.clips.isEmpty == true {
-                Label("未找到可播放的音频，仍可查看和导出文字。", systemImage: "doc.text")
+            } else if meeting.id != store.liveID && store.media?.playable == false {
+                Label("未找到可播放的音视频，仍可查看和导出文字。", systemImage: "doc.text")
                     .font(.callout).foregroundStyle(.secondary)
             } else if meeting.id != store.liveID {
                 HStack {

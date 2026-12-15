@@ -149,3 +149,43 @@ func recoverKilledRecording() async throws {
     precondition(cues.map(\.id) == ["caption", "note"] && hits.first?.cue.id == "caption")
     print("PASS abrupt worker exit preserves committed dual-track WAVs, H.264, notes and searchable captions")
 }
+
+@MainActor
+func screenOnlyPlayback() async throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let meeting = Meeting()
+    try db.save(meeting)
+    let folder = db.folder(meeting.id)
+    try await syntheticMovie(folder.appending(path: "screen-2000.mp4"), width: 320, height: 180)
+    try Data("partial".utf8).write(to: folder.appending(path: "pending-3000.mp4"))
+    let store = Store(library: db)
+    store.player.isMuted = true
+    store.scrub(to: 2.25)
+    for _ in 0..<300 where store.loading { try await Task.sleep(for: .milliseconds(20)) }
+    precondition(store.error.isEmpty, store.error)
+    precondition(store.hasVideo && store.media?.formats == PlaybackFiles.textFormats + ["mp4"])
+    precondition(store.current?.duration == 3 && abs(store.player.currentTime().seconds - 2.25) < 0.01)
+    var saved = store.current!
+    saved.duration = 5
+    saved.finished = true
+    let output = db.root.appending(path: "slides.mp4")
+    try await db.export(saved, to: output)
+    let movie = AVURLAsset(url: output)
+    let length = try await movie.load(.duration)
+    precondition(abs(length.seconds - 5) < 0.1, "screen-only duration \(length.seconds)")
+    let generator = AVAssetImageGenerator(asset: movie)
+    generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 10)
+    generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 10)
+    for seconds in [1.0, 2.5, 4.0] {
+        let frame = try await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600))
+        let pixel = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        pixel.draw(frame.image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let level = pixel.data!.load(as: UInt8.self)
+        precondition(seconds == 2.5 ? level > 150 : level < 10, "unexpected pixel at \(seconds): \(level)")
+    }
+    let original = try db.clips(meeting.id)
+    precondition(original.isEmpty)
+    print("PASS screen-only recovery, muted seek and MP4 with black head and tail without source WAVs")
+}

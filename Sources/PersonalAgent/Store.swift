@@ -106,6 +106,13 @@ final class Store: ObservableObject {
                 let files = try await PlaybackFiles.load(id, library: library)
                 try Task.checkCancellation()
                 self?.media = files
+                if self?.current?.finished == false, let last = files.videos.last {
+                    let duration = try await AVURLAsset(url: last.url).load(.duration)
+                    try Task.checkCancellation()
+                    guard duration.isNumeric, let self, self.selected == id,
+                          let index = self.meetings.firstIndex(where: { $0.id == id }) else { return }
+                    self.meetings[index].duration = max(self.meetings[index].duration, last.time + duration.seconds)
+                }
             } catch is CancellationError {
             } catch { if !Task.isCancelled { self?.error = error.localizedDescription } }
         }
@@ -502,7 +509,6 @@ final class Store: ObservableObject {
 
     private func requestPlayback(at time: Double?, autoplay: Bool) {
         guard let current, current.id != liveID, current.id != pruning, current.mediaRemovedAt == nil else { return }
-        let duration = current.duration
         if time == nil && (playing || loading) {
             stopLoading()
             player.pause()
@@ -525,8 +531,8 @@ final class Store: ObservableObject {
                 if player.currentItem == nil {
                     await mediaTask?.value
                     try Task.checkCancellation()
-                    guard let media else { return }
-                    let item = try await Playback.item(for: media, duration: duration)
+                    guard let media, media.playable, let record = self.current else { return }
+                    let item = try await Playback.item(for: media, duration: record.duration)
                     try Task.checkCancellation()
                     hasVideo = item.videoComposition != nil
                     player.replaceCurrentItem(with: item)

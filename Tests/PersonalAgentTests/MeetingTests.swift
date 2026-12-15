@@ -309,6 +309,7 @@ struct Checks {
         try await recoverKilledRecording()
         try await interruptionAndMix()
         try await quietTimeline()
+        try await screenOnlyPlayback()
         try await playbackRequests()
         try await exportRequests()
         try await screenSegmentChecks()
@@ -360,7 +361,7 @@ func convertCaptureBuffers() throws {
     print("PASS capture format changes and fractional 44.1/48 kHz resampling over 500 buffers")
 }
 
-private func syntheticMovie(_ file: URL, width: Int, height: Int) async throws {
+func syntheticMovie(_ file: URL, width: Int, height: Int) async throws {
     let writer = try AVAssetWriter(outputURL: file, fileType: .mp4)
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
         AVVideoCodecKey: AVVideoCodecType.h264,
