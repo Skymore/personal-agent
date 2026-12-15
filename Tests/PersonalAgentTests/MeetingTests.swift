@@ -318,6 +318,7 @@ struct Checks {
         try await playbackRequests()
         try await exportRequests()
         try await screenSegmentChecks()
+        try await screenFailureChecks()
         print("PASS timeline, search, subtitles, recovery, audio mix and M4A")
         try await cloudPipelineChecks()
         try captionOutageChecks()

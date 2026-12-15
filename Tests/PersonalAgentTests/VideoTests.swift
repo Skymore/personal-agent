@@ -245,3 +245,32 @@ func damagedPlayback() async throws {
     } catch RecordingError.unreadableMedia {}
     print("PASS partial playback keeps intact tracks, timestamps and prior export after damaged WAV and MP4")
 }
+
+@MainActor
+func screenFailureChecks() async throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let store = Store(library: db)
+    store.liveID = UUID()
+    let id = store.liveID
+    var old: ScreenRecorder!
+    store.videoBusy = true
+    await store.startScreenRecorder { recorder in
+        old = recorder
+        recorder.report(RecordingError.video)
+        for _ in 0..<100 where !recorder.failed { try await Task.sleep(for: .milliseconds(5)) }
+    }
+    precondition(store.video == nil && !store.videoBusy && store.error == RecordingError.video.localizedDescription)
+
+    store.error = ""
+    store.videoBusy = true
+    await store.startScreenRecorder { _ in }
+    let active = store.video!
+    old.report(RecordingError.display)
+    await withCheckedContinuation { resume in DispatchQueue.main.async { resume.resume() } }
+    precondition(store.video === active && !store.videoBusy && store.error.isEmpty)
+    active.report(RecordingError.video)
+    for _ in 0..<100 where store.video != nil || store.videoBusy { try await Task.sleep(for: .milliseconds(5)) }
+    precondition(store.video == nil && !store.videoBusy && store.liveID == id && store.error == RecordingError.video.localizedDescription)
+    print("PASS early screen failure, stale callback after restart and audio session retained")
+}

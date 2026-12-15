@@ -48,7 +48,7 @@ final class Store: ObservableObject {
     @Published private(set) var pruning: UUID?
     private var scanning = false
     private var quitting = false
-    private var video: ScreenRecorder?
+    private(set) var video: ScreenRecorder?
     private var recorder: AudioCapture?
     var meters: AudioMeters? { recorder?.meters }
     private var captions: CaptionQueue?
@@ -454,21 +454,31 @@ final class Store: ObservableObject {
         guard let id = liveID, let recorder, !paused, !videoBusy, !busy else { return }
         videoBusy = true
         videoSource = source
-        let capture = ScreenRecorder { [weak self] reason in
-            DispatchQueue.main.async {
-                guard let self, self.liveID == id else { return }
-                self.error = reason.localizedDescription
-                if !self.videoBusy && !self.busy {
-                    self.videoBusy = true
-                    Task { await self.stopVideo(); self.videoBusy = false }
-                }
+        Task {
+            await startScreenRecorder { capture in
+                try await capture.start(source, folder: library.folder(id), origin: recorder.origin)
+            }
+        }
+    }
+
+    func startScreenRecorder(_ start: (ScreenRecorder) async throws -> Void) async {
+        defer { videoBusy = false }
+        let capture = ScreenRecorder { [weak self] capture, reason in
+            // A pause or a source switch can start a new stream in the same meeting.
+            guard let self, self.video === capture else { return }
+            self.error = reason.localizedDescription
+            if !self.videoBusy && !self.busy {
+                self.videoBusy = true
+                Task { await self.stopVideo(); self.videoBusy = false }
             }
         }
         video = capture
-        Task {
-            defer { videoBusy = false }
-            do { try await capture.start(source, folder: library.folder(id), origin: recorder.origin) }
-            catch { self.error = error.localizedDescription; video = nil; videoSource = nil }
+        do {
+            try await start(capture)
+            if capture.failed { await stopVideo() }
+        } catch {
+            self.error = error.localizedDescription
+            await stopVideo()
         }
     }
 

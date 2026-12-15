@@ -201,8 +201,17 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private var segments: ScreenSegments?
     private var checkpointTimer: DispatchSourceTimer?
     private var origin = 0.0
-    private let failure: (Error) -> Void
-    init(failure: @escaping (Error) -> Void) { self.failure = failure }
+    private let failure: @MainActor (ScreenRecorder, Error) -> Void
+    @MainActor private(set) var failed = false
+
+    init(failure: @escaping @MainActor (ScreenRecorder, Error) -> Void) { self.failure = failure }
+
+    func report(_ reason: Error) {
+        DispatchQueue.main.async { [self] in
+            failed = true
+            failure(self, reason)
+        }
+    }
 
     static func dimensions(_ size: CGSize) -> (Int, Int) {
         let scale = min(1920 / max(1, size.width), 1080 / max(1, size.height))
@@ -218,7 +227,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         settings.capturesAudio = false
         settings.captureMicrophone = false
         let stream = SCStream(filter: source.filter, configuration: settings, delegate: self)
-        segments = ScreenSegments(folder: folder, failure: failure)
+        segments = ScreenSegments(folder: folder) { [weak self] error in self?.report(error) }
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         self.stream = stream
         try await stream.startCapture()
@@ -227,7 +236,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         timer.setEventHandler { [weak self] in
             guard let self else { return }
             do { try self.segments?.checkpoint(at: CaptureClock.now - self.origin) }
-            catch { self.segments = nil; self.failure(error) }
+            catch { self.segments = nil; self.report(error) }
         }
         checkpointTimer = timer
         timer.resume()
@@ -260,8 +269,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
               timestamp >= origin else { return }
         let time = timestamp - origin
         do { try segments.append(sample.imageBuffer, at: time, status: status) }
-        catch { self.segments = nil; failure(error) }
+        catch { self.segments = nil; report(error) }
     }
 
-    func stream(_ stream: SCStream, didStopWithError error: Error) { failure(error) }
+    func stream(_ stream: SCStream, didStopWithError error: Error) { report(error) }
 }
