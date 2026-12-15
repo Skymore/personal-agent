@@ -12,6 +12,11 @@ struct Cue: Identifiable, Codable, Equatable {
     var track: Track?
     var text: String
     var translation: String?
+    var speaker: String?
+    var label: String {
+        if track == .system, let speaker { return "发言人 " + speaker }
+        return track?.label ?? "笔记"
+    }
 }
 
 struct Clip: Identifiable, Equatable {
@@ -57,7 +62,7 @@ struct Meeting: Identifiable, Codable {
     }
 
     func markdown() -> String {
-        let lines = cues.map { "- [\(clock($0.time))] **\($0.track?.label ?? "笔记")** \($0.text)" }
+        let lines = cues.map { "- [\(clock($0.time))] **\($0.label)** \($0.text)" }
         return (["# " + title, summary] + lines).joined(separator: "\n\n")
     }
 
@@ -65,7 +70,7 @@ struct Meeting: Identifiable, Codable {
         let blocks = cues.filter { $0.track != nil }.enumerated().map { index, cue in
             let start = timestamp(cue.time, vtt: vtt)
             let end = timestamp(cue.end, vtt: vtt)
-            return "\(index + 1)\n\(start) --> \(end)\n\(cue.track!.label) · \(cue.text)"
+            return "\(index + 1)\n\(start) --> \(end)\n\(cue.label) · \(cue.text)"
         }
         return (vtt ? "WEBVTT\n\n" : "") + blocks.joined(separator: "\n\n") + "\n"
     }

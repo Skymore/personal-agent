@@ -100,6 +100,7 @@ final class Windows {
 
 struct CaptionPanel: View {
     @ObservedObject var store: Store
+    @AppStorage("captionMode") var mode = "both"
     @AppStorage("opacity") var opacity = 0.82
     @AppStorage("size") var size = 20.0
 
@@ -115,10 +116,15 @@ struct CaptionPanel: View {
             if store.latest.isEmpty {
                 Text("等待语音…").foregroundStyle(.secondary)
             }
-            ForEach(store.latest.suffix(2)) { cue in
+            ForEach(store.latest.suffix(mode == "both" && store.latest.last?.translation != nil ? 1 : 2)) { cue in
                 HStack(alignment: .firstTextBaseline) {
-                    Text(cue.track?.label ?? "笔记").font(.caption).foregroundStyle(.mint)
-                    Text(cue.text).font(.system(size: size)).lineLimit(2)
+                    Text(cue.label).font(.caption).foregroundStyle(.mint)
+                    VStack(alignment: .leading) {
+                        if mode != "target" || cue.translation == nil { Text(cue.text) }
+                        if mode != "source", let translation = cue.translation {
+                            Text(translation).foregroundStyle(.mint)
+                        }
+                    }.font(.system(size: size)).lineLimit(2)
                 }
             }
         }

@@ -79,9 +79,44 @@ func whisperSample() throws {
 struct Checks {
     static func main() async throws {
         pauseAndResume()
+        try convertCaptureBuffers()
         searchAndSubtitles()
         try await interruptionAndMix()
         print("PASS timeline, search, subtitles, recovery, audio mix and M4A")
         try whisperSample()
     }
+}
+
+func convertCaptureBuffers() throws {
+    let device = AudioCapture(folder: FileManager.default.temporaryDirectory, emit: { _ in },
+                              failure: { _ in preconditionFailure() })
+    for channels: UInt32 in [1, 2] {
+        let source = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: channels)!
+        let input = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 4800)!
+        input.frameLength = 4800
+        for channel in 0..<Int(channels) {
+            for index in 0..<4800 {
+                input.floatChannelData![channel][index] = Float(sin(Double(index) * 0.1)) * 0.4
+            }
+        }
+        var sample: CMSampleBuffer?
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 48000),
+                                        presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+        let status = CMSampleBufferCreate(allocator: kCFAllocatorDefault, dataBuffer: nil, dataReady: false,
+            makeDataReadyCallback: nil, refcon: nil, formatDescription: source.formatDescription,
+            sampleCount: 4800, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
+            sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &sample)
+        precondition(status == noErr)
+        let attached = CMSampleBufferSetDataBufferFromAudioBufferList(sample!, blockBufferAllocator: nil,
+            blockBufferMemoryAllocator: nil, flags: 0, bufferList: input.audioBufferList)
+        precondition(attached == noErr)
+        var converted: [Int16] = []
+        for _ in 0..<10 {
+            converted += try device.convert(sample!, for: channels == 1 ? .mic : .system)
+        }
+        FileHandle.standardError.write(Data("Converted \(channels) channels, \(converted.count) samples, peak \(converted.max() ?? 0)\n".utf8))
+        precondition(abs(converted.count - 16000) < 100)
+        precondition(converted.max()! > 5000)
+    }
+    print("PASS stereo and mono 48 kHz to 16 kHz capture conversion")
 }

@@ -13,13 +13,15 @@ if [[ ! -f .build/ggml-tiny.bin ]]; then
     -o .build/ggml-tiny.bin.part
   mv .build/ggml-tiny.bin.part .build/ggml-tiny.bin
 fi
+(cd cloud && go build -trimpath -o ../.build/agent-cloud .)
 swift build -c release
 app=".build/Personal Agent.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp .build/release/PersonalAgent .build/whisper-build/bin/whisper-cli "$app/Contents/MacOS/"
+cp .build/agent-cloud .build/release/PersonalAgent .build/whisper-build/bin/whisper-cli "$app/Contents/MacOS/"
 cp .build/ggml-tiny.bin "$app/Contents/Resources/"
 cp .build/whisper.cpp/LICENSE "$app/Contents/Resources/whisper.cpp-LICENSE"
 cp scripts/Info.plist "$app/Contents/"
+codesign --force -s - "$app/Contents/MacOS/agent-cloud"
 codesign --force -s - "$app/Contents/MacOS/whisper-cli"
 codesign --force -s - "$app"
 codesign --verify --deep --strict "$app"

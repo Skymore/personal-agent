@@ -2,6 +2,8 @@ import SwiftUI
 
 @main
 struct PersonalAgent: App {
+    // A cloud worker can exit while a pipe write is pending. Handle EPIPE in Swift.
+    init() { signal(SIGPIPE, SIG_IGN) }
     @StateObject private var store = Store()
     @AppStorage("noMenu") private var noMenu = false
 
@@ -33,7 +35,12 @@ struct PersonalAgent: App {
             Image(systemName: store.liveID == nil ? "waveform" : "record.circle.fill")
         }
 
-        Settings { Preferences() }
+        Settings {
+            TabView {
+                Preferences().tabItem { Label("通用", systemImage: "gear") }
+                CloudPreferences().tabItem { Label("AWS", systemImage: "cloud") }
+            }.padding()
+        }
     }
 }
 
@@ -59,7 +66,7 @@ struct Preferences: View {
 
     var body: some View {
         Form {
-            Section("本地字幕 · Whisper") {
+            Section("字幕") {
                 Picker("识别语言", selection: $language) {
                     Text("自动检测").tag("auto")
                     Text("中文").tag("zh")
@@ -152,6 +159,8 @@ struct LibraryView: View {
                             Menu {
                                 Button("在 Finder 中打开") { store.reveal() }
                                 if meeting.id != store.liveID {
+                                    Button("用 Bedrock 生成纪要并发送逐字稿与笔记") { store.summarize(meeting.id) }
+                                        .disabled(meeting.cues.isEmpty || store.summarizing.contains(meeting.id))
                                     ForEach(["md", "srt", "vtt", "m4a"], id: \.self) { ext in
                                         Button("导出 " + ext.uppercased()) { store.export(ext) }
                                     }
@@ -235,14 +244,21 @@ struct Transcript: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
+                    if store.summarizing.contains(meeting.id) { ProgressView("生成纪要中…") }
+                    if !meeting.summary.isEmpty {
+                        DisclosureGroup("会议纪要") {
+                            Text(meeting.summary).textSelection(.enabled).padding(.vertical)
+                        }.padding(10)
+                    }
                     ForEach(rows) { cue in
                         Button { if !live { store.play(at: cue.time) } } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
-                                    Text(cue.track?.label ?? "★ 笔记").bold()
+                                    Text(cue.label).bold()
                                     Text(clock(cue.time)).monospacedDigit()
                                 }.font(.caption).foregroundStyle(cue.track == nil ? Color.orange : Color.secondary)
                                 Text(cue.text).font(.body).lineSpacing(4)
+                                if let translation = cue.translation { Text(translation).foregroundStyle(.secondary) }
                             }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
                                 .background(active == cue.id ? Color.accentColor.opacity(0.12) : .clear,
                                             in: RoundedRectangle(cornerRadius: 9))
@@ -263,5 +279,41 @@ struct Transcript: View {
                 }
             }
         }
+    }
+}
+
+struct CloudPreferences: View {
+    @AppStorage("awsSpeech") var speech = false
+    @AppStorage("region") var region = "us-west-2"
+    @AppStorage("profile") var profile = ""
+    @AppStorage("model") var model = ""
+    @AppStorage("translate") var translate = false
+    @AppStorage("target") var target = "简体中文"
+    @AppStorage("summarize") var summarize = false
+    @AppStorage("captionMode") var captionMode = "both"
+
+    var body: some View {
+        Form {
+            Section("AWS · 从下一场录音起生效") {
+                TextField("区域", text: $region)
+                TextField("AWS Profile", text: $profile, prompt: Text("default"))
+                Toggle("Amazon Transcribe 实时识别", isOn: $speech)
+                Text("启用后，麦克风与系统声音分两条流发送到 AWS 并分别计费。关闭时使用本地 Whisper。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Amazon Bedrock") {
+                TextField("模型 ID", text: $model)
+                Toggle("翻译定稿字幕", isOn: $translate)
+                TextField("目标语言", text: $target)
+                Picker("悬浮字幕", selection: $captionMode) {
+                    Text("原文").tag("source")
+                    Text("双语").tag("both")
+                    Text("译文").tag("target")
+                }
+                Toggle("结束后生成纪要、标题和项目", isOn: $summarize)
+                Text("翻译发送定稿文字，纪要发送逐字稿和笔记。按 AWS 用量计费。凭据来自本机 AWS 配置。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }.formStyle(.grouped).frame(width: 450, height: 470)
     }
 }

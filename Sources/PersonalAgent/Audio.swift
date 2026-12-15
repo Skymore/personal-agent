@@ -98,6 +98,7 @@ enum RecordingError: LocalizedError {
 final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private let queue = DispatchQueue(label: "agent.capture", qos: .userInitiated)
     private let writer: SegmentWriter
+    private let streams: [Track: SpeechStream]
     private var stream: SCStream?
     private var converters: [Track: AVAudioConverter] = [:]
     private let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false)!
@@ -107,7 +108,8 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private let failure: (Error) -> Void
     var elapsed: Double { queue.sync { timeline.elapsed(CACurrentMediaTime()) } }
 
-    init(folder: URL, emit: @escaping (AudioChunk) -> Void, failure: @escaping (Error) -> Void) {
+    init(folder: URL, streams: [Track: SpeechStream] = [:], emit: @escaping (AudioChunk) -> Void, failure: @escaping (Error) -> Void) {
+        self.streams = streams
         self.writer = SegmentWriter(folder: folder, emit: emit)
         self.failure = failure
     }
@@ -140,6 +142,7 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     func togglePause() throws {
         try queue.sync {
             timeline.toggle(CACurrentMediaTime())
+            streams.values.forEach { $0.close() }
             converters.removeAll()
             try writer.flushAll()
         }
@@ -148,6 +151,7 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     func toggleMic() throws {
         try queue.sync {
             muted.toggle()
+            streams[.mic]?.close()
             converters[.mic] = nil
             try writer.flush(.mic)
         }
@@ -156,6 +160,7 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     func stop() async throws -> Double {
         let duration = queue.sync {
             accepting = false
+            streams.values.forEach { $0.close() }
             return timeline.elapsed(CACurrentMediaTime())
         }
         try? await stream?.stopCapture()
@@ -174,6 +179,7 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             let audio = try convert(sample, for: track)
             let time = timeline.elapsed(CACurrentMediaTime()) - Double(audio.count) / 16000
             try writer.append(audio, to: track, at: max(0, time))
+            if !audio.isEmpty { streams[track]?.append(audio, at: max(0, time)) }
         } catch {
             accepting = false
             failure(error)
@@ -191,8 +197,9 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
                 into: input.mutableAudioBufferList) == noErr else { throw RecordingError.format }
         if converters[track]?.inputFormat != source {
             converters[track] = AVAudioConverter(from: source, to: format)
+            converters[track]?.primeMethod = .none
         }
-        let capacity = AVAudioFrameCount(Double(sample.numSamples) * 16000 / source.sampleRate) + 128
+        let capacity = AVAudioFrameCount(ceil(Double(sample.numSamples) * 16000 / source.sampleRate))
         guard let converter = converters[track], let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity)
         else { throw RecordingError.format }
         var supplied = false

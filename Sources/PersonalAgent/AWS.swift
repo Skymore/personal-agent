@@ -1,0 +1,129 @@
+import Foundation
+
+struct CloudOptions {
+    var region = UserDefaults.standard.string(forKey: "region") ?? "us-west-2"
+    var profile = UserDefaults.standard.string(forKey: "profile") ?? ""
+    var model = UserDefaults.standard.string(forKey: "model") ?? ""
+    var language = UserDefaults.standard.string(forKey: "language") ?? "auto"
+    var speech = UserDefaults.standard.bool(forKey: "awsSpeech")
+    var translate = UserDefaults.standard.bool(forKey: "translate")
+    var summarize = UserDefaults.standard.bool(forKey: "summarize")
+    var target = UserDefaults.standard.string(forKey: "target") ?? "简体中文"
+
+    func process(_ args: [String]) -> Process {
+        let process = Process()
+        process.executableURL = Bundle.main.executableURL!.deletingLastPathComponent().appending(path: "agent-cloud")
+        process.arguments = ["-region", region, "-profile", profile] + args
+        process.standardError = FileHandle.nullDevice
+        return process
+    }
+
+    func converse(_ prompt: String) async throws -> String {
+        guard !model.isEmpty else { throw CloudError.model }
+        return try await Task.detached(priority: .utility) {
+            let tool = process(["-model", model, "converse"])
+            let input = Pipe(), output = Pipe()
+            tool.standardInput = input
+            tool.standardOutput = output
+            try tool.run()
+            try input.fileHandleForWriting.write(contentsOf: Data(prompt.utf8))
+            try input.fileHandleForWriting.close()
+            let response = output.fileHandleForReading.readDataToEndOfFile()
+            tool.waitUntilExit()
+            guard tool.terminationStatus == 0 else { throw CloudError.bedrock }
+            return String(decoding: response, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }.value
+    }
+}
+
+enum CloudError: LocalizedError {
+    case speech, bedrock, model
+    var errorDescription: String? {
+        switch self {
+        case .speech: return "Amazon Transcribe 连接失败，请检查 AWS 配置。已采集的录音仍保存在本机。"
+        case .bedrock: return "Bedrock 请求失败，请检查 AWS 配置及模型权限。"
+        case .model: return "请先设置 Bedrock 模型 ID。"
+        }
+    }
+}
+
+struct CloudCaption: Decodable {
+    let start: Double
+    let end: Double
+    let text: String
+    let speaker: String?
+    let final: Bool
+}
+
+// One ordered pipe per track. A paused or muted source starts a new time base on resume.
+final class SpeechStream {
+    typealias Delivery = (Result<Cue, Error>, Bool) -> Void
+    private let queue = DispatchQueue(label: "agent.transcribe")
+    private let config: CloudOptions
+    private let deliver: Delivery
+    private let track: Track
+    private var handle: FileHandle?
+    private var failed = false
+    private let readers = DispatchGroup()
+
+    init(_ track: Track, config: CloudOptions, deliver: @escaping Delivery) {
+        self.track = track
+        self.config = config
+        self.deliver = deliver
+    }
+
+    func append(_ samples: [Int16], at time: Double) {
+        queue.async { [self] in
+            guard !failed else { return }
+            do {
+                if handle == nil { try open(offset: time) }
+                try samples.withUnsafeBytes { try handle?.write(contentsOf: Data($0)) }
+            } catch {
+                failed = true
+                deliver(.failure(CloudError.speech), true)
+            }
+        }
+    }
+
+    private func open(offset: Double) throws {
+        let language = ["en": "en-US", "zh": "zh-CN"][config.language] ?? "auto"
+        let tool = config.process(["-language", language] + (track == .system ? ["-speakers"] : []) + ["transcribe"])
+        let input = Pipe(), output = Pipe()
+        tool.standardInput = input
+        tool.standardOutput = output
+        try tool.run()
+        handle = input.fileHandleForWriting
+        readers.enter()
+        Task.detached { [self] in
+            defer { readers.leave() }
+            let session = UUID().uuidString
+            var index = 0
+            do {
+                for try await line in output.fileHandleForReading.bytes.lines {
+                    let row = try JSONDecoder().decode(CloudCaption.self, from: Data(line.utf8))
+                    let cue = Cue(id: session + "-\(index)", time: offset + row.start, end: offset + row.end,
+                                  track: track, text: row.text, speaker: row.speaker)
+                    deliver(.success(cue), row.final)
+                    if row.final { index += 1 }
+                }
+                tool.waitUntilExit()
+                if tool.terminationStatus != 0 { throw CloudError.speech }
+            } catch { deliver(.failure(CloudError.speech), true) }
+        }
+    }
+
+    func close() {
+        queue.async { [self] in
+            try? handle?.close()
+            handle = nil
+        }
+    }
+
+    func drain() async {
+        await withCheckedContinuation { continuation in
+            queue.async { [readers] in
+                readers.notify(queue: .main) { continuation.resume() }
+            }
+        }
+    }
+}
