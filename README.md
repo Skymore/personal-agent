@@ -10,7 +10,7 @@ On Mac, open **Settings → General → Interface** to switch between English an
 
 ## Mac 本地构建
 
-安装 Command Line Tools、CMake、Go 1.24+ 和 [LAME](https://lame.sourceforge.io/)（`brew install lame`），在项目根目录执行以下命令。
+安装 Command Line Tools、CMake、Rust 1.90+（含 Cargo） 和 [LAME](https://lame.sourceforge.io/)（`brew install lame`），在项目根目录执行以下命令。
 
 ```sh
 ./scripts/build.sh
@@ -87,7 +87,7 @@ Mac 上仍有录制、剩余字幕、翻译、纪要、补全或导出任务时�
 * Amazon Bedrock 通过 Converse 调用指定的模型 ID。开启翻译将发送每段定稿文字，生成纪要将发送逐字稿和笔记。也可在记录的更多菜单中手动发起。云端失败时原始音频仍写入本机。如果 Bedrock 达到模型上限或过滤了回复，两端都会提示并保留先前的结果。
 * Mac 与 Windows 对每场会议的两条音轨分别按顺序翻译，每轨同一时间只发送一条。停止录制后可查看翻译状态，等翻译结束后导出完整双语字幕。也可点击「停止翻译」，保留已写入的结果。
 * 点击「停止生成」取消当前会议的纪要。关闭每日总结或跨会议问答窗口也会取消该窗口的任务。这些操作和「停止翻译」都会结束对应的本地文字服务进程，保留已有结果。已发送的请求仍可能计费。退出应用前请等待需要的译文和纪要写入。
-* `cloud/` 是两平台可共用的 Go 命令行程序，通过标准输入和输出传递内容。测试使用构造的 AWS 事件，不产生云端请求。实际可用性取决于区域、模型授权和服务配置。
+* `cloud/` 是两平台共用的 Rust 命令行程序，使用 AWS SDK for Rust 连接 Amazon Transcribe Streaming 和 Bedrock Runtime，通过标准输入和输出传递内容。在项目根目录运行 `cargo test --locked --manifest-path cloud/Cargo.toml`。测试使用构造的 AWS 事件和本机回环服务，不产生云端请求。实际可用性取决于区域、模型授权和服务配置。
 
 ### AssemblyAI 实时字幕
 
@@ -165,7 +165,7 @@ Windows 侧栏的「跨会议问答」支持按项目和时间段在本机查找
 
 「设置」可分别启用 Amazon Transcribe 识别、翻译和自动纪要。默认关闭。选择历史会议，点击「纪要」可查看已保存结果或单次发送给所选文字服务生成纪要。区域、Profile 和模型的配置方式同上。
 
-在装有 .NET 8 SDK、Visual Studio 2022 C++ 桌面工具、Windows SDK、CMake、Go 1.24+、Git 和 PowerShell 7.3+ 的 Windows 主机运行以下命令。
+在装有 .NET 8 SDK、Visual Studio 2022 C++ 桌面工具、Windows SDK、CMake、Rust 1.90+（含 Cargo）、Git 和 PowerShell 7.3+ 的 Windows 主机运行以下命令。
 
 ```powershell
 ./scripts/build-windows.ps1

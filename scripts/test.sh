@@ -23,7 +23,7 @@ if [[ "${1:-}" == --realtime ]]; then
   fi
 fi
 swift build -c "$config"
-(cd cloud && go test ./...)
+cargo test --manifest-path cloud/Cargo.toml --locked
 if [[ -x .build/speech/agent-speech && -f .build/ggml-tiny.bin ]]; then
   # Debug and optimized checks can prepare the same synthetic samples concurrently.
   samples=$(mktemp -d .build/samples.XXXXXX)

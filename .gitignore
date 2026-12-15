@@ -18,3 +18,4 @@ windows/**/obj/
 windows/.vs/
 *.user
 *.mp3
+/cloud/target/

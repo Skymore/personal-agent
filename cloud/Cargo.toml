@@ -1,0 +1,36 @@
+[package]
+name = "agent-cloud"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+[dependencies]
+aws-config = "1"
+aws-types = "1"
+aws-sdk-bedrockruntime = "1"
+aws-sdk-transcribestreaming = "1"
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "sync", "time", "net", "io-util"] }
+tokio-stream = "0.1"
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = true
+
+[dev-dependencies]
+aws-smithy-http-client = { version = "1", features = ["test-util"] }
+aws-smithy-types = { version = "1", features = ["http-body-1-x"] }
+aws-smithy-eventstream = "0.60"
+bytes = "1"
+http = "1"
+http-body = "1"
+http-body-util = "0.1"
+tempfile = "3"

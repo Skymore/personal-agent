@@ -7,11 +7,9 @@ if (!$WorkersOnly) {
     dotnet run --project windows/Checks -c Release
     dotnet publish windows/App -c Release -p:Platform=x64 -r win-x64 --self-contained -o $destination
 }
-Push-Location cloud
-try {
-    go test ./...
-    go build -trimpath -o "../$destination/agent-cloud.exe" .
-} finally { Pop-Location }
+cargo test --manifest-path cloud/Cargo.toml --locked --release --target-dir cloud/target
+cargo build --manifest-path cloud/Cargo.toml --locked --release --target-dir cloud/target
+Copy-Item cloud/target/release/agent-cloud.exe $destination
 if (!(Test-Path .build/whisper.cpp)) {
     git clone --depth 1 --branch v1.8.2 https://github.com/ggml-org/whisper.cpp .build/whisper.cpp
 }
