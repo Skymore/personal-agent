@@ -111,7 +111,15 @@ final class SpeechStream {
         handle = input.fileHandleForWriting
         readers.enter()
         Task.detached { [self] in
-            defer { readers.leave() }
+            var preview: Cue?
+            defer {
+                // Closing an interrupted stream can leave its last partial without a final.
+                if var pending = preview {
+                    pending.text = ""
+                    deliver(.success(pending), true)
+                }
+                readers.leave()
+            }
             let session = UUID().uuidString
             var index = 0
             do {
@@ -119,6 +127,7 @@ final class SpeechStream {
                     let row = try JSONDecoder().decode(CloudCaption.self, from: Data(line.utf8))
                     let cue = Cue(id: session + "-\(index)", time: offset + row.start, end: offset + row.end,
                                   track: track, text: row.text, speaker: row.speaker)
+                    preview = row.final ? nil : cue
                     deliver(.success(cue), row.final)
                     if row.final { index += 1 }
                 }
