@@ -103,7 +103,7 @@ sealed partial class MainWindow
         seek.Value = Math.Clamp(time, 0, seek.Maximum);
         movingSlider = false;
         position.Text = $"{TimeSpan.FromSeconds(seek.Value):hh\\:mm\\:ss} / {TimeSpan.FromSeconds(seek.Maximum):hh\\:mm\\:ss}";
-        var current = rows.LastOrDefault(c => c.Track != null && c.Time <= time && time < c.End);
+        var current = rows.Playing(time);
         if (Equals(transcript.SelectedItem, current)) return;
         transcript.SelectedItem = current;
         if (current != null && follow.IsChecked == true) transcript.ScrollIntoView(current);

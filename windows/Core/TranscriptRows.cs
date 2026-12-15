@@ -1,0 +1,50 @@
+using System.Collections.ObjectModel;
+
+namespace PersonalAgent.Core;
+
+// Library.Transcript is ordered by start time and insertion order for simultaneous speakers.
+public sealed class TranscriptRows : ObservableCollection<Cue>
+{
+    double longest;
+
+    public TranscriptRows(IEnumerable<Cue> ordered) : base(ordered)
+    {
+        foreach (var cue in this) longest = Math.Max(longest, cue.End - cue.Time);
+    }
+
+    int After(double time)
+    {
+        int low = 0, high = Count;
+        while (low < high)
+        {
+            int mid = low + (high - low) / 2;
+            if (this[mid].Time <= time) low = mid + 1;
+            else high = mid;
+        }
+        return low;
+    }
+
+    public bool Upsert(Cue cue)
+    {
+        longest = Math.Max(longest, cue.End - cue.Time);
+        int at = After(cue.Time);
+        for (int i = at - 1; i >= 0 && this[i].Time == cue.Time; i--)
+        {
+            if (this[i].Id != cue.Id) continue;
+            this[i] = cue;
+            return false;
+        }
+        Insert(at, cue);
+        return true;
+    }
+
+    public Cue? Playing(double time)
+    {
+        for (int i = After(time) - 1; i >= 0 && this[i].Time >= time - longest; i--)
+        {
+            var cue = this[i];
+            if (cue.Track != null && time < cue.End) return cue;
+        }
+        return null;
+    }
+}

@@ -232,6 +232,17 @@ try
 }
 finally { Directory.Delete(root, true); }
 
+var timeline = new TranscriptRows(Enumerable.Range(0, 10000).Select(i => new Cue($"mic-{i}", i, i + .5, "mic", "原文")));
+var overlap = new Cue("remote", 5000, 5000.9, "system", "发言");
+Check(timeline.Upsert(overlap) && timeline.Upsert(new("note", 5000, 5000, null, "重点")), "simultaneous insert");
+Check(!timeline.Upsert(overlap with { Translation = "speech" }) && timeline.Count == 10002 &&
+      timeline[5001].Translation == "speech" && timeline[5002].Track == null, "stable translation order");
+Check(timeline.Playing(5000.6)?.Id == "remote" && timeline.Playing(5000.9) == null &&
+      timeline.Playing(-1) == null && timeline.Playing(9999)?.Id == "mic-9999", "overlap, silence and boundaries");
+Check(timeline.Upsert(new("delayed", 4999.9, 5001, "system", "补全")) &&
+      timeline.Playing(5000.95)?.Id == "delayed", "earlier overlapping caption");
+Console.WriteLine("PASS 10,000 ordered cues, overlapping tracks, notes and delayed translations");
+
 foreach (int rate in new[] { 44100, 48000 })
 {
     var format = NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(rate, 2);

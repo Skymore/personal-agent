@@ -1,7 +1,6 @@
 using Cue = PersonalAgent.Core.Cue;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using System.Collections.ObjectModel;
 using PersonalAgent.Core;
 using Windows.Graphics;
 
@@ -26,7 +25,9 @@ sealed partial class MainWindow : Window
         "PersonalAgent", "Meetings"));
     readonly ListView meetings = new();
     readonly ListView transcript = new();
-    readonly ObservableCollection<Cue> rows = [];
+    TranscriptRows rows = new([]);
+    int searchVersion;
+    string displayedQuery = "";
     readonly Dictionary<string, Cue> recent = [];
     readonly TextBox search = new() { PlaceholderText = "搜索会议或逐字稿" };
     readonly TextBox note = new() { PlaceholderText = "写下笔记并按回车" };
@@ -106,17 +107,16 @@ sealed partial class MainWindow : Window
                 note.Text = "";
             }
         };
-        search.TextChanged += (_, _) => Load();
+        search.TextChanged += async (_, _) => await Search();
         meetings.SelectionChanged += (_, _) =>
         {
             UpdateHeader();
-            rows.Clear();
-            if (Selected != null) foreach (var cue in library.Transcript(Selected.Id)) rows.Add(cue);
+            rows = new TranscriptRows(Selected == null ? [] : library.Transcript(Selected.Id));
+            transcript.ItemsSource = rows;
             ResetPlayback();
             Refresh();
         };
         transcript.ItemTemplate = (DataTemplate)Application.Current.Resources["CueTemplate"];
-        transcript.ItemsSource = rows;
         transcript.IsItemClickEnabled = true;
         transcript.RightTapped += async (_, e) =>
         {
@@ -141,10 +141,35 @@ sealed partial class MainWindow : Window
         Refresh();
     }
 
+    async Task Search()
+    {
+        int version = ++searchVersion;
+        await Task.Delay(180);
+        if (closed || version != searchVersion) return;
+        var query = search.Text;
+        if (query == displayedQuery) return;
+        var root = library.Root;
+        try
+        {
+            var items = await Task.Run(() =>
+            {
+                using var reader = new Library(root, readOnly: true);
+                return reader.Meetings(query);
+            });
+            if (!closed && version == searchVersion) ShowResults(items, Selected?.Id);
+        }
+        catch (Exception ex) { if (!closed && version == searchVersion) status.Text = ex.Message; }
+    }
+
     void Load(string? id = null)
     {
-        id ??= Selected?.Id;
-        var items = library.Meetings(search.Text);
+        searchVersion++;
+        ShowResults(library.Meetings(search.Text), id ?? Selected?.Id);
+    }
+
+    void ShowResults(List<Meeting> items, string? id)
+    {
+        displayedQuery = search.Text;
         meetings.ItemsSource = items;
         meetings.SelectedItem = items.FirstOrDefault(m => m.Id == id) ?? items.FirstOrDefault();
     }
@@ -275,14 +300,7 @@ sealed partial class MainWindow : Window
     {
         library.Save(meeting.Id, cue);
         if (Selected?.Id != meeting.Id) return;
-        var existing = rows.FirstOrDefault(c => c.Id == cue.Id);
-        if (existing != null) rows[rows.IndexOf(existing)] = cue;
-        else
-        {
-            int index = rows.Count;
-            while (index > 0 && rows[index - 1].Time > cue.Time) index--;
-            rows.Insert(index, cue);
-            if (active?.Id == meeting.Id && follow.IsChecked == true) transcript.ScrollIntoView(rows[^1]);
-        }
+        if (rows.Upsert(cue) && active?.Id == meeting.Id && follow.IsChecked == true)
+            transcript.ScrollIntoView(rows[^1]);
     }
 }
