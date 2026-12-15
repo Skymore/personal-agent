@@ -1,8 +1,17 @@
+using System.Drawing;
 using PersonalAgent;
 using PersonalAgent.Core;
 using Windows.Media.Core;
 using Windows.Storage;
 using Windows.Storage.Streams;
+
+var area = new Rectangle(0, 0, 1440, 900);
+var saved = new Rectangle(-1700, 750, 760, 156);
+if (Desktop.Fit(saved, area, 760, 240) != new Rectangle(340, 660, 760, 240) ||
+    Desktop.Fit(new Rectangle(120, 620, 760, 156), area, 760, 400) != new Rectangle(120, 376, 760, 400) ||
+    Desktop.Fit(saved, area, 2000, 1100) != area)
+    throw new Exception("caption panel bounds");
+Console.WriteLine("PASS multi-display caption bounds and lower-edge anchoring");
 
 // Exercise native icon creation without publishing anything to the notification area.
 using (var tray = new Tray(0, _ => throw new Exception("unexpected tray activation")))

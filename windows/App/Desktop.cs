@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Drawing;
 using System.Runtime.InteropServices;
 
 namespace PersonalAgent;
@@ -20,6 +21,8 @@ sealed class Desktop : IDisposable
     readonly HashSet<char> registered = [];
     readonly nint brush = CreateSolidBrush(0x251D17);
     nint font;
+    int fontSize;
+    uint dpi;
     string text = "";
     bool visible;
 
@@ -54,17 +57,56 @@ sealed class Desktop : IDisposable
     {
         SetWindowLongPtrW(panel, ExStyle, Layered | Tool | NoActivate | (clickThrough ? Transparent : 0));
         SetLayeredWindowAttributes(panel, 0, (byte)(opacity * 255 / 100), 2);
-        if (font != 0) DeleteObject(font);
-        font = CreateFontW(-(int)(points * GetDpiForWindow(panel) / 96), 0, 0, 0, 500,
-            0, 0, 0, 1, 0, 0, 5, 0, "Microsoft YaHei UI");
+        if (fontSize != points) dpi = 0;
+        fontSize = points;
+        SizePanel();
         InvalidateRect(panel, 0, false);
+    }
+
+    public static Rectangle Fit(Rectangle previous, Rectangle work, int width, int height)
+    {
+        width = Math.Min(width, work.Width);
+        height = Math.Min(height, work.Height);
+        if (!work.IntersectsWith(previous))
+            return new Rectangle(work.Left + (work.Width - width) / 2, work.Bottom - height, width, height);
+        int top = previous.Top + previous.Height / 2 >= work.Top + work.Height / 2
+            ? previous.Bottom - height : previous.Top;
+        return new Rectangle(Math.Clamp(previous.Left, work.Left, work.Right - width),
+            Math.Clamp(top, work.Top, work.Bottom - height), width, height);
+    }
+
+    void SizePanel()
+    {
+        var info = new MonitorInfo { Size = (uint)Marshal.SizeOf<MonitorInfo>() };
+        if (!GetMonitorInfoW(MonitorFromWindow(panel, 2), ref info) || !GetWindowRect(panel, out var previous)) return;
+        var work = info.Work.Bounds;
+        uint scale = GetDpiForWindow(panel);
+        if (dpi != scale || font == 0)
+        {
+            if (font != 0) DeleteObject(font);
+            dpi = scale;
+            font = CreateFontW(-(int)(fontSize * dpi / 96), 0, 0, 0, 500,
+                0, 0, 0, 1, 0, 0, 5, 0, "Microsoft YaHei UI");
+        }
+        int width = Math.Min((int)(760 * dpi / 96), work.Width);
+        var area = new Rect { Right = width - 36 };
+        var dc = GetDC(panel);
+        var old = SelectObject(dc, font);
+        DrawTextW(dc, text, -1, ref area, 0xC10); // DT_CALCRECT with the same wrapping as paint.
+        SelectObject(dc, old);
+        ReleaseDC(panel, dc);
+        int height = Math.Max((int)(156 * dpi / 96), area.Bottom + 22);
+        var frame = Fit(previous.Bounds, work, width, height);
+        if (frame != previous.Bounds) SetWindowPos(panel, 0, frame.X, frame.Y, frame.Width, frame.Height, 0x14);
     }
 
     public void Update(bool show, string value)
     {
-        if (value != text)
+        bool changed = value != text;
+        text = value;
+        if (show && (changed || !visible))
         {
-            text = value;
+            SizePanel();
             InvalidateRect(panel, 0, false);
         }
         if (visible == show) return;
@@ -83,6 +125,7 @@ sealed class Desktop : IDisposable
         }
         if (hwnd == panel)
         {
+            if (message is 0x7E or 0x232 && fontSize > 0) SizePanel(); // display change or end of drag
             if (message == HitTest) return 2; // HTCAPTION lets the user drag the entire panel.
             if (message == EraseBackground) return 1;
             if (message == Paint)
@@ -115,7 +158,17 @@ sealed class Desktop : IDisposable
     }
 
     delegate nint Subclass(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data);
-    [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct Rect
+    {
+        public int Left, Top, Right, Bottom;
+        public readonly Rectangle Bounds => Rectangle.FromLTRB(Left, Top, Right, Bottom);
+    }
+    [StructLayout(LayoutKind.Sequential)] struct MonitorInfo { public uint Size; public Rect Display, Work; public uint Flags; }
+    [DllImport("user32.dll")] static extern nint MonitorFromWindow(nint hwnd, uint flags);
+    [DllImport("user32.dll", ExactSpelling = true)] static extern bool GetMonitorInfoW(nint monitor, ref MonitorInfo info);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(nint hwnd, out Rect rect);
+    [DllImport("user32.dll")] static extern nint GetDC(nint hwnd);
+    [DllImport("user32.dll")] static extern int ReleaseDC(nint hwnd, nint dc);
     [StructLayout(LayoutKind.Sequential, Size = 72)] struct PaintStruct { public nint DC; }
     [DllImport("comctl32.dll")] static extern bool SetWindowSubclass(nint hwnd, Subclass proc, nuint id, nuint data);
     [DllImport("comctl32.dll")] static extern bool RemoveWindowSubclass(nint hwnd, Subclass proc, nuint id);

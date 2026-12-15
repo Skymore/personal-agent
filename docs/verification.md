@@ -49,7 +49,7 @@ Windows C# 测试仅使用临时目录模拟回收站。先抛出移动失败异
 
 ## Windows 托盘
 
-Windows 自动检查创建并销毁三种状态的原生图标，不向桌面注册托盘。交互仍需真机验证，包括鼠标与键盘打开菜单、隐藏后恢复、录音中退出、资源管理器重启，以及恢复快捷键冲突时的入口保留。回调语义见 Microsoft [Shell_NotifyIconW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shell_notifyiconw) 和 [NOTIFYICONDATAW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ns-shellapi-notifyicondataw)。
+Windows 自动检查浮窗在显示器断开、字幕变高、窗口超出可用范围时的位置计算。高度依据 [DrawTextW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-drawtextw) 的文本测量结果，定位使用 [MonitorFromWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-monitorfromwindow)。测试还会创建并销毁三种状态的原生图标，不向桌面注册托盘。交互仍需真机验证，包括鼠标与键盘打开菜单、隐藏后恢复、录音中退出、资源管理器重启，以及恢复快捷键冲突时的入口保留。回调语义见 Microsoft [Shell_NotifyIconW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shell_notifyiconw) 和 [NOTIFYICONDATAW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ns-shellapi-notifyicondataw)。
 
 ## Windows 合成视频
 
