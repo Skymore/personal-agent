@@ -78,6 +78,7 @@ struct ReportView: View {
                 catch { self.error = error.localizedDescription }
             }
             .onDisappear { job?.cancel() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in job?.cancel() }
     }
 
     private func generate(_ sources: [Meeting]) {

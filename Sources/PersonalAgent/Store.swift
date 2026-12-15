@@ -42,6 +42,7 @@ final class Store: ObservableObject {
     private var exportTask: Task<Void, Never>?
     @Published private(set) var pruning: UUID?
     private var scanning = false
+    private var quitting = false
     private var video: ScreenRecorder?
     private var recorder: AudioCapture?
     var meters: AudioMeters? { recorder?.meters }
@@ -163,8 +164,38 @@ final class Store: ObservableObject {
         transcriptRevision += 1
     }
 
+    var unfinishedWork: [String] {
+        var work: [String] = []
+        if liveID != nil || busy { work.append("录制") }
+        if !finalizing.isEmpty { work.append("保存字幕") }
+        if !translations.isEmpty { work.append("翻译") }
+        if !summaryTasks.isEmpty { work.append("生成纪要") }
+        if repairing != nil { work.append("补全字幕") }
+        if exporting != nil { work.append("导出") }
+        return work
+    }
+
+    func prepareForQuit() async {
+        quitting = true
+        cancelExport()
+        cancelRepair()
+        for task in summaryTasks.values { task.cancel() }
+        for pending in translations.values { pending.cancel() }
+        while busy || videoBusy { try? await Task.sleep(for: .milliseconds(50)) }
+        if liveID != nil {
+            busy = true
+            await finish()
+            busy = false
+        }
+        await exportTask?.value
+        await repairTask?.value
+        for task in summaryTasks.values { await task.value }
+        for pending in translations.values { await pending.drain() }
+        while !finalizing.isEmpty || pruning != nil { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+
     func toggleRecording() {
-        guard !busy, !videoBusy else { return }
+        guard !quitting, !busy, !videoBusy else { return }
         busy = true
         Task {
             defer { busy = false }
@@ -209,7 +240,7 @@ final class Store: ObservableObject {
             selected = id
             recorder = device
             captions = queue
-            if options.translate {
+            if options.translate && !quitting {
                 translations[id] = CaptionTranslations { [weak self] cue in
                     await self?.translate(cue, in: id, options: options)
                 }
@@ -291,7 +322,7 @@ final class Store: ObservableObject {
             await queue?.drain()
             for stream in pending.values { await stream.drain() }
             finalizing.remove(id)
-            if options.summarize { summarize(id, options: options) }
+            if options.summarize && !quitting { summarize(id, options: options) }
             if let pending = translations[id] {
                 await pending.drain()
                 translations[id] = nil
@@ -487,13 +518,13 @@ final class Store: ObservableObject {
     private func enforceMediaLimit() async {
         let defaults = UserDefaults.standard
         let limit = Int64(defaults.integer(forKey: "mediaLimitGB")) * 1_000_000_000
-        guard limit > 0, !scanning else { return }
+        guard limit > 0, !quitting, !scanning else { return }
         scanning = true
         defer { scanning = false; pruning = nil }
         do {
             let batches = try await MediaBatch.scan(meetings, library: library)
             for batch in MediaBatch.excess(batches, limit: limit) {
-                guard defaults.integer(forKey: "mediaLimitGB") == limit / 1_000_000_000,
+                guard !quitting, defaults.integer(forKey: "mediaLimitGB") == limit / 1_000_000_000,
                       batch.id != repairing, !finalizing.contains(batch.id), batch.id != exporting, meetings.contains(where: { $0.id == batch.id }),
                       !(batch.id == selected && (player.currentItem != nil || loading)) else { break }
                 pruning = batch.id

@@ -598,6 +598,19 @@ func exportRequests() async throws {
         precondition(saved == expected)
     }
     print("PASS cancelled export preserves destination and allows another bilingual export")
+
+    meeting.upsert(Cue(id: "2", time: 2, end: 3, track: .system, text: "不写入旧文件"))
+    try db.save(meeting)
+    try db.catalog.save(meeting.cues[0], in: meeting.id)
+    let closing = Store(library: db)
+    precondition(closing.unfinishedWork.isEmpty)
+    closing.beginExport(meeting, to: url)
+    closing.summarize(meeting.id, options: CloudOptions(model: ""))
+    precondition(closing.unfinishedWork == ["生成纪要", "导出"])
+    await closing.prepareForQuit()
+    let kept = try String(contentsOf: url, encoding: .utf8)
+    precondition(closing.unfinishedWork.isEmpty && closing.error.isEmpty && kept == captions)
+    print("PASS quit drains cancelled summary and export without replacing the existing file")
 }
 
 func quietTimeline() async throws {

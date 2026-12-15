@@ -681,13 +681,21 @@ final class Lifecycle: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let store, store.liveID != nil || store.busy || !store.finalizing.isEmpty else {
-            return .terminateNow
+        guard let store else { return .terminateNow }
+        let work = store.unfinishedWork
+        guard !work.isEmpty || store.pruning != nil else { return .terminateNow }
+        if !work.isEmpty {
+            let alert = NSAlert()
+            alert.window.sharingType = .none
+            alert.messageText = "还有任务未完成，确定退出吗？"
+            alert.informativeText = "正在" + work.joined(separator: "、")
+                + "。退出时会停止录制并保存录音和剩余字幕。其他未完成的任务将取消，已有结果会保留。"
+            alert.addButton(withTitle: "继续使用")
+            alert.addButton(withTitle: "停止并退出")
+            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
         }
         Task {
-            while store.busy || store.videoBusy { try? await Task.sleep(for: .milliseconds(100)) }
-            if store.liveID != nil { store.toggleRecording() }
-            while store.busy || !store.finalizing.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
+            await store.prepareForQuit()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

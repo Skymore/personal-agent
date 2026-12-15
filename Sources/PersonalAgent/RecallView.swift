@@ -108,6 +108,7 @@ struct RecallView: View {
                 catch { self.error = error.localizedDescription }
             }
             .onDisappear { job?.cancel() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in job?.cancel() }
             .alert("删除这条问答？", isPresented: $deleting) {
                 Button("取消", role: .cancel) {}
                 Button("删除", role: .destructive) { removeAnswer() }

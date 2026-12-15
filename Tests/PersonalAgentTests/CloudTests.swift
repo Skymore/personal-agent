@@ -7,8 +7,8 @@ func syntheticCloudWorker() {
     precondition(args.prefix(4) == ["-region", "unit", "-profile", "test profile"])
     let data = FileHandle.standardInput.readDataToEndOfFile()
     if args.last == "converse" {
-        if args[5] == "slow" {
-            let marker = String(decoding: data, as: UTF8.self)
+        if args[5].hasPrefix("slow:") {
+            let marker = String(args[5].dropFirst(5))
             precondition(FileManager.default.createFile(atPath: marker, contents: nil))
             sleep(10)
             print("迟到的回复")
@@ -65,25 +65,6 @@ func cloudPipelineChecks() async throws {
     let reply = try await options.converse("会议内容")
     precondition(reply == "模拟结果")
     print("PASS offline AWS worker pipes, PCM, gaps, resume, partial IDs and Converse")
-
-    let marker = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: marker) }
-    var slow = options
-    slow.model = "slow"
-    let request = Task { try await slow.converse(marker.path) }
-    for _ in 0..<400 {
-        if FileManager.default.fileExists(atPath: marker.path) { break }
-        try await Task.sleep(for: .milliseconds(5))
-    }
-    precondition(FileManager.default.fileExists(atPath: marker.path))
-    let start = ContinuousClock.now
-    request.cancel()
-    do {
-        _ = try await request.value
-        preconditionFailure("cancelled Converse returned a response")
-    } catch is CancellationError {}
-    precondition(start.duration(to: .now) < .seconds(2))
-    print("PASS cancelling an in-flight Bedrock request stops the helper")
 }
 
 @MainActor
@@ -140,4 +121,20 @@ func incompleteMinutesChecks() async throws {
     await task.value
     precondition(store.error == previousError && store.summaryTasks.isEmpty)
     print("PASS incomplete, filtered and cancelled Bedrock replies preserve existing SQLite minutes")
+
+    let marker = root.appending(path: "worker-ready")
+    let slow = CloudOptions(executable: Bundle.main.executableURL!, region: "unit", profile: "test profile",
+                            model: "slow:" + marker.path, language: "zh")
+    store.summarize(record.id, options: slow)
+    for _ in 0..<400 {
+        if FileManager.default.fileExists(atPath: marker.path) { break }
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    precondition(FileManager.default.fileExists(atPath: marker.path))
+    let start = ContinuousClock.now
+    await store.prepareForQuit()
+    precondition(start.duration(to: .now) < .seconds(2))
+    let saved = try db.load().first!
+    precondition(store.summaryTasks.isEmpty && store.error == previousError && saved.summary == record.summary)
+    print("PASS quitting stops a running Bedrock worker and preserves the prior minutes")
 }
