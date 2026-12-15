@@ -110,17 +110,41 @@ func whisperSample() async throws {
     let queue = CaptionQueue(whisper: engine) { result, final in
         replies.append((try! result.get(), final))
     }
-    let clip = Clip(folder: dir, track: .mic, time: 5)
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let meeting = Meeting()
+    try db.save(meeting)
+    let folder = db.folder(meeting.id)
+    let clip = Clip(folder: folder, track: .mic, time: 5)
+    let final = AudioChunk(clip: clip, samples: samples, final: true)
+    let silent = AudioChunk(clip: Clip(folder: folder, track: .system, time: 5),
+                            samples: Array(repeating: 0, count: 16000), final: true)
+    try final.wav().write(to: clip.url)
+    try silent.wav().write(to: silent.clip.url)
     queue.submit(AudioChunk(clip: clip, samples: Array(samples.prefix(32000)), final: false))
-    queue.submit(AudioChunk(clip: clip, samples: samples, final: true))
-    queue.submit(AudioChunk(clip: Clip(folder: dir, track: .system, time: 5),
-                            samples: Array(repeating: 0, count: 16000), final: true))
+    queue.submit(final)
+    queue.submit(silent)
     await queue.drain()
     precondition(replies.count == 3 && !replies[0].1 && replies[1].1)
     precondition(replies[0].0.id == replies[1].0.id && replies[1].0.time == 5)
     precondition(replies[1].0.text.localizedCaseInsensitiveContains("meeting"))
     precondition(replies[2].0.text.isEmpty && replies[2].0.track == .system)
-    print("PASS resident Whisper, preview and final, silent track")
+    print("PASS resident Whisper, preview and disk-backed final, silent track")
+    let lost = Clip(folder: folder, track: .system, time: 11)
+    let partial = Clip(folder: folder, track: .mic, time: 11)
+    try final.wav().write(to: lost.url)
+    try final.wav().write(to: partial.url)
+    let cloud = Cue(id: "cloud", time: 11.3, end: 12, track: .mic, text: "corrected")
+    let note = Cue(id: "note", time: 11.3, end: 11.3, track: nil, text: "private")
+    var added: [Cue] = []
+    var last = 0.0
+    try await OfflineCaptions.fill(db.clips(meeting.id), existing: [replies[1].0, cloud, note], whisper: engine) { cue, progress in
+        if let cue { added.append(cue) }
+        last = progress
+    }
+    precondition(last == 1 && added.count == 1 && added[0].id == lost.id)
+    precondition(added[0].text.localizedCaseInsensitiveContains("meeting"))
+    print("PASS local recovery skips silence, existing cues and partially covered audio")
 }
 
 @main

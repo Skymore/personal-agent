@@ -318,15 +318,20 @@ struct LibraryView: View {
                 Menu {
                     Button("在 Finder 中打开") { store.reveal() }
                     if meeting.id != store.liveID {
+                        if meeting.mediaRemovedAt == nil {
+                            Button("用本地 Whisper 补全缺失字幕") { store.fillCaptions(meeting.id) }
+                                .disabled(store.liveID != nil || store.busy || store.repairing != nil ||
+                                          store.finalizing.contains(meeting.id) || store.pruning == meeting.id)
+                        }
                         Button("用 Bedrock 生成纪要并发送逐字稿与笔记") { store.summarize(meeting.id) }
-                            .disabled(meeting.cues.isEmpty || store.summarizing.contains(meeting.id))
+                            .disabled(meeting.cues.isEmpty || store.summarizing.contains(meeting.id) || store.repairing == meeting.id || store.finalizing.contains(meeting.id))
                         ForEach(exportFormats(meeting), id: \.self) { ext in
                             Button("导出 " + ext.uppercased()) { store.export(ext) }
                                 .disabled(store.exporting != nil || store.pruning == meeting.id)
                         }
                         Divider()
                         Button("删除会议…", role: .destructive) { removal = meeting }
-                            .disabled(store.exporting == meeting.id || store.pruning == meeting.id)
+                            .disabled(store.exporting == meeting.id || store.pruning == meeting.id || store.repairing == meeting.id || store.finalizing.contains(meeting.id))
                     }
                 } label: { Image(systemName: "ellipsis.circle") }.fixedSize()
             }
@@ -336,6 +341,14 @@ struct LibraryView: View {
                 Label(event.title, systemImage: "calendar").font(.callout)
                 if !event.attendees.isEmpty {
                     Text(event.attendees.joined(separator: "、")).lineLimit(2).foregroundStyle(.secondary)
+                }
+            }
+            if store.finalizing.contains(meeting.id) {
+                ProgressView("正在保存剩余字幕…").controlSize(.small)
+            } else if store.repairing == meeting.id {
+                HStack {
+                    ProgressView("本地补全字幕", value: store.repairProgress)
+                    Button("停止") { store.cancelRepair() }
                 }
             }
             if meeting.mediaRemovedAt != nil || meeting.id == store.pruning {
@@ -514,13 +527,13 @@ final class Lifecycle: NSObject, NSApplicationDelegate {
     weak var store: Store?
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let store, store.liveID != nil || store.busy || store.finalizing > 0 else {
+        guard let store, store.liveID != nil || store.busy || !store.finalizing.isEmpty else {
             return .terminateNow
         }
         Task {
             while store.busy || store.videoBusy { try? await Task.sleep(for: .milliseconds(100)) }
             if store.liveID != nil { store.toggleRecording() }
-            while store.busy || store.finalizing > 0 { try? await Task.sleep(for: .milliseconds(100)) }
+            while store.busy || !store.finalizing.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

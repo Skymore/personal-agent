@@ -1,4 +1,4 @@
-import Foundation
+import AVFoundation
 import QuartzCore
 
 struct Whisper {
@@ -59,15 +59,33 @@ final class WhisperSession {
         return buffer
     }
 
+    func recognize(_ chunk: AudioChunk) throws -> Cue {
+        let voiced = chunk.samples.contains { abs(Int($0)) > 250 }
+        let text = voiced ? try transcribe(chunk.samples) : ""
+        return Cue(id: chunk.clip.id, time: chunk.clip.time, end: chunk.end, track: chunk.clip.track, text: text)
+    }
+
     func close() {
         try? input.fileHandleForWriting.close()
         process.waitUntilExit()
     }
 }
 
+extension Clip {
+    func read() throws -> AudioChunk {
+        let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatInt16, interleaved: false)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))
+        else { throw RecordingError.format }
+        try file.read(into: buffer)
+        let samples = Array(UnsafeBufferPointer(start: buffer.int16ChannelData![0], count: Int(buffer.frameLength)))
+        return AudioChunk(clip: self, samples: samples, final: true)
+    }
+}
+
 // All mutable state and results are confined to the serial worker queue.
 final class CaptionQueue: @unchecked Sendable {
     private let queue = DispatchQueue(label: "agent.whisper", qos: .userInitiated)
+    private let previews = DispatchSemaphore(value: 2)
     private var session: WhisperSession?
     private let deliver: (Result<Cue, Error>, Bool) -> Void
 
@@ -80,22 +98,22 @@ final class CaptionQueue: @unchecked Sendable {
     }
 
     func submit(_ chunk: AudioChunk) {
+        // Finals are already on disk. Retain only their file references if inference falls behind.
+        let clip = chunk.clip
+        let preview = chunk.final ? nil : chunk
+        if preview != nil && previews.wait(timeout: .now()) != .success { return }
         let submitted = CACurrentMediaTime()
         queue.async { [self] in
+            defer { if preview != nil { previews.signal() } }
             guard let session else { return }
-            if !chunk.final && CACurrentMediaTime() - submitted > 1.5 { return }
+            if preview != nil && CACurrentMediaTime() - submitted > 1.5 { return }
             do {
-                var text = ""
-                if chunk.samples.contains(where: { abs(Int($0)) > 250 }) {
-                    text = try session.transcribe(chunk.samples)
-                }
-                let cue = Cue(id: chunk.clip.id, time: chunk.clip.time, end: chunk.end,
-                              track: chunk.clip.track, text: text)
-                deliver(.success(cue), chunk.final)
+                let cue = try session.recognize(preview ?? clip.read())
+                deliver(.success(cue), preview == nil)
             } catch {
                 session.close()
                 self.session = nil
-                deliver(.failure(RecognitionError.failed), chunk.final)
+                deliver(.failure(RecognitionError.failed), preview == nil)
             }
         }
     }
@@ -106,6 +124,33 @@ final class CaptionQueue: @unchecked Sendable {
                 session?.close()
                 session = nil
                 DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+    }
+}
+
+// Never replace a corrected or cloud-generated cue. Partially covered clips are left intact.
+enum OfflineCaptions {
+    static func fill(_ clips: [Clip], existing: [Cue], whisper: Whisper,
+                     progress: @MainActor (Cue?, Double) -> Void) async throws {
+        guard !clips.isEmpty else { throw RecordingError.empty }
+        let session = try WhisperSession(whisper)
+        defer { session.close() }
+        let ids = Set(existing.map(\.id))
+        let spoken = existing.filter { $0.track != nil }
+        for (index, clip) in clips.enumerated() {
+            try Task.checkCancellation()
+            var result: Cue?
+            if !ids.contains(clip.id) {
+                let chunk = try clip.read()
+                if !spoken.contains(where: { $0.track == clip.track && $0.end > clip.time && $0.time < chunk.end }) {
+                    let cue = try session.recognize(chunk)
+                    if !cue.text.isEmpty { result = cue }
+                }
+            }
+            try Task.checkCancellation()
+            if result != nil || index % 10 == 0 || index + 1 == clips.count {
+                await progress(result, Double(index + 1) / Double(clips.count))
             }
         }
     }

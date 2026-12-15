@@ -47,7 +47,10 @@ final class Store: ObservableObject {
     private let library = Library.local
     private var timer: Timer?
     private var loading = false
-    private(set) var finalizing = 0
+    @Published private(set) var finalizing: Set<UUID> = []
+    @Published private(set) var repairing: UUID?
+    @Published private(set) var repairProgress = 0.0
+    private var repairTask: Task<Void, Never>?
     var current: Meeting? { meetings.first { $0.id == selected } }
     var live: Meeting? { meetings.first { $0.id == liveID } }
     var latest: [Cue] {
@@ -134,6 +137,7 @@ final class Store: ObservableObject {
     }
 
     private func start() async {
+        cancelRepair()
         error = ""
         resetPlayer()
         let meeting = Meeting()
@@ -232,9 +236,8 @@ final class Store: ObservableObject {
         let queue = captions, pending = streams, options = configuration
         captions = nil
         streams = [:]
-        finalizing += 1
+        finalizing.insert(id)
         Task {
-            defer { finalizing -= 1 }
             if calendarEnabled, let start {
                 let matches = await SystemCalendar.matches(start: start, end: endedAt)
                 if let event = CalendarLink.automatic(matches) {
@@ -243,10 +246,33 @@ final class Store: ObservableObject {
             }
             await queue?.drain()
             for stream in pending.values { await stream.drain() }
+            finalizing.remove(id)
             if options.summarize { summarize(id, options: options) }
             await enforceMediaLimit()
         }
     }
+
+    func fillCaptions(_ id: UUID) {
+        guard liveID == nil, !busy, repairing == nil, !finalizing.contains(id), id != pruning else { return }
+        let whisper = Whisper.bundled
+        guard whisper.available else { error = "未安装本地 Whisper。"; return }
+        repairing = id
+        repairProgress = 0
+        repairTask = Task(priority: .utility) {
+            defer { repairing = nil; repairTask = nil }
+            do {
+                let clips = try library.clips(id)
+                let existing = try library.catalog.cues(id)
+                try await OfflineCaptions.fill(clips, existing: existing, whisper: whisper) { cue, progress in
+                    if let cue { self.saveCue(cue, in: id) }
+                    self.repairProgress = progress
+                }
+            } catch is CancellationError {
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    func cancelRepair() { repairTask?.cancel() }
 
     func summarize(_ id: UUID, options: CloudOptions = CloudOptions()) {
         guard !summarizing.contains(id) else { return }
@@ -389,7 +415,7 @@ final class Store: ObservableObject {
             let batches = try await MediaBatch.scan(meetings, library: library)
             for batch in MediaBatch.excess(batches, limit: limit) {
                 guard defaults.integer(forKey: "mediaLimitGB") == limit / 1_000_000_000,
-                      batch.id != exporting, meetings.contains(where: { $0.id == batch.id }),
+                      batch.id != repairing, !finalizing.contains(batch.id), batch.id != exporting, meetings.contains(where: { $0.id == batch.id }),
                       !(batch.id == selected && (player.currentItem != nil || loading)) else { break }
                 pruning = batch.id
                 try await batch.removeFiles()
@@ -399,7 +425,7 @@ final class Store: ObservableObject {
     }
 
     func discard(_ id: UUID) {
-        guard id != liveID, id != exporting, id != pruning, !loading else { return }
+        guard id != liveID, id != exporting, id != pruning, id != repairing, !finalizing.contains(id), !loading else { return }
         if selected == id { resetPlayer() }
         do {
             try library.discard(id)
