@@ -36,5 +36,6 @@ agent-cloud 访问 AWS 时使用 AWS SDK 默认凭据链，公共参数为 `-reg
 
 - `-language <auto|en-US|zh-CN> [-speakers] transcribe` 每条音轨单独一个进程。auto 通过 [IdentifyMultipleLanguages](https://docs.aws.amazon.com/transcribe/latest/APIReference/API_streaming_StartStreamTranscription.html) 指定 en-US 和 zh-CN，固定语言仅设置 LanguageCode。连续输入单声道 PCM S16LE 16 kHz。输出为逐行 JSON，包含 start、end、text、final 和可选 speaker。时间是相对当前流的秒数，客户端加上流的起点。临时文字覆盖同一条正在识别的字幕，final 为真时定稿。依据 [Amazon Transcribe 流式 Item 字段](https://docs.aws.amazon.com/transcribe/latest/APIReference/API_streaming_Item.html)中的 speaker、起止时间与单词位置，遇到发言人变化时连续输出多条定稿。第一条沿用预览的 ID，后续条目在同一条流中递增。
 - `-model <模型 ID> converse` 输入一段 UTF-8 提示，关闭输入后读取完整的 UTF-8 回复。辅助进程检查 [Amazon Bedrock Converse 的 stopReason](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html)。仅接受 end_turn 或 stop_sequence 结束的非空文字。退出码 3 表示上下文或输出长度超限，4 表示模型未返回可用的完整内容。两种情况都不会写出部分结果。
-
 - `-model <模型 ID> openai` 使用 [OpenAI Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create/)。通过标准输入传递含 `key` 和 `prompt` 的 UTF-8 JSON。进程将密钥放入 Authorization 头，发送 `model`、`input` 和 `store: false`，忽略推理项，只提取已完成消息中的 `output_text`。遇到拒绝、未完成、空内容时不写出部分结果。退出码 3 和 4 与 Bedrock 一致，5 代表认证或权限错误，6 代表限流或配额不足。此模式不加载 AWS 配置。
+
+AWS 请求遇到可识别的凭证或权限错误时返回 5，限流或配额不足返回 6，超时返回 7。Transcribe 的建连、单次发送和结束后等待定稿各有 15 秒期限，Bedrock 单次请求期限为 90 秒。应用根据退出码显示对应提示，辅助进程不会打印服务返回的错误正文。

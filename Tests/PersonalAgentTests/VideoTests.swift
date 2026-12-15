@@ -1,6 +1,17 @@
 import AVFoundation
 import ScreenCaptureKit
 
+private func syntheticFrame() -> CVPixelBuffer {
+    var image: CVPixelBuffer?
+    let status = CVPixelBufferCreate(nil, 320, 180, kCVPixelFormatType_32BGRA,
+                                     [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &image)
+    precondition(status == kCVReturnSuccess)
+    CVPixelBufferLockBaseAddress(image!, [])
+    memset(CVPixelBufferGetBaseAddress(image!), 160, CVPixelBufferGetBytesPerRow(image!) * 180)
+    CVPixelBufferUnlockBaseAddress(image!, [])
+    return image!
+}
+
 func screenSegmentChecks() async throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -9,15 +20,9 @@ func screenSegmentChecks() async throws {
     try db.save(meeting)
     let folder = db.folder(meeting.id)
     let segments = ScreenSegments(folder: folder) { error in preconditionFailure(error.localizedDescription) }
-    var image: CVPixelBuffer?
-    let status = CVPixelBufferCreate(nil, 320, 180, kCVPixelFormatType_32BGRA,
-                                     [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &image)
-    precondition(status == kCVReturnSuccess)
-    CVPixelBufferLockBaseAddress(image!, [])
-    memset(CVPixelBufferGetBaseAddress(image!), 160, CVPixelBufferGetBytesPerRow(image!) * 180)
-    CVPixelBufferUnlockBaseAddress(image!, [])
+    let image = syntheticFrame()
     for t in [2.5, 2.6, 18.0, 29.0, 32.5, 32.7, 35.0] {
-        try segments.append(image!, at: t)
+        try segments.append(image, at: t)
         try await Task.sleep(for: .milliseconds(10))
     }
     let visible = try db.videos(meeting.id)
@@ -39,7 +44,7 @@ func screenSegmentChecks() async throws {
     try db.save(still)
     let slides = ScreenSegments(folder: db.folder(still.id)) { error in preconditionFailure(error.localizedDescription) }
     try slides.checkpoint(at: 0)
-    try slides.append(image!, at: 1)
+    try slides.append(image, at: 1)
     for second in 2..<75 {
         try slides.checkpoint(at: Double(second))
     }
@@ -83,4 +88,64 @@ func screenSegmentChecks() async throws {
         precondition(abs(duration.seconds - seconds) < 0.01, "unexpected frozen screen at \(span.time)")
     }
     print("PASS idle slides retained, blank and suspended screens close clips without stale checkpoints")
+}
+
+// Only the synthetic worker exits abruptly. Keep the database and unfinished writers open.
+func interruptSyntheticRecording(root: URL) async throws {
+    let db = Library(root: root)
+    let meeting = Meeting()
+    try db.save(meeting)
+    let folder = db.folder(meeting.id)
+    let audio = SegmentWriter(folder: folder) { _ in }
+    let screen = ScreenSegments(folder: folder) { error in preconditionFailure(error.localizedDescription) }
+    try screen.append(syntheticFrame(), at: 0)
+    for second in 0..<33 {
+        for track in Track.allCases {
+            let signal = [Int16](repeating: track == .mic ? 500 : 1000, count: 16000)
+            try audio.append(signal, to: track, at: Double(second))
+        }
+    }
+    try screen.checkpoint(at: 30)
+    for _ in 0..<500 {
+        if try !db.videos(meeting.id).isEmpty { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    try db.catalog.save(Cue(id: "caption", time: 21, end: 22, track: .system, text: "预算审批"), in: meeting.id)
+    try db.catalog.save(Cue(id: "note", time: 29, end: 29, track: nil, text: "确认"), in: meeting.id)
+    withExtendedLifetime((db, audio, screen)) { _ = raise(SIGKILL) }
+}
+
+func recoverKilledRecording() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let child = Process()
+    child.executableURL = Bundle.main.executableURL
+    child.arguments = ["--interrupt-recording", root.path]
+    let status = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Int32, Error>) in
+        child.terminationHandler = { worker in
+            precondition(worker.terminationReason == .uncaughtSignal)
+            continuation.resume(returning: worker.terminationStatus)
+        }
+        do { try child.run() } catch { continuation.resume(throwing: error) }
+    }
+    precondition(status == SIGKILL)
+    let db = Library(root: root)
+    let meeting = try db.load().first!
+    precondition(!meeting.finished && meeting.duration == 30)
+    let clips = try db.clips(meeting.id)
+    for track in Track.allCases {
+        precondition(clips.filter { $0.track == track }.map(\.time) == [0, 6, 12, 18, 24])
+    }
+    let (mix, _) = try await Playback.mix(clips)
+    let duration = try await mix.load(.duration)
+    precondition(duration.seconds == 30)
+    let videos = try db.videos(meeting.id)
+    precondition(videos.count == 1 && videos[0].time == 0)
+    let frames = AVAssetImageGenerator(asset: AVURLAsset(url: videos[0].url))
+    let frame = try await frames.image(at: CMTime(value: 29, timescale: 1))
+    precondition(frame.image.width == 320)
+    let cues = try db.catalog.cues(meeting.id)
+    let hits = try db.catalog.search("预算审批")
+    precondition(cues.map(\.id) == ["caption", "note"] && hits.first?.cue.id == "caption")
+    print("PASS abrupt worker exit preserves committed dual-track WAVs, H.264, notes and searchable captions")
 }

@@ -255,6 +255,10 @@ struct Checks {
             syntheticCloudWorker()
             return
         }
+        if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--interrupt-recording" {
+            try await interruptSyntheticRecording(root: URL(fileURLWithPath: CommandLine.arguments[2]))
+            return
+        }
         if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--exchange" {
             let library = Library(root: URL(fileURLWithPath: CommandLine.arguments[2]))
             var record = try library.load().first!
@@ -302,6 +306,7 @@ struct Checks {
         try await dailyReportChecks()
         try await mediaStorageChecks()
         try recoverUnevenTracks()
+        try await recoverKilledRecording()
         try await interruptionAndMix()
         try await quietTimeline()
         try await playbackRequests()
