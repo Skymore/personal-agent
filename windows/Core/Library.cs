@@ -9,8 +9,8 @@ public sealed partial record Meeting(string Id, double Created, string Title, st
 {
     public Cue[] Cues { get; init; } = [];
     [JsonIgnore] public bool HasNotes { get; init; }
-    [JsonIgnore] public string ListDetails => $"{LocalDate:g} · {(Project.Length == 0 ? "未分类" : Project)}" +
-        (HasNotes ? " · 笔记" : "");
+    [JsonIgnore] public string ListDetails => $"{LocalDate:g} · {(Project.Length == 0 ? Ui.T("未分类", "Unassigned") : Project)}" +
+        (HasNotes ? Ui.T(" · 笔记", " · Notes") : "");
     [JsonExtensionData] public Dictionary<string, JsonElement>? Other { get; init; }
     public static Meeting New(DateTimeOffset now) =>
         new(Guid.NewGuid().ToString().ToUpperInvariant(), CalendarLink.Timestamp(now),
@@ -23,7 +23,7 @@ public sealed record Cue(string Id, double Time, double End, string? Track, stri
 {
     [JsonIgnore] public string Label => SpeakerName ?? Track switch
     {
-        "mic" => "我", "system" => Speaker is null ? "系统" : $"发言人 {Speaker}", _ => "笔记"
+        "mic" => Ui.T("我", "Me"), "system" => Speaker is null ? Ui.T("系统", "System") : Ui.T($"发言人 {Speaker}", $"Speaker {Speaker}"), _ => Ui.T("笔记", "Note")
     };
     [JsonIgnore] public Guid? SpeakerSession =>
         Track == "system" && Speaker != null && Id.Length >= 36 && Guid.TryParse(Id.AsSpan(0, 36), out var id) ? id : null;
@@ -39,7 +39,7 @@ public sealed record Cue(string Id, double Time, double End, string? Track, stri
 
 public sealed record LibrarySection(string Title, string? Project = null, bool Notes = false)
 {
-    public static readonly LibrarySection All = new("全部会议");
+    public static LibrarySection All => new(Ui.T("全部会议", "All Meetings"));
     public bool Includes(Meeting meeting) =>
         (Project == null || meeting.Project == Project) && (!Notes || meeting.HasNotes);
     public override string ToString() => Title;
@@ -140,13 +140,13 @@ public sealed partial class Library : IDisposable
 
     public List<LibrarySection> Sections()
     {
-        var sections = new List<LibrarySection> { LibrarySection.All, new("含重点和笔记", Notes: true) };
+        var sections = new List<LibrarySection> { LibrarySection.All, new(Ui.T("含重点和笔记", "Bookmarks & Notes"), Notes: true) };
         using var cmd = Command("SELECT DISTINCT json_extract(metadata, '$.project') AS name FROM meetings ORDER BY name COLLATE NOCASE");
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
             var project = reader.GetString(0);
-            sections.Add(new LibrarySection(project.Length == 0 ? "未分类" : project, project));
+            sections.Add(new LibrarySection(project.Length == 0 ? Ui.T("未分类", "Unassigned") : project, project));
         }
         return sections;
     }
@@ -199,7 +199,7 @@ public sealed partial class Library : IDisposable
 
     public void Discard(string id, Action<string> recycle)
     {
-        if (!Guid.TryParseExact(id, "D", out _)) throw new ArgumentException("无效的会议编号。");
+        if (!Guid.TryParseExact(id, "D", out _)) throw new ArgumentException(Ui.T("无效的会议编号。", "Invalid meeting ID."));
         using var transaction = db.BeginTransaction();
         using var cmd = Command("DELETE FROM meetings WHERE id=$p0", id);
         cmd.Transaction = transaction;

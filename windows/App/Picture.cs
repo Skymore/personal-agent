@@ -1,3 +1,4 @@
+using PersonalAgent.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Media.Core;
@@ -32,7 +33,7 @@ sealed partial class MainWindow
             var (timeline, width, height) = await Task.Run(() =>
                 ScreenMovie.Timeline(folder, TimeSpan.FromSeconds(duration), () => skipped++));
             if (movieId != id || closed) return;
-            if (skipped > 0) status.Text = $"回放已跳过 {skipped} 个无法读取的录屏分段。";
+            if (skipped > 0) status.Text = Ui.T($"回放已跳过 {skipped} 个无法读取的录屏分段。", $"Skipped unreadable screen segments ({skipped}).");
             if (width == 0) return;
             var player = moviePlayer = new MediaPlayer { IsMuted = true, AutoPlay = false };
             player.CommandManager.IsEnabled = false;
@@ -47,7 +48,7 @@ sealed partial class MainWindow
             {
                 if (moviePlayer != player) return;
                 ClosePicture();
-                status.Text = "无法播放画面 · " + args.ErrorMessage;
+                status.Text = Ui.T("无法播放画面 · ", "Video playback failed · ") + args.ErrorMessage;
             });
             movieSource = MediaSource.CreateFromMediaStreamSource(timeline.GeneratePreviewMediaStreamSource((int)width, (int)height));
             picture.SetMediaPlayer(player);
@@ -58,7 +59,7 @@ sealed partial class MainWindow
         {
             if (movieId != id || closed) return;
             ClosePicture();
-            status.Text = "无法加载画面 · " + ex.Message;
+            status.Text = Ui.T("无法加载画面 · ", "Video loading failed · ") + ex.Message;
         }
     }
 

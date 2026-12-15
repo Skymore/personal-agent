@@ -19,7 +19,9 @@ sealed class Desktop : IDisposable
     readonly Subclass callback;
     readonly Action<char> invoke;
     readonly HashSet<char> registered = [];
-    readonly nint brush = CreateSolidBrush(0x251D17);
+    readonly nint darkBrush = CreateSolidBrush(0x251D17);
+    readonly nint lightBrush = CreateSolidBrush(0xF8F6F2);
+    bool dark = true;
     nint font;
     int fontSize;
     uint dpi;
@@ -54,8 +56,9 @@ sealed class Desktop : IDisposable
                              SetWindowDisplayAffinity(main, ExcludeFromCapture);
     }
 
-    public void Style(bool clickThrough, int opacity, int points)
+    public void Style(bool clickThrough, int opacity, int points, bool dark)
     {
+        this.dark = dark;
         SetWindowLongPtrW(panel, ExStyle, Layered | Tool | NoActivate | (clickThrough ? Transparent : 0));
         SetLayeredWindowAttributes(panel, 0, (byte)(opacity * 255 / 100), 2);
         if (fontSize != points) dpi = 0;
@@ -133,8 +136,8 @@ sealed class Desktop : IDisposable
             {
                 var dc = BeginPaint(hwnd, out var paint);
                 GetClientRect(hwnd, out var rect);
-                FillRect(dc, ref rect, brush);
-                SetTextColor(dc, 0xF8F6F2);
+                FillRect(dc, ref rect, dark ? darkBrush : lightBrush);
+                SetTextColor(dc, dark ? 0xF8F6F2u : 0x251D17u);
                 SetBkMode(dc, 1);
                 var old = SelectObject(dc, font);
                 rect.Left += 18; rect.Top += 12; rect.Right -= 18; rect.Bottom -= 10;
@@ -155,7 +158,8 @@ sealed class Desktop : IDisposable
         RemoveWindowSubclass(panel, callback, 1);
         DestroyWindow(panel);
         DeleteObject(font);
-        DeleteObject(brush);
+        DeleteObject(darkBrush);
+        DeleteObject(lightBrush);
     }
 
     delegate nint Subclass(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data);

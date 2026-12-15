@@ -12,7 +12,7 @@ sealed partial class MainWindow
     readonly HashSet<string> draining = [];
     readonly Dictionary<string, CancellationTokenSource> summarizing = [];
     readonly Dictionary<string, CaptionTranslations> translations = [];
-    readonly Button minutes = new() { Content = "纪要" };
+    readonly Button minutes = new();
 
     readonly Button repair = new();
     string? repairing;
@@ -27,7 +27,7 @@ sealed partial class MainWindow
         if (translations.Remove(meeting.Id, out var pending))
         {
             pending.Cancel();
-            status.Text = "已停止翻译，已保存的译文会保留。";
+            status.Text = Ui.T("已停止翻译，已保存的译文会保留。", "Translation stopped. Saved translations are kept.");
             Refresh();
             return;
         }
@@ -35,14 +35,14 @@ sealed partial class MainWindow
         cancelRepair = stop;
         repairing = meeting.Id;
         Refresh();
-        status.Text = "检查缺失的字幕…";
+        status.Text = Ui.T("检查缺失的字幕…", "Checking for missing captions…");
         try
         {
             var folder = library.Folder(meeting.Id);
             var existing = rows.ToArray();
             var parts = await Task.Run(() => AudioPart.Missing(folder, existing));
             if (closed || stop.IsCancellationRequested) return;
-            if (parts.Count == 0) { status.Text = "没有缺失字幕的音频分段"; return; }
+            if (parts.Count == 0) { status.Text = Ui.T("没有缺失字幕的音频分段", "No missing captions"); return; }
             var dir = AppContext.BaseDirectory;
             var queue = DispatcherQueue;
             int done = 0, added = 0;
@@ -54,7 +54,8 @@ sealed partial class MainWindow
                     try
                     {
                         if (cue.Text.Length > 0) { SaveCue(meeting, cue); added++; }
-                        status.Text = $"正在本机补全字幕 · {++done}/{parts.Count}";
+                        done++;
+                        status.Text = Ui.T($"正在本机补全字幕 · {done}/{parts.Count}", $"Filling captions locally · {done}/{parts.Count}");
                     }
                     catch (Exception ex) { error = ex.Message; stop.Cancel(); }
                 }), message => error = message, LocalLanguage, stop.Token);
@@ -64,7 +65,7 @@ sealed partial class MainWindow
             if (closed) return;
             await DrainCaptions();
             if (!closed && active == null)
-                status.Text = error ?? (stop.IsCancellationRequested ? "已停止" : "补全完成") + $" · 已添加 {added} 条字幕";
+                status.Text = error ?? (stop.IsCancellationRequested ? Ui.T("已停止", "Stopped") : Ui.T("补全完成", "Captions complete")) + Ui.T($" · 已添加 {added} 条字幕", $" · Captions added · {added}");
         }
         catch (Exception ex) { if (!closed && active == null) status.Text = ex.Message; }
         finally
@@ -131,7 +132,7 @@ sealed partial class MainWindow
                 catch (Exception ex)
                 {
                     if (!closed && translations.ContainsKey(meeting.Id) && (active == null || active.Id == meeting.Id))
-                        preview.Text = "字幕翻译失败 · " + ex.Message;
+                        preview.Text = Ui.T("字幕翻译失败 · ", "Caption translation failed · ") + ex.Message;
                 }
             });
         }
@@ -183,7 +184,7 @@ sealed partial class MainWindow
         {
             var cues = await library.TranscriptAsync(record.Id, stop.Token);
             if (closed || cues.Count == 0) return;
-            if (active == null) status.Text = $"{service.Settings.ProviderName} 正在整理会议…";
+            if (active == null) status.Text = Ui.T($"{service.Settings.ProviderName} 正在整理会议…", $"{service.Settings.ProviderName} is summarizing the meeting…");
             var result = await service.Summarize(record, cues, stop.Token);
             stop.Token.ThrowIfCancellationRequested();
             if (closed || library.Get(record.Id) is not { } latest) return;
@@ -191,12 +192,12 @@ sealed partial class MainWindow
             if (active == null)
             {
                 if (output == null) Load();
-                status.Text = "会议纪要已保存";
+                status.Text = Ui.T("会议纪要已保存", "Summary saved");
             }
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
-            if (!closed && active == null) status.Text = "已停止生成，已有纪要会保留。";
+            if (!closed && active == null) status.Text = Ui.T("已停止生成，已有纪要会保留。", "Generation stopped. Existing summaries are kept.");
         }
         catch (Exception ex) { if (!closed && active == null) status.Text = ex.Message; }
         finally { summarizing.Remove(record.Id); if (!closed) Refresh(); }
@@ -217,15 +218,15 @@ sealed partial class MainWindow
             var panel = new StackPanel { Spacing = 16 };
             panel.Children.Add(summary);
             panel.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.75,
-                Text = $"点击生成将向 {preferences.Cloud.ProviderName} 发送逐字稿和笔记，并更新纪要、默认标题与空白项目。按用量计费。" });
+                Text = Ui.T($"点击生成将向 {preferences.Cloud.ProviderName} 发送逐字稿和笔记，并更新纪要、默认标题与空白项目。按用量计费。", $"Generate sends the transcript and notes to {preferences.Cloud.ProviderName} and updates the summary, default title and empty project. Usage charges apply.") });
             var dialog = new ContentDialog
             {
-                XamlRoot = Content.XamlRoot, Title = "会议纪要", CloseButtonText = "关闭",
+                XamlRoot = Content.XamlRoot, RequestedTheme = InterfaceTheme, Title = Ui.T("会议纪要", "Meeting Summary"), CloseButtonText = Ui.T("关闭", "Close"),
                 Content = new ScrollViewer { MaxHeight = 420, Content = panel },
-                PrimaryButtonText = "发送并生成", IsPrimaryButtonEnabled = rows.Count > 0
+                PrimaryButtonText = Ui.T("发送并生成", "Send and Generate"), IsPrimaryButtonEnabled = rows.Count > 0
             };
             string? jump = null;
-            if (meeting.Summary.Length == 0) summary.Text = "尚未生成纪要。";
+            if (meeting.Summary.Length == 0) summary.Text = Ui.T("尚未生成纪要。", "No summary yet.");
             else
             {
                 var cues = rows.ToArray();

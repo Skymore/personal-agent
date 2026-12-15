@@ -12,11 +12,11 @@ sealed partial class MainWindow
 {
     readonly Slider seek = new() { Minimum = 0, StepFrequency = 0.1, IsThumbToolTipEnabled = false };
     readonly TextBlock position = new() { VerticalAlignment = VerticalAlignment.Center };
-    readonly ToggleButton follow = new() { Content = "跟随播放", IsChecked = true };
+    readonly ToggleButton follow = new() { IsChecked = true };
     readonly DispatcherTimer playClock = new() { Interval = TimeSpan.FromMilliseconds(200) };
     readonly DispatcherTimer seekDelay = new() { Interval = TimeSpan.FromMilliseconds(160) };
     readonly Grid transport = new() { ColumnSpacing = 12 };
-    readonly ComboBox trackPicker = new() { ItemsSource = new[] { "混合", "麦克风", "系统声音" }, SelectedIndex = 0 };
+    readonly ComboBox trackPicker = new();
     string? Solo => trackPicker.SelectedIndex switch { 1 => "mic", 2 => "system", _ => null };
     MeetingMix? playback;
     WasapiOut? output;
@@ -31,12 +31,20 @@ sealed partial class MainWindow
         Grid.SetColumn(position, 1);
         Grid.SetColumn(trackPicker, 2);
         transport.Children.Add(trackPicker);
-        AutomationProperties.SetName(trackPicker, "回放音轨");
-        ToolTipService.SetToolTip(trackPicker, "仅切换回放音轨，导出仍为混合声音");
+        interfaceChanged += () =>
+        {
+            var index = Math.Max(0, trackPicker.SelectedIndex);
+            trackPicker.ItemsSource = new[] { Ui.T("混合", "Mix"), Ui.T("麦克风", "Microphone"), Ui.T("系统声音", "System Audio") };
+            trackPicker.SelectedIndex = index;
+            AutomationProperties.SetName(trackPicker, Ui.T("回放音轨", "Playback Track"));
+            ToolTipService.SetToolTip(trackPicker, Ui.T("仅切换回放音轨，导出仍为混合声音", "Exports always include both audio tracks."));
+            AutomationProperties.SetName(seek, Ui.T("回放位置", "Playback Position"));
+            play.Content = output == null ? Ui.T("回放", "Play") : output.PlaybackState == PlaybackState.Playing
+                ? Ui.T("暂停播放", "Pause Playback") : Ui.T("继续播放", "Resume Playback");
+        };
         trackPicker.SelectionChanged += (_, _) => { if (playback != null) playback.Solo = Solo; };
         transport.Children.Add(seek);
         transport.Children.Add(position);
-        AutomationProperties.SetName(seek, "回放位置");
         play.Click += (_, _) =>
         {
             if (output == null) Play(seek.Value >= seek.Maximum ? 0 : seek.Value);
@@ -45,14 +53,14 @@ sealed partial class MainWindow
                 output.Pause();
                 moviePlayer?.Pause();
                 playClock.Stop();
-                play.Content = "继续播放";
+                play.Content = Ui.T("继续播放", "Resume Playback");
             }
             else
             {
                 output.Play();
                 moviePlayer?.Play();
                 playClock.Start();
-                play.Content = "暂停播放";
+                play.Content = Ui.T("暂停播放", "Pause Playback");
             }
         };
         seek.ValueChanged += (_, _) =>
@@ -128,7 +136,7 @@ sealed partial class MainWindow
         output?.Dispose();
         output = null;
         playback = null;
-        play.Content = "回放";
+        play.Content = Ui.T("回放", "Play");
     }
 
     void Play(double time)
@@ -142,9 +150,9 @@ sealed partial class MainWindow
             var mix = new MeetingMix(media.Clips, time, media.Duration, media.Video,
                 () => DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (output == player) status.Text = "回放已跳过无法读取的音频分段，保留原时间位置。";
+                    if (output == player) status.Text = Ui.T("回放已跳过无法读取的音频分段，保留原时间位置。", "Skipped unreadable audio segments. Timestamps are unchanged.");
                 }));
-            if (mix.Frames == 0) { StopPlayback(); status.Text = "没有可播放的音视频"; return; }
+            if (mix.Frames == 0) { StopPlayback(); status.Text = Ui.T("没有可播放的音视频", "No playable audio or video"); return; }
             playback = mix;
             mix.Solo = Solo;
             player.Init(mix.ToWaveProvider());
@@ -161,7 +169,7 @@ sealed partial class MainWindow
             player.Play();
             if (media.Video) OpenPicture(Selected.Id, mix.Frames / (double)AudioSession.Rate);
             playClock.Start();
-            play.Content = "暂停播放";
+            play.Content = Ui.T("暂停播放", "Pause Playback");
         }
         catch (Exception ex) { StopPlayback(); status.Text = ex.Message; }
     }

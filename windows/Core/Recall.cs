@@ -109,7 +109,7 @@ public sealed partial class Library
                 WHERE m.id=$p0 AND c.id=$p1
                 """, key.Meeting, key.Cue);
             using var reader = cmd.ExecuteReader();
-            if (!reader.Read()) throw new InvalidOperationException("找不到这条问答的来源。");
+            if (!reader.Read()) throw new InvalidOperationException(Ui.T("找不到这条问答的来源。", "Source meeting unavailable."));
             result.Add(new Evidence(JsonSerializer.Deserialize<Meeting>(reader.GetString(0), Json)!,
                 JsonSerializer.Deserialize<Cue>(reader.GetString(1), Json)!));
         }

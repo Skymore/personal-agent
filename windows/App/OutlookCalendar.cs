@@ -15,7 +15,7 @@ static class OutlookCalendar
         var thread = new Thread(() =>
         {
             try { task.SetResult(ReadAppointments(record)); }
-            catch (Exception) { task.SetException(new InvalidOperationException("无法读取日历，请确认经典版 Outlook 已打开并允许访问。")); }
+            catch (Exception) { task.SetException(new InvalidOperationException(Ui.T("无法读取日历，请确认经典版 Outlook 已打开并允许访问。", "Can’t read the calendar. Open classic Outlook and allow calendar access."))); }
         }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();

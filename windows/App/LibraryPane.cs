@@ -9,7 +9,7 @@ sealed partial class MainWindow
     readonly ListView sections = new() { DisplayMemberPath = "Title" };
     readonly ComboBox compactSections = new() { DisplayMemberPath = "Title", HorizontalAlignment = HorizontalAlignment.Stretch };
     readonly TextBlock meetingCount = new() { FontSize = 12, Opacity = .72 };
-    readonly Button backToLive = new() { Content = "返回当前录音", HorizontalAlignment = HorizontalAlignment.Stretch };
+    readonly Button backToLive = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     readonly StackPanel matches = new() { Orientation = Orientation.Horizontal, Spacing = 8, Visibility = Visibility.Collapsed };
     readonly TextBlock matchCount = new() { VerticalAlignment = VerticalAlignment.Center };
     LibrarySection section = LibrarySection.All;
@@ -70,8 +70,13 @@ sealed partial class MainWindow
         compactSections.SelectionChanged += (_, _) => ChooseSection(compactSections.SelectedItem);
         meetings.SelectionChanged += (_, _) => { if (!changingList) transcriptTask = SelectMeeting(); };
         search.TextChanged += async (_, _) => await Search();
-        var previous = new Button { Content = "上一处" };
-        var next = new Button { Content = "下一处" };
+        var previous = new Button();
+        var next = new Button();
+        interfaceChanged += () =>
+        {
+            previous.Content = Ui.T("上一处", "Previous");
+            next.Content = Ui.T("下一处", "Next");
+        };
         previous.Click += (_, _) => ShowMatch(hitIndex - 1);
         next.Click += (_, _) => ShowMatch(hitIndex + 1);
         matches.Children.Add(matchCount);
@@ -128,7 +133,7 @@ sealed partial class MainWindow
     {
         searchVersion++;
         var choices = library.Sections();
-        section = choices.FirstOrDefault(c => c == section) ?? LibrarySection.All;
+        section = choices.FirstOrDefault(c => c.Project == section.Project && c.Notes == section.Notes) ?? LibrarySection.All;
         changingList = true;
         sections.ItemsSource = compactSections.ItemsSource = choices;
         changingList = false;
@@ -147,7 +152,7 @@ sealed partial class MainWindow
         meetings.ItemsSource = items;
         meetings.SelectedItem = items.FirstOrDefault(m => m.Id == id) ?? items.FirstOrDefault();
         changingList = false;
-        meetingCount.Text = items.Count == 0 ? "没有符合条件的会议" : $"{items.Count} 场会议";
+        meetingCount.Text = items.Count == 0 ? Ui.T("没有符合条件的会议", "No matching meetings") : Ui.T($"{items.Count} 场会议", $"Meetings · {items.Count}");
         if (Selected != null) meetings.ScrollIntoView(Selected);
         if (previous == null || previous.Id != Selected?.Id || previous.Finished != Selected.Finished)
             transcriptTask = SelectMeeting();
@@ -169,7 +174,7 @@ sealed partial class MainWindow
         if (hitIndex == -1) ShowMatch(0);
         else
         {
-            matchCount.Text = $"匹配 {hitIndex + 1} / {hits.Count}";
+            matchCount.Text = Ui.T($"匹配 {hitIndex + 1} / {hits.Count}", $"Match {hitIndex + 1} of {hits.Count}");
             if (follow.IsChecked == false) transcript.SelectedItem = hits[hitIndex];
         }
     }
@@ -178,7 +183,7 @@ sealed partial class MainWindow
     {
         if (hits.Count == 0) return;
         hitIndex = (index + hits.Count) % hits.Count;
-        matchCount.Text = $"匹配 {hitIndex + 1} / {hits.Count}";
+        matchCount.Text = Ui.T($"匹配 {hitIndex + 1} / {hits.Count}", $"Match {hitIndex + 1} of {hits.Count}");
         follow.IsChecked = false;
         transcript.SelectedItem = hits[hitIndex];
         transcript.ScrollIntoView(hits[hitIndex]);

@@ -46,13 +46,13 @@ public static class Export
                 case ".mp3":
                 case ".m4a":
                     var mix = new MeetingMix(folder, duration: meeting.Duration) { Cancellation = cancellation };
-                    if (mix.Frames == 0) throw new InvalidOperationException("这条记录没有可导出的音频。");
+                    if (mix.Frames == 0) throw new InvalidOperationException(Ui.T("这条记录没有可导出的音频。", "No audio to export."));
                     MediaFoundationApi.Startup();
                     var audio = new WdlResamplingSampleProvider(mix, 44100).ToWaveProvider16();
                     if (ext == ".mp3") MediaFoundationEncoder.EncodeToMp3(audio, temp, 96000);
                     else MediaFoundationEncoder.EncodeToAac(audio, temp, 96000);
                     break;
-                default: throw new InvalidOperationException("不支持该文件格式。");
+                default: throw new InvalidOperationException(Ui.T("不支持该文件格式。", "Unsupported file format."));
             }
             cancellation.ThrowIfCancellationRequested();
             File.Move(temp, destination, true);

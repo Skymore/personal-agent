@@ -75,7 +75,7 @@ static class ScreenMovie
             cancellation.ThrowIfCancellationRequested();
             if (await part.Open() is not { } clip)
             {
-                if (skipped == null) throw new InvalidDataException("录屏分段无法读取，已停止导出。");
+                if (skipped == null) throw new InvalidDataException(Ui.T("录屏分段无法读取，已停止导出。", "Export stopped due to an unreadable video segment."));
                 skipped();
                 continue;
             }
@@ -99,7 +99,7 @@ static class ScreenMovie
         var mix = new MeetingMix(folder, duration: seconds, hasVideo: true) { Cancellation = cancellation };
         var duration = TimeSpan.FromSeconds(mix.Frames / (double)AudioSession.Rate);
         var (composition, width, height) = await Timeline(folder, duration, cancellation: cancellation);
-        if (composition.Clips.Count == 0) throw new InvalidOperationException("这条记录没有录屏。");
+        if (composition.Clips.Count == 0) throw new InvalidOperationException(Ui.T("这条记录没有录屏。", "This meeting has no screen recording."));
         var temp = Guid.NewGuid().ToString();
         var audio = Path.Combine(Path.GetTempPath(), temp + ".wav");
         var movie = Path.Combine(Path.GetDirectoryName(destination)!, temp + ".mp4");
@@ -119,7 +119,7 @@ static class ScreenMovie
             var result = await composition.RenderToFileAsync(output, MediaTrimmingPreference.Precise, profile)
                 .AsTask(cancellation);
             cancellation.ThrowIfCancellationRequested();
-            if (result != TranscodeFailureReason.None) throw new InvalidOperationException($"视频导出失败 · {result}");
+            if (result != TranscodeFailureReason.None) throw new InvalidOperationException(Ui.T($"视频导出失败 · {result}", $"Video export failed · {result}"));
             File.Move(movie, destination, true);
         }
         finally

@@ -24,7 +24,7 @@ public sealed class LocalSpeech
             catch (Exception ex)
             {
                 foreach (var pending in partials.Values) deliver(pending with { Text = "" }, true);
-                error("本地识别中断。已保存的录音可以在会后补全字幕。 " + ex.Message);
+                error(Ui.T("本地识别中断。已保存的录音可以在会后补全字幕。 ", "Local transcription stopped. Fill missing captions after the meeting. ") + ex.Message);
             }
             finally { channel.Writer.TryComplete(); }
         });
@@ -86,7 +86,7 @@ public sealed class LocalSpeech
             catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException or UnauthorizedAccessException)
             {
                 if (partials.Remove(chunk.Track, out var pending)) deliver(pending with { Text = "" }, true);
-                error("无法读取一个音频分段，已跳过该段字幕。");
+                error(Ui.T("无法读取一个音频分段，已跳过该段字幕。", "Skipped captions for an unreadable audio segment."));
                 continue;
             }
             string text = "";
@@ -141,10 +141,10 @@ public sealed class LiveCaptions
     public string Warning => failures.Count switch
     {
         0 => "",
-        _ when reconnecting.Count == failures.Count => "字幕重连中",
-        1 when failures.ContainsKey("mic") => "麦克风字幕异常",
-        1 when failures.ContainsKey("system") => "系统字幕异常",
-        _ => "字幕异常"
+        _ when reconnecting.Count == failures.Count => Ui.T("字幕重连中", "Reconnecting captions"),
+        1 when failures.ContainsKey("mic") => Ui.T("麦克风字幕异常", "Microphone captions unavailable"),
+        1 when failures.ContainsKey("system") => Ui.T("系统字幕异常", "System captions unavailable"),
+        _ => Ui.T("字幕异常", "Captions unavailable")
     };
     public string Details => string.Join("\n", failures.Where(f => !reconnecting.Contains(f.Key))
         .Select(f => f.Value).Distinct());

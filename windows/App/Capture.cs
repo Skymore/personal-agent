@@ -13,7 +13,7 @@ sealed class Capture : IDisposable
 
     public static List<(string Id, string Name)> Microphones()
     {
-        var result = new List<(string, string)> { ("", "系统默认麦克风") };
+        var result = new List<(string, string)> { ("", Ui.T("系统默认麦克风", "Default microphone")) };
         using var devices = new MMDeviceEnumerator();
         foreach (var input in devices.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active))
             using (input) result.Add((input.ID, input.FriendlyName));
@@ -41,12 +41,12 @@ sealed class Capture : IDisposable
             try { device = devices.GetDevice(microphone); }
             catch (System.Runtime.InteropServices.COMException)
             {
-                throw new InvalidOperationException("所选麦克风不可用，请在设置中重新选择。");
+                throw new InvalidOperationException(Ui.T("所选麦克风不可用，请在设置中重新选择。", "Selected microphone unavailable. Choose another in Settings."));
             }
             if (device.State != DeviceState.Active)
             {
                 device.Dispose();
-                throw new InvalidOperationException("所选麦克风不可用，请在设置中重新选择。");
+                throw new InvalidOperationException(Ui.T("所选麦克风不可用，请在设置中重新选择。", "Selected microphone unavailable. Choose another in Settings."));
             }
         }
         mic = device == null ? new WasapiCapture() : new WasapiCapture(device);

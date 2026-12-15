@@ -27,8 +27,8 @@ public sealed class Cloud(string executable, CloudSettings settings, Func<string
     Func<string>? readAssemblyKey = null)
 {
     public CloudSettings Settings => settings;
-    const string AwsConfig = "无法加载 AWS 配置，请检查区域、Profile 名称和本机配置文件。";
-    const string AwsAuth = "AWS 拒绝访问，请检查所选配置的凭证是否过期，以及服务权限。";
+    static string AwsConfig => Ui.T("无法加载 AWS 配置，请检查区域、Profile 名称和本机配置文件。", "Can’t load AWS configuration. Check the region, profile name and local files.");
+    static string AwsAuth => Ui.T("AWS 拒绝访问，请检查所选配置的凭证是否过期，以及服务权限。", "AWS denied access. Check credentials and permissions for the selected profile.");
 
     Process Start(params string[] args)
     {
@@ -54,11 +54,11 @@ public sealed class Cloud(string executable, CloudSettings settings, Func<string
         cancellation.ThrowIfCancellationRequested();
         var model = settings.UseOpenAI ? settings.OpenAIModel : settings.Model;
         if (string.IsNullOrWhiteSpace(model))
-            throw new InvalidOperationException($"请设置 {settings.ProviderName} 模型 ID。");
+            throw new InvalidOperationException(Ui.T($"请设置 {settings.ProviderName} 模型 ID。", $"Set a {settings.ProviderName} model ID."));
         if (settings.UseOpenAI)
         {
             string? key = readOpenAIKey?.Invoke();
-            if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("请先在设置中保存 OpenAI API 密钥。");
+            if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException(Ui.T("请先在设置中保存 OpenAI API 密钥。", "Save your OpenAI API key in Settings."));
             prompt = JsonSerializer.Serialize(new { key, prompt });
         }
         cancellation.ThrowIfCancellationRequested();
@@ -84,16 +84,16 @@ public sealed class Cloud(string executable, CloudSettings settings, Func<string
         {
             0 when pipeError != null => throw pipeError,
             0 => text,
-            3 => throw new InvalidOperationException("已达到模型的上下文或输出上限。本次结果未保存，请选择支持更长内容的模型。"),
-            4 => throw new InvalidOperationException("模型未返回可用的完整文字。本次结果未保存。"),
+            3 => throw new InvalidOperationException(Ui.T("已达到模型的上下文或输出上限。本次结果未保存，请选择支持更长内容的模型。", "The model reached its context or output limit. No result was saved. Choose a model that supports longer requests.")),
+            4 => throw new InvalidOperationException(Ui.T("模型未返回可用的完整文字。本次结果未保存。", "No complete text returned. No result was saved.")),
             5 when !settings.UseOpenAI => throw new InvalidOperationException(AwsAuth),
-            6 when !settings.UseOpenAI => throw new InvalidOperationException("已达到 Amazon Bedrock 用量或请求速率限制。"),
-            7 => throw new InvalidOperationException("Amazon Bedrock 请求超时，请检查网络。"),
+            6 when !settings.UseOpenAI => throw new InvalidOperationException(Ui.T("已达到 Amazon Bedrock 用量或请求速率限制。", "Amazon Bedrock quota or rate limit reached.")),
+            7 => throw new InvalidOperationException(Ui.T("Amazon Bedrock 请求超时，请检查网络。", "Amazon Bedrock timed out. Check your connection.")),
             8 => throw new InvalidOperationException(AwsConfig),
-            5 => throw new InvalidOperationException("OpenAI 拒绝访问，请检查 API 密钥和模型权限。"),
-            6 => throw new InvalidOperationException("已达到 OpenAI 用量或请求速率限制。"),
-            _ when settings.UseOpenAI => throw new InvalidOperationException("OpenAI 请求失败，请检查模型 ID 和网络。"),
-            _ => throw new InvalidOperationException("Bedrock 请求失败，请检查区域、模型与 AWS 权限。")
+            5 => throw new InvalidOperationException(Ui.T("OpenAI 拒绝访问，请检查 API 密钥和模型权限。", "OpenAI denied access. Check your API key and model access.")),
+            6 => throw new InvalidOperationException(Ui.T("已达到 OpenAI 用量或请求速率限制。", "OpenAI quota or rate limit reached.")),
+            _ when settings.UseOpenAI => throw new InvalidOperationException(Ui.T("OpenAI 请求失败，请检查模型 ID 和网络。", "OpenAI request failed. Check the model ID and network.")),
+            _ => throw new InvalidOperationException(Ui.T("Bedrock 请求失败，请检查区域、模型与 AWS 权限。", "Bedrock request failed. Check the region, model and AWS permissions."))
         };
     }
 
@@ -131,7 +131,7 @@ public sealed class Cloud(string executable, CloudSettings settings, Func<string
         if (settings.UseAssemblyAI)
         {
             key = readAssemblyKey?.Invoke();
-            if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("请先在设置中保存 AssemblyAI API 密钥。");
+            if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException(Ui.T("请先在设置中保存 AssemblyAI API 密钥。", "Save your AssemblyAI API key in Settings."));
         }
         using var child = Start(args.ToArray());
         var id = Guid.NewGuid().ToString();
@@ -185,11 +185,11 @@ public sealed class Cloud(string executable, CloudSettings settings, Func<string
         }
         if (child.ExitCode != 0) throw new IOException(child.ExitCode switch
         {
-            5 => settings.UseAssemblyAI ? "AssemblyAI 拒绝访问，请检查 API 密钥及账户状态。" : AwsAuth,
-            6 => $"已达到 {service} 并发或用量限制。",
-            7 => $"{service} 连接超时，请检查网络。",
+            5 => settings.UseAssemblyAI ? Ui.T("AssemblyAI 拒绝访问，请检查 API 密钥及账户状态。", "AssemblyAI denied access. Check your API key and account.") : AwsAuth,
+            6 => Ui.T($"已达到 {service} 并发或用量限制。", $"{service} usage or concurrency limit reached."),
+            7 => Ui.T($"{service} 连接超时，请检查网络。", $"{service} timed out. Check your connection."),
             8 => AwsConfig,
-            _ => $"{service} 连接中断。"
+            _ => Ui.T($"{service} 连接中断。", $"{service} disconnected.")
         });
         if (pipeError != null) throw pipeError;
     }
@@ -217,13 +217,13 @@ public sealed class StreamingTrack(Cloud cloud, string track, Action<Cue, bool, 
                 {
                     await cloud.RunStream(track, frame, pipe.Reader, (cue, final) => deliver(cue, final, frame));
                 }
-                catch (Exception ex) { error("云端字幕停止，录音继续保存。 " + ex.Message, frame); }
+                catch (Exception ex) { error(Ui.T("云端字幕停止，录音继续保存。 ", "Cloud captions stopped. Recording continues. ") + ex.Message, frame); }
                 finally { pipe.Writer.TryComplete(); }
             }));
         }
         next = frame + samples.Length;
         if (!current.TryWrite(samples) && current.TryComplete())
-            error("云端识别积压，已停止发送此音轨。录音继续保存。", frame);
+            error(Ui.T("云端识别积压，已停止发送此音轨。录音继续保存。", "Cloud transcription fell behind and stopped for this track. Recording continues."), frame);
     }
 
     public void Close()

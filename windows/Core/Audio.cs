@@ -70,7 +70,7 @@ public sealed record SpeechChunk(string Id, string Track, long Frame, short[] Sa
         using var input = new WaveFileReader(file);
         // A truncated last sample can otherwise terminate the whole speech worker.
         if (input.Length <= 0 || input.Length % 2 != 0 || input.Length > file.Length - file.Position)
-            throw new InvalidDataException("音频分段不完整。");
+            throw new InvalidDataException(Ui.T("音频分段不完整。", "Incomplete audio segment."));
         var bytes = new byte[input.Length];
         input.ReadExactly(bytes);
         return MemoryMarshal.Cast<byte, short>(bytes).ToArray();
@@ -275,7 +275,7 @@ public sealed class MeetingMix : ISampleProvider
             try
             {
                 using var input = new WaveFileReader(part.File);
-                if (!part.Complete(input)) throw new InvalidDataException("音频分段格式不正确。");
+                if (!part.Complete(input)) throw new InvalidDataException(Ui.T("音频分段格式不正确。", "Invalid audio format."));
                 int frames = checked((int)(input.Length / 2));
                 if (samples.Length < frames) samples = new short[frames];
                 input.ReadExactly(MemoryMarshal.AsBytes(samples.AsSpan(0, frames)));
@@ -283,7 +283,7 @@ public sealed class MeetingMix : ISampleProvider
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException or UnauthorizedAccessException)
             {
-                if (skipped == null) throw new InvalidDataException("音频分段无法读取，已停止导出。", ex);
+                if (skipped == null) throw new InvalidDataException(Ui.T("音频分段无法读取，已停止导出。", "Export stopped due to an unreadable audio segment."), ex);
                 skipped();
             }
             return samples.AsSpan(0, count);
@@ -312,7 +312,7 @@ public sealed class MeetingMix : ISampleProvider
         parts = clips.Where(part =>
         {
             if (part.End > part.Frame) return true;
-            if (skipped == null) throw new InvalidDataException("音频分段为空，已停止导出。");
+            if (skipped == null) throw new InvalidDataException(Ui.T("音频分段为空，已停止导出。", "Export stopped due to an empty audio segment."));
             skipped();
             return false;
         }).OrderBy(c => c.Frame).ToArray();

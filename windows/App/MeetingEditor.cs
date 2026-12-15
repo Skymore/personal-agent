@@ -7,7 +7,7 @@ namespace PersonalAgent;
 sealed partial class MainWindow
 {
     readonly TextBlock details = new() { Opacity = .72, TextWrapping = TextWrapping.Wrap, MaxLines = 2 };
-    readonly Button edit = new() { Content = "编辑" };
+    readonly Button edit = new();
     Button more = null!;
     TaskCompletionSource? savingEdit;
 
@@ -35,13 +35,13 @@ sealed partial class MainWindow
 
     void UpdateHeader()
     {
-        title.Text = Selected?.Title ?? "个人会议助手";
+        title.Text = Selected?.Title ?? Ui.T("个人会议助手", "Personal Agent");
         mediaRemoved = Selected != null && library.Get(Selected.Id)?.MediaRemovedAt != null;
         more.IsEnabled = Selected != null;
         edit.IsEnabled = Selected != null && Selected.Id != active?.Id;
         details.Text = Selected is { } meeting
-            ? $"{meeting.LocalDate:g} · {(meeting.Project.Length > 0 ? meeting.Project : "未分类")}" +
-                (mediaRemoved ? " · 媒体已清理" : "") +
+            ? $"{meeting.LocalDate:g} · {(meeting.Project.Length > 0 ? meeting.Project : Ui.T("未分类", "Unassigned"))}" +
+                (mediaRemoved ? Ui.T(" · 媒体已清理", " · Media removed") : "") +
                 (meeting.CalendarLink is { } item ? $"\n{item.Title}　{string.Join("、", item.Attendees)}" : "")
             : "";
     }
@@ -60,7 +60,7 @@ sealed partial class MainWindow
                     library.Save(record);
                     if (active == null && output == null) Load();
                 }
-                if (matches.Count > 1 && active == null) status.Text = "与多个日程重合，可在「编辑」中选择。";
+                if (matches.Count > 1 && active == null) status.Text = Ui.T("与多个日程重合，可在「编辑」中选择。", "Multiple calendar events overlap. Choose one in Edit.");
             }
             catch (Exception ex) { if (!closed && active == null) status.Text = ex.Message; }
         }
@@ -73,23 +73,23 @@ sealed partial class MainWindow
         dialogOpen = true;
         try
         {
-            var text = new TextBox { Header = original.Track == null ? "笔记" : "原文", Text = original.Text,
+            var text = new TextBox { Header = original.Track == null ? Ui.T("笔记", "Note") : Ui.T("原文", "Original"), Text = original.Text,
                 AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 140 };
-            var translation = new TextBox { Header = "译文", Text = original.Translation ?? "",
+            var translation = new TextBox { Header = Ui.T("译文", "Translation"), Text = original.Translation ?? "",
                 AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 140 };
-            var name = new TextBox { Header = "发言人", PlaceholderText = "留空恢复原标签", Text = original.SpeakerName ?? "" };
-            var same = new CheckBox { Content = "同时修改本次识别流中相同编号的发言人" };
+            var name = new TextBox { Header = Ui.T("发言人", "Speaker"), PlaceholderText = Ui.T("留空恢复原标签", "Leave blank to reset"), Text = original.SpeakerName ?? "" };
+            var same = new CheckBox { Content = Ui.T("同时修改本次识别流中相同编号的发言人", "Rename this speaker number throughout this stream") };
             var panel = new StackPanel { Spacing = 10 };
             if (original.Track == "system") panel.Children.Add(name);
             if (original.SpeakerSession != null) panel.Children.Add(same);
             panel.Children.Add(text);
             if (original.Track != null) panel.Children.Add(translation);
-            panel.Children.Add(new TextBlock { Text = "检索和导出会同步更新。已有纪要和日报保持原样。", TextWrapping = TextWrapping.Wrap });
+            panel.Children.Add(new TextBlock { Text = Ui.T("检索和导出会同步更新。已有纪要和日报保持原样。", "Edits update search and exports. Existing summaries and reports stay unchanged."), TextWrapping = TextWrapping.Wrap });
             var dialog = new ContentDialog
             {
-                Title = original.Heading, XamlRoot = Content.XamlRoot,
+                Title = original.Heading, XamlRoot = Content.XamlRoot, RequestedTheme = InterfaceTheme,
                 Content = new ScrollViewer { MaxHeight = 450, Content = panel },
-                PrimaryButtonText = "保存", CloseButtonText = "取消"
+                PrimaryButtonText = Ui.T("保存", "Save"), CloseButtonText = Ui.T("取消", "Cancel")
             };
             text.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(text.Text);
             dialog.PrimaryButtonClick += async (sender, e) =>
@@ -104,7 +104,7 @@ sealed partial class MainWindow
                         Translation = string.IsNullOrWhiteSpace(translation.Text) ? null : translation.Text.Trim(),
                         SpeakerName = string.IsNullOrWhiteSpace(name.Text) ? null : name.Text.Trim()
                     };
-                    sender.PrimaryButtonText = "正在保存…";
+                    sender.PrimaryButtonText = Ui.T("正在保存…", "Saving…");
                     var changes = await library.CorrectAsync(record.Id, original, edited, same.IsChecked == true);
                     if (Selected?.Id == record.Id)
                     {
@@ -116,13 +116,13 @@ sealed partial class MainWindow
                         }
                     }
                     if (search.Text.Length > 0) _ = Search(refresh: true);
-                    status.Text = $"已更新 {changes.Count} 条记录";
+                    status.Text = Ui.T($"已更新 {changes.Count} 条记录", $"Updated entries · {changes.Count}");
                 }
                 catch (Exception ex)
                 {
                     e.Cancel = true;
-                    sender.Title = "保存失败 · " + ex.Message;
-                    sender.PrimaryButtonText = "保存";
+                    sender.Title = Ui.T("保存失败 · ", "Save failed · ") + ex.Message;
+                    sender.PrimaryButtonText = Ui.T("保存", "Save");
                 }
                 finally
                 {
@@ -143,8 +143,8 @@ sealed partial class MainWindow
         dialogOpen = true;
         try
         {
-            var name = new TextBox { Header = "标题", Text = meeting.Title };
-            var project = new TextBox { Header = "项目", Text = meeting.Project };
+            var name = new TextBox { Header = Ui.T("标题", "Title"), Text = meeting.Title };
+            var project = new TextBox { Header = Ui.T("项目", "Project"), Text = meeting.Project };
             var panel = new StackPanel { Spacing = 12 };
             panel.Children.Add(name);
             panel.Children.Add(project);
@@ -155,14 +155,14 @@ sealed partial class MainWindow
                 try { options = await OutlookCalendar.Matches(meeting); }
                 catch (Exception ex) { info.Text = ex.Message; }
                 if (closed) return;
-                if (options.Count == 0 && info.Text.Length == 0) info.Text = "没有找到重叠的日程。";
+                if (options.Count == 0 && info.Text.Length == 0) info.Text = Ui.T("没有找到重叠的日程。", "No overlapping events.");
             }
             var linked = meeting.CalendarLink;
             if (linked != null && !options.Any(c => c.Id == linked.Id)) options.Insert(0, linked);
             if (options.Count > 0)
             {
-                var picker = new ComboBox { Header = "日历关联", HorizontalAlignment = HorizontalAlignment.Stretch };
-                picker.Items.Add("不关联");
+                var picker = new ComboBox { Header = Ui.T("日历关联", "Calendar Event"), HorizontalAlignment = HorizontalAlignment.Stretch };
+                picker.Items.Add(Ui.T("不关联", "None"));
                 foreach (var item in options) picker.Items.Add(item.ToString());
                 picker.SelectedIndex = options.FindIndex(c => c.Id == linked?.Id) + 1;
                 var attendees = new TextBlock { Text = string.Join("、", linked?.Attendees ?? []), TextWrapping = TextWrapping.Wrap };
@@ -180,8 +180,8 @@ sealed partial class MainWindow
             if (info.Text.Length > 0) panel.Children.Add(info);
             var dialog = new ContentDialog
             {
-                XamlRoot = Content.XamlRoot, Title = "编辑会议", Content = new ScrollViewer { Content = panel, MaxHeight = 440 },
-                PrimaryButtonText = "保存", CloseButtonText = "取消"
+                XamlRoot = Content.XamlRoot, RequestedTheme = InterfaceTheme, Title = Ui.T("编辑会议", "Edit Meeting"), Content = new ScrollViewer { Content = panel, MaxHeight = 440 },
+                PrimaryButtonText = Ui.T("保存", "Save"), CloseButtonText = Ui.T("取消", "Cancel")
             };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary || closed || library.Get(meeting.Id) is not { } latest) return;
             library.Save(latest with

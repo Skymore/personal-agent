@@ -1,3 +1,4 @@
+using PersonalAgent.Core;
 using Windows.Media.Core;
 using Windows.Media.MediaProperties;
 using Windows.Media.Transcoding;
@@ -79,7 +80,7 @@ static class ScreenEncoder
         using (var output = await file.OpenAsync(FileAccessMode.ReadWrite))
         {
             var prepared = await transcoder.PrepareMediaStreamSourceTranscodeAsync(source, output, Profile(width, height));
-            if (!prepared.CanTranscode) throw new InvalidOperationException($"视频编码不可用 · {prepared.FailureReason}");
+            if (!prepared.CanTranscode) throw new InvalidOperationException(Ui.T($"视频编码不可用 · {prepared.FailureReason}", $"Video encoding unavailable · {prepared.FailureReason}"));
             await prepared.TranscodeAsync();
         }
         await file.RenameAsync($"screen-{ms}.mp4");

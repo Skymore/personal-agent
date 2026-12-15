@@ -4,9 +4,9 @@
 
 Swift 6 工具链，macOS 15 及以上。请在获得与会者同意后录制。
 
-在 Mac 的「设置 → 通用 → 界面」选择跟随系统、简体中文或 English，外观可选跟随系统、浅色或深色。切换界面不改变识别语言、翻译目标或已有记录。macOS 管理的权限对话框由系统选择语言。参见[界面设计提示词](docs/ui-ux.md)。
+在 Mac 的「设置 → 通用 → 界面」或 Windows 的「设置」顶部选择跟随系统、简体中文或 English，外观可选跟随系统、浅色或深色。切换界面不改变识别语言、翻译目标或已有记录。macOS 管理的权限对话框由系统选择语言。参见[界面设计提示词](docs/ui-ux.md)。
 
-On Mac, open **Settings → General → Interface** to switch between English and Simplified Chinese, or choose System, Light or Dark appearance. Speech recognition and translation have separate language settings.
+On Mac, open **Settings → General → Interface** to switch between English and Simplified Chinese, or choose System, Light or Dark appearance. On Windows, both options are at the top of **Settings**. Speech recognition and translation have separate language settings.
 
 ## Mac 本地构建
 

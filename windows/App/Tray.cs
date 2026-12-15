@@ -1,11 +1,12 @@
+using PersonalAgent.Core;
 using System.Runtime.InteropServices;
 
 namespace PersonalAgent;
 
 readonly record struct TrayState(bool Recording, bool Paused, bool Muted, bool Captions, bool Screen, bool Hidden)
 {
-    public string Status => !Recording ? "就绪" : (Paused ? "已暂停" : "录音中") +
-        (Muted ? " · 麦克风已关闭" : "") + (Screen ? " · 录屏" : "");
+    public string Status => !Recording ? Ui.T("就绪", "Ready") : (Paused ? Ui.T("已暂停", "Paused") : Ui.T("录音中", "Recording")) +
+        (Muted ? Ui.T(" · 麦克风已关闭", " · Microphone muted") : "") + (Screen ? Ui.T(" · 录屏", " · Screen recording") : "");
 }
 
 sealed class Tray(nint window, Action<char> invoke) : IDisposable
@@ -17,13 +18,15 @@ sealed class Tray(nint window, Action<char> invoke) : IDisposable
     readonly nint paused = WaveIcon(0xFFAD6713);
     bool visible;
     bool requested;
+    bool english;
     TrayState state;
 
     public bool IconsReady => idle != 0 && recording != 0 && paused != 0;
 
     public void Update(bool show, TrayState next)
     {
-        if (show == requested && state == next) return;
+        if (show == requested && state == next && english == Ui.English) return;
+        english = Ui.English;
         requested = show;
         state = next;
         Sync();
@@ -79,20 +82,20 @@ sealed class Tray(nint window, Action<char> invoke) : IDisposable
         try
         {
             AppendMenuW(menu, 1, 0, "Personal Agent · " + state.Status);
-            AppendMenuW(menu, 0, 'O', "打开记录库");
-            AppendMenuW(menu, 0, 'R', state.Recording ? "停止录音" : "开始录音");
+            AppendMenuW(menu, 0, 'O', Ui.T("打开记录库", "Open Library"));
+            AppendMenuW(menu, 0, 'R', state.Recording ? Ui.T("停止录音", "Stop Recording") : Ui.T("开始录音", "Record"));
             if (state.Recording)
             {
-                AppendMenuW(menu, 0, 'P', state.Paused ? "继续" : "暂停");
-                AppendMenuW(menu, 0, 'M', state.Muted ? "打开麦克风" : "关闭麦克风");
-                AppendMenuW(menu, 0, 'B', "标记重点");
-                AppendMenuW(menu, 0, 'N', "记笔记…");
-                AppendMenuW(menu, 0, 'L', state.Captions ? "隐藏字幕" : "显示字幕");
-                AppendMenuW(menu, state.Paused ? 1u : 0u, 'V', state.Screen ? "停止录屏" : "选择录屏范围…");
+                AppendMenuW(menu, 0, 'P', state.Paused ? Ui.T("继续", "Resume") : Ui.T("暂停", "Pause"));
+                AppendMenuW(menu, 0, 'M', state.Muted ? Ui.T("打开麦克风", "Unmute Microphone") : Ui.T("关闭麦克风", "Mute Mic"));
+                AppendMenuW(menu, 0, 'B', Ui.T("标记重点", "Bookmark"));
+                AppendMenuW(menu, 0, 'N', Ui.T("记笔记…", "Add Note…"));
+                AppendMenuW(menu, 0, 'L', state.Captions ? Ui.T("隐藏字幕", "Hide Captions") : Ui.T("显示字幕", "Show Captions"));
+                AppendMenuW(menu, state.Paused ? 1u : 0u, 'V', state.Screen ? Ui.T("停止录屏", "Stop Video") : Ui.T("选择录屏范围…", "Choose Screen or Window…"));
             }
             AppendMenuW(menu, 0x800, 0, null);
-            AppendMenuW(menu, 0, 'H', state.Hidden ? "恢复窗口" : "隐藏窗口");
-            AppendMenuW(menu, 0, 'Q', state.Recording ? "停止录音并退出" : "退出");
+            AppendMenuW(menu, 0, 'H', state.Hidden ? Ui.T("恢复窗口", "Show Windows") : Ui.T("隐藏窗口", "Hide Windows"));
+            AppendMenuW(menu, 0, 'Q', state.Recording ? Ui.T("停止录音并退出", "Stop Recording and Quit") : Ui.T("退出", "Quit"));
             GetCursorPos(out var point);
             SetForegroundWindow(window);
             uint selected = TrackPopupMenuEx(menu, 0x102, point.X, point.Y, window, 0);

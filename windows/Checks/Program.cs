@@ -829,6 +829,21 @@ if (args.Length == 3)
     Console.WriteLine("PASS C# client and native speech worker");
 }
 
+var localized = new LiveCaptions();
+var sampleCue = new Cue("translation", 0, 1, "system", "原文", "Original", "2");
+localized.Update(sampleCue);
+localized.Fail("mic", "detail");
+Ui.SetLanguage("en");
+Check(sampleCue.Label == "Speaker 2" && LibrarySection.All.Title == "All Meetings" &&
+    localized.Warning == "Microphone captions unavailable" &&
+    localized.Text("双语") == "Speaker 2　原文\nOriginal" && localized.Text("译文") == "Speaker 2　Original",
+    "English labels preserve the caption mode and both languages");
+Ui.SetLanguage("zh-Hans");
+Check(sampleCue.Label == "发言人 2" && LibrarySection.All.Title == "全部会议" && localized.Warning == "麦克风字幕异常" &&
+    localized.Text("原文") == "发言人 2　原文" && (sampleCue with { SpeakerName = "Taylor" }).Label == "Taylor",
+    "Chinese labels preserve the transcript and custom speaker names");
+Console.WriteLine("PASS Windows interface language and bilingual captions");
+
 var liveCaptions = new LiveCaptions();
 var oldCaption = new Cue("a", 1, 2, "system", "原文");
 liveCaptions.Update(oldCaption);

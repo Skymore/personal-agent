@@ -9,7 +9,7 @@ public sealed record ProjectDay(string Name, string[] Meetings, string Text);
 public sealed record DailyReport(string Day, double Created, ProjectDay[] Projects)
 {
     public static string Key(DateTime date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-    [JsonIgnore] public string Markdown => $"# {Day} 工作总结\n\n" +
+    [JsonIgnore] public string Markdown => Ui.T($"# {Day} 工作总结\n\n", $"# {Day} Daily Report\n\n") +
         string.Join("\n\n", Projects.Select(p => $"## {p.Name}\n\n{p.Text}"));
 }
 
@@ -37,7 +37,7 @@ public sealed partial class Library
     {
         var day = DailyReport.Key(date);
         var projects = new List<ProjectDay>();
-        foreach (var group in records.GroupBy(m => m.Project.Length == 0 ? "未分类" : m.Project).OrderBy(g => g.Key))
+        foreach (var group in records.GroupBy(m => m.Project.Length == 0 ? Ui.T("未分类", "Unassigned") : m.Project).OrderBy(g => g.Key))
         {
             cancellation.ThrowIfCancellationRequested();
             var sources = group.Select(m =>

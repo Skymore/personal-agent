@@ -1,3 +1,4 @@
+using PersonalAgent.Core;
 using System.Runtime.InteropServices;
 
 namespace PersonalAgent;
@@ -39,7 +40,7 @@ sealed class ServiceKey(string name)
         if (!CredRead(Target, Generic, 0, out var buffer))
         {
             if (Marshal.GetLastWin32Error() == NotFound) return "";
-            throw new InvalidOperationException($"无法从 Windows 凭据管理器读取 {name} 密钥。");
+            throw new InvalidOperationException(Ui.T($"无法从 Windows 凭据管理器读取 {name} 密钥。", $"Can’t read the {name} key from Windows Credential Manager."));
         }
         try
         {
@@ -58,7 +59,7 @@ sealed class ServiceKey(string name)
         };
         try
         {
-            if (!CredWrite(ref item, 0)) throw new InvalidOperationException($"无法将 {name} 密钥保存到 Windows 凭据管理器。");
+            if (!CredWrite(ref item, 0)) throw new InvalidOperationException(Ui.T($"无法将 {name} 密钥保存到 Windows 凭据管理器。", $"Can’t save the {name} key to Windows Credential Manager."));
         }
         finally { Marshal.ZeroFreeCoTaskMemUnicode(item.Blob); }
     }
@@ -66,6 +67,6 @@ sealed class ServiceKey(string name)
     public void Remove()
     {
         if (!CredDelete(Target, Generic, 0) && Marshal.GetLastWin32Error() != NotFound)
-            throw new InvalidOperationException($"无法删除 Windows 凭据管理器中的 {name} 密钥。");
+            throw new InvalidOperationException(Ui.T($"无法删除 Windows 凭据管理器中的 {name} 密钥。", $"Can’t remove the {name} key from Windows Credential Manager."));
     }
 }

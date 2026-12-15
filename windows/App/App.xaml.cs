@@ -14,7 +14,9 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        window = new MainWindow();
+        var preferences = Preferences.Load();
+        Ui.SetLanguage(preferences.InterfaceLanguage);
+        window = new MainWindow(preferences);
         window.Activate();
     }
 }
@@ -31,17 +33,18 @@ sealed partial class MainWindow : Window
     int searchVersion;
     string displayedQuery = "";
     LiveCaptions liveCaptions = new();
-    readonly TextBox search = new() { PlaceholderText = "搜索会议或逐字稿" };
-    readonly TextBox note = new() { PlaceholderText = "写下笔记并按回车" };
-    readonly TextBlock status = new() { Text = "就绪 · 录制前请先征得与会者同意", TextWrapping = TextWrapping.Wrap };
+    readonly TextBox search = new();
+    readonly TextBox note = new();
+    static string ReadyText => Ui.T("就绪 · 录制前请先征得与会者同意", "Ready · Ask everyone for permission before recording");
+    readonly TextBlock status = new() { Text = ReadyText, TextWrapping = TextWrapping.Wrap };
     readonly TextBlock preview = new() { TextWrapping = TextWrapping.Wrap, FontSize = 18 };
-    readonly TextBlock title = new() { Text = "个人会议助手", FontSize = 25, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
-    readonly Button record = new() { Content = "开始录音" };
-    readonly Button pause = new() { Content = "暂停" };
-    readonly Button mute = new() { Content = "关闭麦克风" };
-    readonly Button reconnect = new() { Content = "重连字幕", Visibility = Visibility.Collapsed };
-    readonly Button mark = new() { Content = "标记重点" };
-    readonly Button play = new() { Content = "回放" };
+    readonly TextBlock title = new() { Text = Ui.T("个人会议助手", "Personal Agent"), FontSize = 25, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+    readonly Button record = new();
+    readonly Button pause = new();
+    readonly Button mute = new();
+    readonly Button reconnect = new() { Visibility = Visibility.Collapsed };
+    readonly Button mark = new();
+    readonly Button play = new();
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     Capture? capture;
     LocalSpeech? speech;
@@ -50,13 +53,13 @@ sealed partial class MainWindow : Window
     bool quitting;
     Meeting? Selected => meetings.SelectedItem as Meeting;
 
-    public MainWindow()
+    public MainWindow(Preferences preferences)
     {
+        this.preferences = preferences;
         Title = "Personal Agent";
         desktop = new Desktop(WinRT.Interop.WindowNative.GetWindowHandle(this),
             key => DispatcherQueue.TryEnqueue(() => Shortcut(key)));
-        ApplyDesktop();
-        if (desktop.MissingKeys.Length > 0) status.Text = "快捷键已被占用：" + desktop.MissingKeys;
+        if (desktop.MissingKeys.Length > 0) status.Text = Ui.T("快捷键已被占用：", "Shortcuts already in use — ") + desktop.MissingKeys;
         var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id,
             Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
         AppWindow.Resize(new SizeInt32(Math.Min((int)(1240 * desktop.Scale), area.Width),
@@ -69,7 +72,21 @@ sealed partial class MainWindow : Window
         for (var i = 0; i < 6; i++) detail.RowDefinitions.Add(new RowDefinition
             { Height = i == 4 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
         var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        var settings = new Button { Content = "设置" };
+        var settings = new Button();
+        interfaceChanged += () =>
+        {
+            settings.Content = Ui.T("设置", "Settings");
+            search.PlaceholderText = Ui.T("搜索会议或逐字稿", "Search meetings or transcripts");
+            note.PlaceholderText = Ui.T("写下笔记并按回车", "Write a note and press Enter");
+            reconnect.Content = Ui.T("重连字幕", "Reconnect");
+            mark.Content = Ui.T("标记重点", "Bookmark");
+            export.Content = exporting ? Ui.T("取消导出", "Cancel Export") : Ui.T("导出", "Export");
+            backToLive.Content = Ui.T("返回当前录音", "Return to Recording");
+            edit.Content = Ui.T("编辑", "Edit");
+            recall.Content = Ui.T("跨会议问答", "Ask Meetings");
+            daily.Content = Ui.T("每日总结", "Daily Report");
+            discard.Text = Ui.T("删除会议…", "Delete Meeting…");
+        };
         settings.Click += async (_, _) => await Settings();
         minutes.Click += async (_, _) => await ShowMinutes();
         export.Click += async (_, _) => await ExportMeeting();
@@ -96,12 +113,17 @@ sealed partial class MainWindow : Window
         }
         Grid.SetColumn(detail, 1);
         root.Children.Add(detail);
+        root.Style = (Style)Application.Current.Resources["LibrarySurface"];
+        root.RequestedTheme = InterfaceTheme;
+        root.ActualThemeChanged += (_, _) => { if (Content != null && !closed) ApplyDesktop(); };
+        interfaceChanged.Invoke();
         Content = root;
+        ApplyDesktop();
         record.Click += async (_, _) => await Toggle();
         pause.Click += (_, _) => Shortcut('P');
         screen.Click += async (_, _) => await ToggleScreen();
         mute.Click += (_, _) => Shortcut('M');
-        mark.Click += (_, _) => AddNote("重点");
+        mark.Click += (_, _) => AddNote(Ui.T("重点", "Bookmark"));
         note.KeyDown += (_, e) =>
         {
             if (e.Key == Windows.System.VirtualKey.Enter && note.Text.Trim().Length > 0)
@@ -205,10 +227,10 @@ sealed partial class MainWindow : Window
         backToLive.Visibility = running && active?.Id != Selected?.Id ? Visibility.Visible : Visibility.Collapsed;
         record.IsEnabled = !stopping && !quitting;
         daily.IsEnabled = recall.IsEnabled = !running && !stopping && draining.Count == 0;
-        record.Content = running ? "停止" : "开始录音";
+        record.Content = running ? Ui.T("停止", "Stop") : Ui.T("开始录音", "Record");
         pause.IsEnabled = mute.IsEnabled = mark.IsEnabled = note.IsEnabled = running && !stopping;
-        pause.Content = capture?.Paused == true ? "继续" : "暂停";
-        mute.Content = capture?.Muted == true ? "开启麦克风" : "关闭麦克风";
+        pause.Content = capture?.Paused == true ? Ui.T("继续", "Resume") : Ui.T("暂停", "Pause");
+        mute.Content = capture?.Muted == true ? Ui.T("开启麦克风", "Unmute Mic") : Ui.T("关闭麦克风", "Mute Mic");
         pause.Visibility = mute.Visibility = mark.Visibility = note.Visibility =
             running ? Visibility.Visible : Visibility.Collapsed;
         minutes.Visibility = running ? Visibility.Collapsed : Visibility.Visible;
@@ -218,7 +240,7 @@ sealed partial class MainWindow : Window
         bool ready = reading == null && Selected != null && Selected.Id != active?.Id && pruning != Selected.Id &&
             !draining.Contains(Selected.Id) && repairing != Selected.Id;
         bool generating = ready && summarizing.ContainsKey(Selected!.Id);
-        minutes.Content = generating ? "停止生成" : "纪要";
+        minutes.Content = generating ? Ui.T("停止生成", "Stop Summary") : Ui.T("纪要", "Summary");
         minutes.IsEnabled = ready;
         bool translating = ready && translations.ContainsKey(Selected!.Id);
         export.IsEnabled = cancelExport != null ? !cancelExport.IsCancellationRequested :
@@ -226,14 +248,14 @@ sealed partial class MainWindow : Window
         repair.Visibility = !running && Selected != null && ((HasMedia && media.Audio) || translating || repairing != null)
             ? Visibility.Visible : Visibility.Collapsed;
         discard.IsEnabled = !running && !stopping && ready && !generating && !exporting && !translating;
-        repair.Content = repairing != null ? "停止补全" : translating ? "停止翻译" : "本地补全字幕";
+        repair.Content = repairing != null ? Ui.T("停止补全", "Stop Repair") : translating ? Ui.T("停止翻译", "Stop Translating") : Ui.T("本地补全字幕", "Fill Captions Locally");
         repair.IsEnabled = repairing != null || translating || (ready && !generating && !exporting);
         trackPicker.Visibility = media.AudioTracks == 2 ? Visibility.Visible : Visibility.Collapsed;
         transport.Visibility = !running && HasMedia ? Visibility.Visible : Visibility.Collapsed;
         follow.Visibility = Selected != null && (running || HasMedia) ? Visibility.Visible : Visibility.Collapsed;
-        follow.Content = running ? "跟随实时" : "跟随播放";
+        follow.Content = running ? Ui.T("跟随实时", "Follow Live") : Ui.T("跟随播放", "Follow Playback");
         if (capture != null)
-            status.Text = (capture.Paused ? "已暂停 · " : "正在录音 · ") + TimeSpan.FromSeconds(capture.Seconds).ToString(@"hh\:mm\:ss");
+            status.Text = (capture.Paused ? Ui.T("已暂停 · ", "Paused · ") : Ui.T("正在录音 · ", "Recording · ")) + TimeSpan.FromSeconds(capture.Seconds).ToString(@"hh\:mm\:ss");
         RefreshScreen();
     }
 
@@ -260,7 +282,7 @@ sealed partial class MainWindow : Window
                         if (closed || stopping || active?.Id != meeting.Id || capture == null) return;
                         await Toggle();
                         // Saving the last captions replaces the status line.
-                        if (!closed) preview.Text = "录音已中断 · " + error;
+                        if (!closed) preview.Text = Ui.T("录音已中断 · ", "Recording interrupted · ") + error;
                     }), micStream, systemStream, preferences.Microphone);
                 capture.Start();
                 OpenMeeting(meeting.Id);
@@ -295,7 +317,7 @@ sealed partial class MainWindow : Window
         meterClock.Stop();
         Refresh();
         var finishVideo = CloseScreen(false);
-        status.Text = "保存中…";
+        status.Text = Ui.T("保存中…", "Saving…");
         var finished = active;
         try
         {
@@ -313,7 +335,7 @@ sealed partial class MainWindow : Window
         stopping = false;
         preview.Text = "";
         OpenMeeting(finished.Id);
-        if (finished.Finished) status.Text = "录音已保存，正在写入剩余字幕…";
+        if (finished.Finished) status.Text = Ui.T("录音已保存，正在写入剩余字幕…", "Audio saved. Saving final captions…");
         Refresh();
         _ = CompleteRecording(finished, cloud, pending);
     }
@@ -332,7 +354,7 @@ sealed partial class MainWindow : Window
         }
         Refresh();
         if (!finished.Finished) return;
-        if (active == null && Selected?.Id == finished.Id) status.Text = error ?? "已保存";
+        if (active == null && Selected?.Id == finished.Id) status.Text = error ?? Ui.T("已保存", "Saved");
         _ = EnforceMediaLimit();
         await AfterRecording(finished, service);
     }

@@ -7,7 +7,7 @@ namespace PersonalAgent;
 
 sealed partial class MainWindow
 {
-    readonly Button daily = new() { Content = "每日总结", HorizontalAlignment = HorizontalAlignment.Stretch };
+    readonly Button daily = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
 
     async Task ReportsWindow()
     {
@@ -17,21 +17,21 @@ sealed partial class MainWindow
         var token = stop.Token;
         try
         {
-            var picker = new CalendarDatePicker { Date = DateTimeOffset.Now, PlaceholderText = "选择日期" };
+            var picker = new CalendarDatePicker { Date = DateTimeOffset.Now, PlaceholderText = Ui.T("选择日期", "Choose Date") };
             var generate = new Button();
-            var copy = new Button { Content = "复制 Markdown" };
+            var copy = new Button { Content = Ui.T("复制 Markdown", "Copy Markdown") };
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
             buttons.Children.Add(generate);
             buttons.Children.Add(copy);
             var message = new TextBlock { TextWrapping = TextWrapping.Wrap };
             var disclosure = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.75,
-                Text = $"生成时会将当天的会议标题、项目和纪要发送给 {preferences.Cloud.ProviderName}。没有纪要时发送逐字稿和笔记。按项目分别请求，按量计费。" };
+                Text = Ui.T($"生成时会将当天的会议标题、项目和纪要发送给 {preferences.Cloud.ProviderName}。没有纪要时发送逐字稿和笔记。按项目分别请求，按量计费。", $"{preferences.Cloud.ProviderName} receives meeting titles, projects and summaries for this day. Transcripts and notes are sent when summaries are missing. One request per project. Usage charges apply.") };
             var content = new StackPanel { Spacing = 12 };
             var body = new StackPanel { Spacing = 12 };
             foreach (var control in new UIElement[] { picker, buttons, disclosure, message, content }) body.Children.Add(control);
             var dialog = new ContentDialog
             {
-                XamlRoot = Content.XamlRoot, Title = "每日总结", CloseButtonText = "完成",
+                XamlRoot = Content.XamlRoot, RequestedTheme = InterfaceTheme, Title = Ui.T("每日总结", "Daily Report"), CloseButtonText = Ui.T("完成", "Done"),
                 Content = new ScrollViewer { Content = body, MaxHeight = 520 }
             };
             DailyReport? report = null;
@@ -50,10 +50,10 @@ sealed partial class MainWindow
                 var date = picker.Date?.Date ?? DateTime.Today;
                 sources = library.DailySources(date);
                 report = library.Report(date);
-                generate.Content = report == null ? "生成工作总结" : "重新生成";
+                generate.Content = report == null ? Ui.T("生成工作总结", "Generate Report") : Ui.T("重新生成", "Regenerate");
                 generate.IsEnabled = sources.Count > 0;
                 copy.IsEnabled = report != null;
-                message.Text = sources.Count == 0 ? "所选日期没有可总结的记录。" : $"当天共 {sources.Count} 场有文字记录的会议";
+                message.Text = sources.Count == 0 ? Ui.T("所选日期没有可总结的记录。", "No meetings to summarize for this date.") : Ui.T($"当天共 {sources.Count} 场有文字记录的会议", $"Meetings with text · {sources.Count}");
                 if (report == null)
                 {
                     foreach (var record in sources) Source(record);
@@ -82,7 +82,7 @@ sealed partial class MainWindow
                 var service = CreateCloud();
                 var root = library.Root;
                 generate.IsEnabled = picker.IsEnabled = false;
-                message.Text = "正在按项目整理…";
+                message.Text = Ui.T("正在按项目整理…", "Organizing by project…");
                 try
                 {
                     var result = await Task.Run(async () =>

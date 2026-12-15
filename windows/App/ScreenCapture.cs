@@ -1,3 +1,4 @@
+using PersonalAgent.Core;
 using System.Runtime.InteropServices;
 using Windows.Graphics.Capture;
 using Windows.Graphics.DirectX;
@@ -82,7 +83,7 @@ static class ScreenCapture
                     if (frame.ContentSize.Width != size.Width || frame.ContentSize.Height != size.Height)
                     {
                         frame.Dispose();
-                        error = "所选窗口大小已改变，请重新选择录屏范围。";
+                        error = Ui.T("所选窗口大小已改变，请重新选择录屏范围。", "The selected window changed size. Select the recording area again.");
                     }
                     else
                     {
@@ -97,7 +98,7 @@ static class ScreenCapture
 
         void Closed(GraphicsCaptureItem sender, object args)
         {
-            lock (gate) error = "录屏目标已关闭。";
+            lock (gate) error = Ui.T("录屏目标已关闭。", "The screen recording source closed.");
             first.TrySetResult();
         }
 
