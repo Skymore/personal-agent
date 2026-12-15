@@ -5,6 +5,7 @@ import os
 func syntheticCloudWorker() {
     let args = Array(CommandLine.arguments.dropFirst())
     let data = FileHandle.standardInput.readDataToEndOfFile()
+    if args.first == "-region", let code = Int32(args[3]) { exit(code) }
     if args.last == "openai" {
         precondition(args == ["-model", "mock-openai", "openai"])
         let input = try! JSONDecoder().decode([String: String].self, from: data)
@@ -81,6 +82,25 @@ func cloudPipelineChecks() async throws {
         precondition(pair.0 == "模拟结果" && pair.1 == "模拟结果")
     }
     print("PASS offline AWS worker pipes, PCM, gaps, resume, partial IDs and Converse")
+    for (profile, modelError, speechError) in [("5", CloudError.awsAuth, CloudError.awsAuth),
+                                               ("6", .bedrockLimit, .speechLimit),
+                                               ("7", .bedrockTimeout, .speechTimeout)] {
+        var rejected = options
+        rejected.profile = profile
+        do {
+            _ = try await rejected.converse("会议内容")
+            preconditionFailure("ignored AWS failure")
+        } catch { precondition(error.localizedDescription == modelError.localizedDescription) }
+        let failures = OSAllocatedUnfairLock(initialState: [String]())
+        let track = SpeechStream(.system, config: rejected) { result, _ in
+            if case .failure(let error) = result { failures.withLock { $0.append(error.localizedDescription) } }
+        }
+        track.append(pcm, at: 0)
+        track.close()
+        await track.drain()
+        precondition(failures.withLock { $0 } == [speechError.localizedDescription])
+    }
+    print("PASS AWS authentication, service limits and timeouts on speech and text pipes")
     var alternate = options
     alternate.provider = .openAI
     alternate.openAIModel = "mock-openai"

@@ -68,8 +68,9 @@ struct CloudOptions {
             case 0: break
             case 3: throw CloudError.truncated
             case 4: throw CloudError.noAnswer
-            case 5: throw CloudError.openAIAuth
-            case 6: throw CloudError.openAILimit
+            case 5: throw provider == .openAI ? CloudError.openAIAuth : CloudError.awsAuth
+            case 6: throw provider == .openAI ? CloudError.openAILimit : CloudError.bedrockLimit
+            case 7: throw CloudError.bedrockTimeout
             default: throw provider == .openAI ? CloudError.openAI : CloudError.bedrock
             }
             return String(decoding: response, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -81,11 +82,17 @@ struct CloudOptions {
 
 enum CloudError: LocalizedError {
     case speech, bedrock, model(TextProvider), backlog, truncated, noAnswer
+    case awsAuth, bedrockLimit, bedrockTimeout, speechLimit, speechTimeout
     case missingKey, keychain, openAI, openAIAuth, openAILimit
     var errorDescription: String? {
         switch self {
         case .backlog: return "云端识别积压，已停止发送此音轨。录音继续保存，可在会后用本地模型补全。"
         case .speech: return "Amazon Transcribe 连接失败，请检查 AWS 配置。已采集的录音仍保存在本机。"
+        case .awsAuth: return "AWS 拒绝访问，请检查所选配置的凭证是否过期，以及服务权限。"
+        case .bedrockLimit: return "已达到 Amazon Bedrock 用量或请求速率限制。"
+        case .bedrockTimeout: return "Amazon Bedrock 请求超时，请检查网络。"
+        case .speechLimit: return "已达到 Amazon Transcribe 并发或用量限制。录音继续保存，可在会后用本地模型补全。"
+        case .speechTimeout: return "Amazon Transcribe 连接超时。录音继续保存，可在会后用本地模型补全。"
         case .bedrock: return "Bedrock 请求失败，请检查 AWS 配置及模型权限。"
         case .truncated: return "已达到模型的上下文或输出上限。本次结果未保存，请选择支持更长内容的模型。"
         case .noAnswer: return "模型未返回可用的完整文字。本次结果未保存。"
@@ -146,7 +153,9 @@ final class SpeechStream {
                 try samples.withUnsafeBytes { try handle?.write(contentsOf: Data($0)) }
             } catch {
                 failed = true
-                deliver(.failure(CloudError.speech), true)
+                // A broken pipe has a reader that will report the worker's specific error.
+                if let handle { try? handle.close() }
+                else { deliver(.failure(CloudError.speech), true) }
             }
         }
     }
@@ -182,8 +191,14 @@ final class SpeechStream {
                     if row.final { index += 1 }
                 }
                 var statuses = exits.makeAsyncIterator()
-                if await statuses.next() != 0 { throw CloudError.speech }
-            } catch { deliver(.failure(CloudError.speech), true) }
+                switch await statuses.next() {
+                case 0: break
+                case 5: throw CloudError.awsAuth
+                case 6: throw CloudError.speechLimit
+                case 7: throw CloudError.speechTimeout
+                default: throw CloudError.speech
+                }
+            } catch { deliver(.failure(error as? CloudError ?? .speech), true) }
         }
     }
 

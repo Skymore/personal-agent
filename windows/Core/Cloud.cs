@@ -25,6 +25,7 @@ public sealed record CloudSettings
 public sealed class Cloud(string executable, CloudSettings settings, Func<string>? readOpenAIKey = null)
 {
     public CloudSettings Settings => settings;
+    const string AwsAuth = "AWS 拒绝访问，请检查所选配置的凭证是否过期，以及服务权限。";
 
     Process Start(params string[] args)
     {
@@ -79,6 +80,9 @@ public sealed class Cloud(string executable, CloudSettings settings, Func<string
             0 => text,
             3 => throw new InvalidOperationException("已达到模型的上下文或输出上限。本次结果未保存，请选择支持更长内容的模型。"),
             4 => throw new InvalidOperationException("模型未返回可用的完整文字。本次结果未保存。"),
+            5 when !settings.UseOpenAI => throw new InvalidOperationException(AwsAuth),
+            6 when !settings.UseOpenAI => throw new InvalidOperationException("已达到 Amazon Bedrock 用量或请求速率限制。"),
+            7 => throw new InvalidOperationException("Amazon Bedrock 请求超时，请检查网络。"),
             5 => throw new InvalidOperationException("OpenAI 拒绝访问，请检查 API 密钥和模型权限。"),
             6 => throw new InvalidOperationException("已达到 OpenAI 用量或请求速率限制。"),
             _ when settings.UseOpenAI => throw new InvalidOperationException("OpenAI 请求失败，请检查模型 ID 和网络。"),
@@ -138,19 +142,36 @@ public sealed class Cloud(string executable, CloudSettings settings, Func<string
                 if (preview != null) deliver(preview with { Text = "" }, true);
             }
         }
+        // A rejected connection can exit before the source provides another audio buffer.
+        using var exited = new CancellationTokenSource();
+        async Task WatchExit()
+        {
+            await child.WaitForExitAsync();
+            exited.Cancel();
+        }
         var read = Receive();
+        var watch = WatchExit();
+        IOException? pipeError = null;
         try
         {
-            await foreach (var samples in audio.ReadAllAsync())
+            await foreach (var samples in audio.ReadAllAsync(exited.Token))
                 await child.StandardInput.BaseStream.WriteAsync(MemoryMarshal.AsBytes(samples.AsSpan()).ToArray());
         }
+        catch (OperationCanceledException) when (exited.IsCancellationRequested) { }
+        catch (IOException ex) { pipeError = ex; }
         finally
         {
             child.StandardInput.Close();
-            await read;
-            await child.WaitForExitAsync();
+            await Task.WhenAll(read, watch);
         }
-        if (child.ExitCode != 0) throw new IOException("Amazon Transcribe 连接中断。");
+        if (child.ExitCode != 0) throw new IOException(child.ExitCode switch
+        {
+            5 => AwsAuth,
+            6 => "已达到 Amazon Transcribe 并发或用量限制。",
+            7 => "Amazon Transcribe 连接超时，请检查网络。",
+            _ => "Amazon Transcribe 连接中断。"
+        });
+        if (pipeError != null) throw pipeError;
     }
 }
 

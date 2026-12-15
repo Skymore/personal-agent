@@ -25,6 +25,11 @@ if (args.Length > 0 && args[0] == "-model")
 if (args.Length > 0 && args[0] == "-region")
 {
     Console.InputEncoding = Console.OutputEncoding = new System.Text.UTF8Encoding(false);
+    if (int.TryParse(args[3], out var code))
+    {
+        if (args.Last() == "converse") await Console.In.ReadToEndAsync();
+        Environment.Exit(code);
+    }
     Check(args[1] == "us-west-2" && args[2] == "-profile" && args[3] == "test profile", "cloud options");
     if (args.Last() == "transcribe")
     {
@@ -587,6 +592,24 @@ Console.WriteLine("PASS ordered and cancellable dual-track translation queue");
 
 var cloud = new Cloud(Environment.ProcessPath!, new CloudSettings { Profile = "test profile", Model = "test-model" });
 Check(!cloud.Settings.UseOpenAI && cloud.Settings.ProviderName == "Amazon Bedrock", "AWS remains default");
+foreach (var (profile, modelError, speechError) in new[] {
+    ("5", "AWS 拒绝访问", "AWS 拒绝访问"),
+    ("6", "Bedrock 用量", "Transcribe 并发"),
+    ("7", "Bedrock 请求超时", "Transcribe 连接超时")
+})
+{
+    var rejected = new Cloud(Environment.ProcessPath!, cloud.Settings with { Profile = profile });
+    try { await rejected.Converse("会议内容"); throw new Exception("ignored AWS error"); }
+    catch (InvalidOperationException ex) { Check(ex.Message.Contains(modelError), "AWS text errors"); }
+    var reported = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var track = new StreamingTrack(rejected, "system", (_, _) => throw new Exception("unexpected cue"),
+        message => reported.SetResult(message));
+    track.Append(new short[800], 0);
+    // No more audio or stop command should be required to observe a rejected connection.
+    Check((await reported.Task.WaitAsync(TimeSpan.FromSeconds(5))).Contains(speechError), "AWS speech errors");
+    await track.Finish();
+}
+Console.WriteLine("PASS AWS authentication, service limits and timeouts on speech and text pipes");
 var alternate = cloud.Settings with { UseOpenAI = true, OpenAIModel = "mock-openai" };
 var openAI = new Cloud(Environment.ProcessPath!, alternate, () => "synthetic-token");
 Check(await openAI.Converse("项目 A\n会议原文") == "模拟回复", "OpenAI text reply");

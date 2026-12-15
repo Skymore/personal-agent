@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -20,6 +19,7 @@ import (
 	br "github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 	"github.com/aws/aws-sdk-go-v2/service/transcribestreaming"
 	tr "github.com/aws/aws-sdk-go-v2/service/transcribestreaming/types"
+	"github.com/aws/smithy-go"
 )
 
 type Caption struct {
@@ -132,50 +132,67 @@ func transcriptionInput(language string, speakers bool) *transcribestreaming.Sta
 	return in
 }
 
-func transcribe(ctx context.Context, cfg aws.Config, language string, speakers bool) error {
-	in := transcriptionInput(language, speakers)
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+func transcribe(ctx context.Context, cfg aws.Config, in *transcribestreaming.StartStreamTranscriptionInput, input io.Reader, output io.Writer, timeout time.Duration) error {
+	// Bound individual network operations, not the duration of the meeting.
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	expire := func() { cancel(context.DeadlineExceeded) }
+	startup := time.AfterFunc(timeout, expire)
 	out, err := transcribestreaming.NewFromConfig(cfg).StartStreamTranscription(ctx, in)
+	startup.Stop()
 	if err != nil {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
 		return err
 	}
 	stream := out.GetStream()
 	defer stream.Close()
 	go func() {
-		err := sendAudio(os.Stdin, func(data []byte) error {
-			return stream.Send(ctx, &tr.AudioStreamMemberAudioEvent{Value: tr.AudioEvent{AudioChunk: data}})
+		err := sendAudio(input, func(data []byte) error {
+			sendCtx, stop := context.WithTimeout(ctx, timeout)
+			defer stop()
+			return stream.Send(sendCtx, &tr.AudioStreamMemberAudioEvent{Value: tr.AudioEvent{AudioChunk: data}})
 		})
 		if err != nil {
-			cancel()
+			cancel(err)
 			return
 		}
-		time.AfterFunc(15*time.Second, cancel)
+		timer := time.AfterFunc(timeout, expire)
+		<-ctx.Done()
+		timer.Stop()
 	}()
-	enc := json.NewEncoder(os.Stdout)
-	for event := range stream.Events() {
-		result, ok := event.(*tr.TranscriptResultStreamMemberTranscriptEvent)
-		if !ok || result.Value.Transcript == nil {
-			continue
-		}
-		for _, r := range result.Value.Transcript.Results {
-			for _, c := range captions(r) {
-				if err := enc.Encode(c); err != nil {
-					return err
+	enc := json.NewEncoder(output)
+	for {
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case event, open := <-stream.Events():
+			if !open {
+				if ctx.Err() != nil {
+					return context.Cause(ctx)
+				}
+				return stream.Err()
+			}
+			result, ok := event.(*tr.TranscriptResultStreamMemberTranscriptEvent)
+			if !ok || result.Value.Transcript == nil {
+				continue
+			}
+			for _, r := range result.Value.Transcript.Results {
+				for _, c := range captions(r) {
+					if err := enc.Encode(c); err != nil {
+						return err
+					}
 				}
 			}
 		}
 	}
-	if err := stream.Err(); err != nil {
-		return err
-	}
-	return ctx.Err()
 }
 
-func converse(ctx context.Context, cfg aws.Config, model string) error {
+func converse(ctx context.Context, cfg aws.Config, model string, input io.Reader, dest io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	text, err := io.ReadAll(os.Stdin)
+	text, err := io.ReadAll(input)
 	if err != nil {
 		return err
 	}
@@ -192,7 +209,7 @@ func converse(ctx context.Context, cfg aws.Config, model string) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.WriteString(os.Stdout, response)
+	_, err = io.WriteString(dest, response)
 	return err
 }
 
@@ -245,27 +262,51 @@ func run() error {
 	}
 	switch flag.Arg(0) {
 	case "transcribe":
-		return transcribe(ctx, cfg, *language, *speakers)
+		return transcribe(ctx, cfg, transcriptionInput(*language, *speakers), os.Stdin, os.Stdout, 15*time.Second)
 	case "converse":
-		return converse(ctx, cfg, *model)
+		return converse(ctx, cfg, *model, os.Stdin, os.Stdout)
 	}
 	return errors.New("expected transcribe, converse or openai")
 }
 
-func main() {
-	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		switch err {
-		case errTruncated:
-			os.Exit(3)
-		case errNoAnswer:
-			os.Exit(4)
-		case errOpenAIAuth:
-			os.Exit(5)
-		case errOpenAILimit:
-			os.Exit(6)
-		default:
-			os.Exit(1)
+// Only return a category to the app. Provider error messages can include input text.
+func exitCode(err error) int {
+	switch err {
+	case nil:
+		return 0
+	case errTruncated:
+		return 3
+	case errNoAnswer:
+		return 4
+	case errOpenAIAuth:
+		return 5
+	case errOpenAILimit:
+		return 6
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return 7
+	}
+	var api smithy.APIError
+	if errors.As(err, &api) {
+		switch api.ErrorCode() {
+		case "AccessDeniedException", "ExpiredTokenException", "ExpiredToken", "UnrecognizedClientException", "InvalidSignatureException":
+			return 5
+		case "ThrottlingException", "ServiceQuotaExceededException", "LimitExceededException":
+			return 6
 		}
 	}
+	var response interface{ HTTPStatusCode() int }
+	if errors.As(err, &response) {
+		switch response.HTTPStatusCode() {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return 5
+		case http.StatusTooManyRequests:
+			return 6
+		}
+	}
+	return 1
+}
+
+func main() {
+	os.Exit(exitCode(run()))
 }
