@@ -378,7 +378,12 @@ struct LibraryView: View {
             if store.liveID != nil { controls }
             if let meeting = store.current {
                 header(meeting)
-                if store.hasVideo { VideoPlayer(player: store.player).frame(minHeight: 140, maxHeight: 260) }
+                if store.hasVideo {
+                    VideoPlayer(player: store.player).frame(minHeight: 140, maxHeight: 260)
+                } else if let media = store.media, !media.clips.isEmpty, let first = media.videos.first,
+                          meeting.mediaRemovedAt == nil && meeting.id != store.pruning {
+                    VideoPoster(part: first) { store.play(at: first.time) }.id(first.url)
+                }
                 Divider()
                 if store.readingTranscript {
                     ProgressView("正在读取逐字稿…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -409,14 +414,14 @@ struct LibraryView: View {
                 Menu {
                     Button("在 Finder 中打开") { store.reveal() }
                     if meeting.id != store.liveID {
-                        if meeting.mediaRemovedAt == nil {
+                        if store.media?.clips.isEmpty == false && meeting.mediaRemovedAt == nil {
                             Button("用本地 Whisper 补全缺失字幕") { store.fillCaptions(meeting.id) }
                                 .disabled(store.liveID != nil || store.busy || store.repairing != nil ||
                                           store.finalizing.contains(meeting.id) || store.pruning == meeting.id)
                         }
                         Button("用 Bedrock 生成纪要并发送逐字稿与笔记") { store.summarize(meeting.id) }
                             .disabled(meeting.cues.isEmpty || store.summaryTasks[meeting.id] != nil || store.repairing == meeting.id || store.finalizing.contains(meeting.id))
-                        ForEach(exportFormats(meeting), id: \.self) { ext in
+                        ForEach(store.media?.formats ?? PlaybackFiles.textFormats, id: \.self) { ext in
                             Button("导出 " + ext.uppercased()) { store.export(ext) }
                                 .disabled(store.exporting != nil || store.pruning == meeting.id ||
                                           (["md", "srt", "vtt"].contains(ext) && (store.readingTranscript || store.finalizing.contains(meeting.id)
@@ -458,6 +463,9 @@ struct LibraryView: View {
             if meeting.mediaRemovedAt != nil || meeting.id == store.pruning {
                 Label("已按存储设置清理媒体，文字记录仍可使用。", systemImage: "doc.text")
                     .font(.callout).foregroundStyle(.secondary)
+            } else if meeting.id != store.liveID && store.media?.clips.isEmpty == true {
+                Label("未找到可播放的音频，仍可查看和导出文字。", systemImage: "doc.text")
+                    .font(.callout).foregroundStyle(.secondary)
             } else if meeting.id != store.liveID {
                 HStack {
                     Button { store.play() } label: {
@@ -469,11 +477,6 @@ struct LibraryView: View {
                 }
             }
         }.padding(22)
-    }
-
-    private func exportFormats(_ meeting: Meeting) -> [String] {
-        let text = ["md", "srt", "vtt"]
-        return meeting.mediaRemovedAt == nil ? text + ["m4a", "mp3", "mp4"] : text
     }
 
     var controls: some View {
@@ -702,6 +705,34 @@ final class Lifecycle: NSObject, NSApplicationDelegate {
     }
 }
 
+private struct VideoPoster: View {
+    let part: VideoPart
+    let play: () -> Void
+    @State private var frame: CGImage?
+
+    var body: some View {
+        Button(action: play) {
+            ZStack {
+                Color.black
+                if let frame {
+                    Image(decorative: frame, scale: 1).resizable().scaledToFit()
+                }
+                Label("从录屏开始播放 · " + clock(part.time), systemImage: "play.fill")
+                    .monospacedDigit().foregroundStyle(.white)
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .background(.black.opacity(0.72), in: Capsule())
+            }
+            .frame(minHeight: 140, maxHeight: 230)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .task {
+            let preview = try? await part.poster()
+            if !Task.isCancelled { frame = preview }
+        }
+    }
+}
+
 struct SeekBar: View {
     @ObservedObject var store: Store
     let duration: Double
@@ -712,7 +743,7 @@ struct SeekBar: View {
         Slider(value: Binding(get: { target ?? min(duration, store.position) }, set: { target = $0 }),
                in: 0...max(0.01, duration), onEditingChanged: { editing in
             if !editing, let value = target {
-                store.play(at: value)
+                store.scrub(to: value)
                 target = nil
             }
         })

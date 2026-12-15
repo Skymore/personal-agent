@@ -14,6 +14,7 @@ final class Store: ObservableObject {
                 meetings[index].cues = []
             }
             loadTranscript(selected)
+            loadMedia(selected)
         }
     }
     @Published private(set) var transcriptRevision = 0
@@ -37,7 +38,9 @@ final class Store: ObservableObject {
     @Published var picking = false
     @Published var videoSource: SourceChoice?
     @Published var videoBusy = false
-    @Published var hasVideo = false
+    @Published private(set) var media: PlaybackFiles?
+    private var mediaTask: Task<Void, Never>?
+    @Published private(set) var hasVideo = false
     @Published private(set) var exporting: UUID?
     private var exportTask: Task<Void, Never>?
     @Published private(set) var pruning: UUID?
@@ -55,6 +58,7 @@ final class Store: ObservableObject {
     @Published private(set) var loading = false
     private var playTask: Task<Void, Never>?
     private var pendingSeek: Double?
+    private var playAfterSeek = false
     @Published private(set) var finalizing: Set<UUID> = []
     @Published private(set) var translations: [UUID: CaptionTranslations] = [:]
     @Published private(set) var repairing: UUID?
@@ -78,7 +82,10 @@ final class Store: ObservableObject {
         do {
             meetings = try library.load()
             selected = meetings.first?.id
-            if !readingTranscript { loadTranscript(selected) }
+            if !readingTranscript {
+                loadTranscript(selected)
+                loadMedia(selected)
+            }
         } catch { self.error = error.localizedDescription }
         observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 5), queue: .main) {
             [weak self] time in
@@ -87,6 +94,20 @@ final class Store: ObservableObject {
                 self.position = time.seconds
                 self.playing = self.player.timeControlStatus == .playing
             }
+        }
+    }
+
+    private func loadMedia(_ id: UUID?) {
+        mediaTask?.cancel()
+        media = nil
+        guard let id, id != liveID, current?.mediaRemovedAt == nil else { return }
+        mediaTask = Task { [weak self, library] in
+            do {
+                let files = try await PlaybackFiles.load(id, library: library)
+                try Task.checkCancellation()
+                self?.media = files
+            } catch is CancellationError {
+            } catch { if !Task.isCancelled { self?.error = error.localizedDescription } }
         }
     }
 
@@ -306,6 +327,7 @@ final class Store: ObservableObject {
         } catch { self.error = error.localizedDescription }
         if selected != id, let index = meetings.firstIndex(where: { $0.id == id }) { meetings[index].cues = [] }
         liveID = nil
+        if selected == id { loadMedia(id) }
         previews = [:]
         recorder = nil
         let queue = captions, pending = streams, options = configuration
@@ -470,15 +492,24 @@ final class Store: ObservableObject {
         playing = false
     }
 
+    func scrub(to time: Double) {
+        requestPlayback(at: time, autoplay: loading ? playAfterSeek : player.rate != 0)
+    }
+
     func play(at time: Double? = nil) {
+        requestPlayback(at: time, autoplay: true)
+    }
+
+    private func requestPlayback(at time: Double?, autoplay: Bool) {
         guard let current, current.id != liveID, current.id != pruning, current.mediaRemovedAt == nil else { return }
-        let id = current.id, duration = current.duration
+        let duration = current.duration
         if time == nil && (playing || loading) {
             stopLoading()
             player.pause()
             playing = false
             return
         }
+        playAfterSeek = autoplay
         pendingSeek = time
         if let time { position = time }
         guard !loading else { return }
@@ -492,7 +523,10 @@ final class Store: ObservableObject {
             }
             do {
                 if player.currentItem == nil {
-                    let item = try await Playback.item(for: id, duration: duration, library: library)
+                    await mediaTask?.value
+                    try Task.checkCancellation()
+                    guard let media else { return }
+                    let item = try await Playback.item(for: media, duration: duration)
                     try Task.checkCancellation()
                     hasVideo = item.videoComposition != nil
                     player.replaceCurrentItem(with: item)
@@ -507,8 +541,8 @@ final class Store: ObservableObject {
                     await player.seek(to: at, toleranceBefore: .zero, toleranceAfter: .zero)
                     try Task.checkCancellation()
                 }
-                player.play()
-                playing = true
+                if playAfterSeek { player.play() }
+                playing = playAfterSeek
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
@@ -530,6 +564,7 @@ final class Store: ObservableObject {
                 pruning = batch.id
                 try await batch.removeFiles()
                 edit(batch.id) { $0.mediaRemovedAt = Date() }
+                if batch.id == selected { loadMedia(selected) }
             }
         } catch { self.error = error.localizedDescription }
     }

@@ -525,7 +525,49 @@ func playbackRequests() async throws {
         }
         try writer.flushAll()
     }
+    let movie = db.folder(first.id).appending(path: "screen-3000.mp4")
+    try await syntheticMovie(movie, width: 960, height: 540)
+    try Data("pending".utf8).write(to: db.folder(second.id).appending(path: "pending-1000.mp4"))
+    let noMedia = Meeting(finished: true)
+    try db.save(noMedia)
     let store = Store(library: db)
+    store.player.isMuted = true
+    for _ in 0..<200 where store.media == nil { try await Task.sleep(for: .milliseconds(10)) }
+    precondition(store.current?.id == noMedia.id && store.media?.formats == PlaybackFiles.textFormats)
+    for _ in 0..<10 {
+        store.selected = second.id
+        store.selected = first.id
+    }
+    for _ in 0..<200 where store.media == nil { try await Task.sleep(for: .milliseconds(10)) }
+    let files = store.media!
+    precondition(files.formats.contains("mp4") && files.videos.count == 1)
+    let part = files.videos[0]
+    precondition(part.time == 3 && store.player.currentItem == nil)
+    precondition(part.url.resolvingSymlinksInPath().path == movie.resolvingSymlinksInPath().path)
+    let preview = try await part.poster()
+    precondition((799...800).contains(preview.width) && (449...450).contains(preview.height), "preview \(preview.width) x \(preview.height)")
+    store.play(at: part.time)
+    for _ in 0..<300 where store.loading { try await Task.sleep(for: .milliseconds(20)) }
+    store.player.pause()
+    precondition(store.hasVideo && (2.99...3.7).contains(store.player.currentTime().seconds))
+    store.selected = second.id
+    precondition(!store.hasVideo && store.media == nil && store.player.currentItem == nil)
+    for _ in 0..<200 where store.media == nil { try await Task.sleep(for: .milliseconds(10)) }
+    precondition(store.media?.formats == PlaybackFiles.textFormats + ["m4a", "mp3"])
+    print("PASS media-aware exports, first screen poster, seek to video and fast meeting switching")
+    store.scrub(to: 1)
+    store.scrub(to: 2.5)
+    for _ in 0..<300 where store.loading { try await Task.sleep(for: .milliseconds(20)) }
+    precondition(!store.playing && store.player.rate == 0)
+    precondition(abs(store.player.currentTime().seconds - 2.5) < 0.01)
+    store.play()
+    for _ in 0..<300 where store.loading { try await Task.sleep(for: .milliseconds(20)) }
+    store.scrub(to: 4)
+    for _ in 0..<300 where store.loading { try await Task.sleep(for: .milliseconds(20)) }
+    precondition(store.player.rate > 0 && (3.99...4.7).contains(store.player.currentTime().seconds))
+    store.play()
+    precondition(store.player.rate == 0)
+    print("PASS paused scrubbing preserves silence and playing scrubbing resumes")
     store.elapsed = 3691.9
     precondition(store.recordingStatus == "录音中 · 01:01:31")
     store.paused = true
@@ -533,7 +575,6 @@ func playbackRequests() async throws {
     precondition(store.recordingStatus == "已暂停 · 01:01:31 · 麦克风已关闭")
     store.paused = false
     store.muted = false
-    store.player.isMuted = true
     store.selected = first.id
     store.play(at: 19)
     precondition(store.loading)

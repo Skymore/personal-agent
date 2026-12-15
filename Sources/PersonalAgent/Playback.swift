@@ -18,15 +18,44 @@ extension Library {
     }
 }
 
+struct PlaybackFiles {
+    let clips: [Clip]
+    let videos: [VideoPart]
+
+    static func load(_ id: UUID, library: Library) async throws -> PlaybackFiles {
+        try Task.checkCancellation()
+        let files = try library.mediaFiles(id)
+        try Task.checkCancellation()
+        return PlaybackFiles(clips: files.compactMap(Clip.init(url:)),
+                             videos: files.compactMap(VideoPart.init(url:)).sorted { $0.time < $1.time })
+    }
+
+    static let textFormats = ["md", "srt", "vtt"]
+
+    var formats: [String] {
+        var formats = Self.textFormats
+        if !clips.isEmpty {
+            formats += ["m4a", "mp3"]
+            if !videos.isEmpty { formats.append("mp4") }
+        }
+        return formats
+    }
+}
+
+extension VideoPart {
+    func poster() async throws -> CGImage {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.maximumSize = CGSize(width: 800, height: 450)
+        generator.appliesPreferredTrackTransform = true
+        return try await generator.image(at: .zero).image
+    }
+}
+
 enum Playback {
     @MainActor
-    static func item(for id: UUID, duration: Double, library: Library) async throws -> AVPlayerItem {
+    static func item(for files: PlaybackFiles, duration: Double) async throws -> AVPlayerItem {
         try Task.checkCancellation()
-        let (clips, videos) = try await Task.detached(priority: .userInitiated) {
-            let files = try library.mediaFiles(id)
-            return (files.compactMap(Clip.init(url:)), files.compactMap(VideoPart.init(url:)))
-        }.value
-        let (asset, layout) = try await mix(clips, videos: videos, duration: duration)
+        let (asset, layout) = try await mix(files.clips, videos: files.videos, duration: duration)
         let item = AVPlayerItem(asset: asset)
         item.videoComposition = layout
         return item
