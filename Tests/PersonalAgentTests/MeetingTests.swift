@@ -111,6 +111,7 @@ struct Checks {
         try calendarChecks()
         try await dailyReportChecks()
         try await interruptionAndMix()
+        try await screenSegmentChecks()
         print("PASS timeline, search, subtitles, recovery, audio mix and M4A")
         try await whisperSample()
         if CommandLine.arguments.contains("--hour") { try await hourOfAudio() }

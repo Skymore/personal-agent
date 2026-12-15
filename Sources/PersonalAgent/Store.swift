@@ -138,7 +138,10 @@ final class Store: ObservableObject {
             DispatchQueue.main.async {
                 guard let self, self.liveID == id else { return }
                 self.error = reason.localizedDescription
-                self.toggleRecording()
+                Task {
+                    while self.videoBusy { try? await Task.sleep(for: .milliseconds(50)) }
+                    if self.liveID == id && !self.busy { self.toggleRecording() }
+                }
             }
         }
         do {
@@ -198,9 +201,10 @@ final class Store: ObservableObject {
         let calendarEnabled = UserDefaults.standard.bool(forKey: "calendarEnabled")
         timer?.invalidate()
         picking = false
+        async let stopAudio = device.stop()
         await stopVideo()
         do {
-            elapsed = try await device.stop()
+            elapsed = try await stopAudio
             edit(id) { $0.duration = elapsed; $0.finished = true; $0.endedAt = endedAt }
         } catch { self.error = error.localizedDescription }
         if selected != id, let index = meetings.firstIndex(where: { $0.id == id }) { meetings[index].cues = [] }
@@ -272,9 +276,11 @@ final class Store: ObservableObject {
         let capture = ScreenRecorder { [weak self] reason in
             DispatchQueue.main.async {
                 guard let self, self.liveID == id else { return }
-                self.videoSource = nil
-                self.video = nil
                 self.error = reason.localizedDescription
+                if !self.videoBusy && !self.busy {
+                    self.videoBusy = true
+                    Task { await self.stopVideo(); self.videoBusy = false }
+                }
             }
         }
         video = capture
@@ -286,7 +292,7 @@ final class Store: ObservableObject {
     }
 
     private func stopVideo() async {
-        do { try await video?.stop() } catch { self.error = error.localizedDescription }
+        await video?.stop()
         video = nil
         videoSource = nil
     }

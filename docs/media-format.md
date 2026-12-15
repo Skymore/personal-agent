@@ -12,6 +12,8 @@
 | `system-<frame>.wav` | 单声道 PCM S16LE，16 kHz | frame / 16000 |
 | `screen-<ms>.mp4` | H.264 无声视频 | ms / 1000 |
 
+录屏编码过程中写入 pending-<ms>.mp4，完成封装后重命名为 screen-<ms>.mp4。播放与导出只使用已封装片段。
+
 同轨按数值起点排序。混合回放按起点放置轨道，单独导出的音频只包含声音。
 
 ## SQLite

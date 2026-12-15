@@ -76,9 +76,107 @@ struct VideoPicker: View {
     }
 }
 
-final class ScreenRecorder: NSObject, SCRecordingOutputDelegate, SCStreamDelegate {
+// Only publish a clip once the MP4 trailer has reached disk. The next writer can
+// accept frames while the previous one is closing.
+final class ScreenSegments {
+    private let folder: URL
+    private let failure: (Error) -> Void
+    private let pending = DispatchGroup()
+    private var current: ScreenSegment?
+
+    init(folder: URL, failure: @escaping (Error) -> Void) {
+        self.folder = folder
+        self.failure = failure
+    }
+
+    func append(_ image: CVPixelBuffer, at time: Double) throws {
+        if let current, time - current.start >= 30 { close(at: time) }
+        if current == nil { current = try ScreenSegment(folder: folder, image: image, start: time) }
+        try current?.append(image, at: time)
+    }
+
+    private func close(at end: Double) {
+        guard let segment = current else { return }
+        current = nil
+        pending.enter()
+        segment.finish(at: end) { [pending, failure] error in
+            if let error { failure(error) }
+            pending.leave()
+        }
+    }
+
+    func finish(at time: Double, completion: @escaping () -> Void) {
+        close(at: time)
+        pending.notify(queue: .global(qos: .userInitiated), execute: completion)
+    }
+}
+
+private final class ScreenSegment {
+    let start: Double
+    private let writer: AVAssetWriter
+    private let adaptor: AVAssetWriterInputPixelBufferAdaptor
+    private let destination: URL
+    private var lastFrame: CMTime?
+
+    init(folder: URL, image: CVPixelBuffer, start: Double) throws {
+        self.start = start
+        let ms = Int((start * 1000).rounded())
+        destination = folder.appending(path: "screen-\(ms).mp4")
+        writer = try AVAssetWriter(outputURL: folder.appending(path: "pending-\(ms).mp4"), fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: CVPixelBufferGetWidth(image),
+            AVVideoHeightKey: CVPixelBufferGetHeight(image),
+            AVVideoCompressionPropertiesKey: [
+                AVVideoExpectedSourceFrameRateKey: 15,
+                AVVideoMaxKeyFrameIntervalKey: 30,
+                AVVideoAllowFrameReorderingKey: false
+            ]
+        ])
+        input.expectsMediaDataInRealTime = true
+        adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
+        writer.add(input)
+        guard writer.startWriting() else { throw writer.error ?? RecordingError.video }
+        writer.startSession(atSourceTime: .zero)
+    }
+
+    func append(_ image: CVPixelBuffer, at time: Double) throws {
+        if let error = writer.error { throw error }
+        guard adaptor.assetWriterInput.isReadyForMoreMediaData else { return }
+        let pts = CMTime(seconds: time - start, preferredTimescale: 60000)
+        if let lastFrame, pts <= lastFrame { return }
+        guard adaptor.append(image, withPresentationTime: pts) else {
+            throw writer.error ?? RecordingError.video
+        }
+        lastFrame = pts
+    }
+
+    func finish(at end: Double, completion: @escaping (Error?) -> Void) {
+        guard let lastFrame, writer.status == .writing else {
+            let error = writer.error
+            writer.cancelWriting()
+            completion(error)
+            return
+        }
+        // Static desktops may have no new frames for several seconds.
+        let duration = max(lastFrame + CMTime(value: 1, timescale: 600), CMTime(seconds: end - start, preferredTimescale: 60000))
+        writer.endSession(atSourceTime: duration)
+        adaptor.assetWriterInput.markAsFinished()
+        writer.finishWriting { [self] in
+            do {
+                guard writer.status == .completed else { throw writer.error ?? RecordingError.video }
+                try FileManager.default.moveItem(at: writer.outputURL, to: destination)
+                completion(nil)
+            } catch { completion(error) }
+        }
+    }
+}
+
+final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private var stream: SCStream?
-    private var output: SCRecordingOutput?
+    private let queue = DispatchQueue(label: "agent.screen", qos: .userInitiated)
+    private var segments: ScreenSegments?
+    private var origin = 0.0
     private let failure: (Error) -> Void
     init(failure: @escaping (Error) -> Void) { self.failure = failure }
 
@@ -88,28 +186,46 @@ final class ScreenRecorder: NSObject, SCRecordingOutputDelegate, SCStreamDelegat
     }
 
     func start(_ source: SourceChoice, folder: URL, at time: Double) async throws {
+        origin = CACurrentMediaTime() - time
         let settings = SCStreamConfiguration()
         (settings.width, settings.height) = Self.dimensions(source.filter.contentRect.size)
         settings.minimumFrameInterval = CMTime(value: 1, timescale: 15)
+        settings.pixelFormat = kCVPixelFormatType_32BGRA
         settings.capturesAudio = false
         settings.captureMicrophone = false
         let stream = SCStream(filter: source.filter, configuration: settings, delegate: self)
-        let config = SCRecordingOutputConfiguration()
-        config.outputURL = folder.appendingPathComponent("screen-\(Int(time * 1000)).mp4")
-        config.videoCodecType = .h264
-        config.outputFileType = .mp4
-        let output = SCRecordingOutput(configuration: config, delegate: self)
-        try stream.addRecordingOutput(output)
-        self.output = output
+        segments = ScreenSegments(folder: folder, failure: failure)
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         self.stream = stream
         try await stream.startCapture()
     }
 
-    func stop() async throws {
-        try await stream?.stopCapture()
+    func stop() async {
+        let end = CACurrentMediaTime() - origin
+        let last = queue.sync {
+            defer { segments = nil }
+            return segments
+        }
+        try? await stream?.stopCapture()
         stream = nil
+        if let last {
+            await withCheckedContinuation { continuation in
+                last.finish(at: end) { continuation.resume() }
+            }
+        }
     }
 
-    func recordingOutput(_ recordingOutput: SCRecordingOutput, didFailWithError error: Error) { failure(error) }
+    func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard let segments, sample.isValid, let image = sample.imageBuffer,
+              let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
+                  as? [[SCStreamFrameInfo: Any]],
+              let rawStatus = attachments.first?[.status] as? Int,
+              SCFrameStatus(rawValue: rawStatus) == .complete else { return }
+        let time = sample.presentationTimeStamp.seconds - origin
+        guard time.isFinite, time >= 0 else { return }
+        do { try segments.append(image, at: time) }
+        catch { self.segments = nil; failure(error) }
+    }
+
     func stream(_ stream: SCStream, didStopWithError error: Error) { failure(error) }
 }
