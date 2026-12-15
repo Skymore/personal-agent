@@ -54,7 +54,8 @@ sealed partial class MainWindow
             if (capture == null) return;
             switch (key)
             {
-                case 'P': capture.Pause(); break;
+                case 'P': await PauseAll(); break;
+                case 'V': await ToggleScreen(); break;
                 case 'M': capture.ToggleMic(); break;
                 case 'B': AddNote("重点"); break;
                 case 'N': Restore(); note.Focus(FocusState.Programmatic); break;
@@ -80,7 +81,7 @@ sealed partial class MainWindow
             foreach (var control in new Control[] { captions, through, hide, size, opacity }) panel.Children.Add(control);
             panel.Children.Add(new TextBlock
             {
-                Text = "Ctrl + Alt + Shift 加以下字母\nR 录音　P 暂停　M 麦克风　B 重点\nN 笔记　L 字幕　H 隐藏或恢复\n" +
+                Text = "Ctrl + Alt + Shift 加以下字母\nR 录音　P 暂停　M 麦克风　B 重点\nN 笔记　L 字幕　V 录屏　H 隐藏或恢复\n" +
                     (desktop.MissingKeys.Length == 0 ? "" : "未能注册：" + desktop.MissingKeys + "\n") +
                     (desktop.ExclusionRequested ? "已请求系统排除捕获，请在共享接收端验证。" : "系统未能排除捕获，共享前请隐藏窗口。"),
                 TextWrapping = TextWrapping.Wrap

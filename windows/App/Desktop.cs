@@ -40,7 +40,7 @@ sealed class Desktop : IDisposable
             width, height, 0, 0, 0, 0);
         if (panel == 0 || !SetWindowSubclass(panel, callback, 1, 0) || !SetWindowSubclass(main, callback, 1, 0))
             throw new Win32Exception();
-        const string keys = "HRPMBNL";
+        const string keys = "HRPMBNLV";
         foreach (var key in keys)
             if (RegisterHotKey(main, key, CtrlAltShiftNoRepeat, key)) registered.Add(key);
         MissingKeys = string.Join(", ", keys.Where(key => !registered.Contains(key)));

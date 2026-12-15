@@ -72,7 +72,7 @@ sealed partial class MainWindow : Window
         settings.Click += async (_, _) => await Settings();
         minutes.Click += async (_, _) => await ShowMinutes();
         export.Click += async (_, _) => await ExportMeeting();
-        foreach (var button in new Control[] { record, pause, mute, mark, play, minutes, export, follow, settings }) controls.Children.Add(button);
+        foreach (var button in new Control[] { record, pause, mute, mark, screen, play, minutes, export, follow, settings }) controls.Children.Add(button);
         InstallPlayback();
         var context = new StackPanel { Spacing = 6 };
         context.Children.Add(preview);
@@ -88,6 +88,7 @@ sealed partial class MainWindow : Window
         Content = root;
         record.Click += async (_, _) => await Toggle();
         pause.Click += (_, _) => Shortcut('P');
+        screen.Click += async (_, _) => await ToggleScreen();
         mute.Click += (_, _) => Shortcut('M');
         mark.Click += (_, _) => AddNote("重点");
         note.KeyDown += (_, e) =>
@@ -151,6 +152,7 @@ sealed partial class MainWindow : Window
         follow.Content = running ? "跟随实时" : "跟随播放";
         if (capture != null)
             status.Text = (capture.Paused ? "已暂停 · " : "正在录音 · ") + TimeSpan.FromSeconds(capture.Seconds).ToString(@"hh\:mm\:ss");
+        RefreshScreen();
     }
 
     async Task Toggle()
@@ -160,6 +162,7 @@ sealed partial class MainWindow : Window
         {
             StopPlayback();
             recent.Clear();
+            videoError = "";
             preview.Text = "";
             active = Meeting.New(DateTimeOffset.Now);
             var meeting = active;
@@ -197,8 +200,9 @@ sealed partial class MainWindow : Window
         status.Text = "保存中…";
         try
         {
+            var finishVideo = CloseScreen(false);
             try { capture?.Dispose(); }
-            finally { await FinishSpeech(); }
+            finally { await Task.WhenAll(FinishSpeech(), finishVideo); }
             active = active with { Finished = true, Duration = capture?.Seconds ?? 0 };
             library.Save(active);
             status.Text = "已保存";

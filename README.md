@@ -87,9 +87,11 @@ MP3 编码使用独立的 LAME 程序，本地构建会将程序和许可证复�
 
 ## Windows 开发版
 
-Windows x64 使用 WinUI 3、WASAPI 和同一个本地 Whisper 进程。已接入双轨音频、暂停和静音、重点和笔记、逐字稿、本地检索及混合回放。Windows 与 Mac 共用 SQLite 表结构和媒体命名规则。在「设置」里可以调节浮窗字号和不透明度、切换鼠标穿透及隐藏任务栏入口。Windows 使用 Ctrl + Alt + Shift 加 R、P、M、B、N、L、H，对应上方快捷键表。恢复键 H 被占用时不会隐藏任务栏入口。共享时请在接收端验证浮窗与主窗口是否可见。
+Windows x64 使用 WinUI 3、WASAPI 和同一个本地 Whisper 进程。已接入双轨音频、暂停和静音、重点和笔记、逐字稿、本地检索及混合回放。Windows 与 Mac 共用 SQLite 表结构和媒体命名规则。在「设置」里可以调节浮窗字号和不透明度、切换鼠标穿透及隐藏任务栏入口。Windows 使用 Ctrl + Alt + Shift 加 R、P、M、B、N、L、V、H，对应上方快捷键表。恢复键 H 被占用时不会隐藏任务栏入口。共享时请在接收端验证浮窗与主窗口是否可见。
 
-点击逐字稿或拖动进度条可定位回放，播放时高亮当前句。滚轮回看历史时暂停自动跟随，点击「跟随实时」或「跟随播放」即可恢复。选择历史会议后，点击「导出」可保存 Markdown、SRT、WebVTT、MP3 或 M4A。音频合并两条原始轨道，使用系统 Media Foundation 编码。Windows 录屏和日历仍在开发。
+点击逐字稿或拖动进度条可定位回放，播放时高亮当前句。滚轮回看历史时暂停自动跟随，点击「跟随实时」或「跟随播放」即可恢复。选择历史会议后，点击「导出」可保存 Markdown、SRT、WebVTT、MP3 或 M4A。音频合并两条原始轨道，使用系统 Media Foundation 编码。Windows 日历仍在开发。
+
+录音期间按 Ctrl + Alt + Shift + V，通过 Windows 系统选择器指定显示器或窗口。系统音轨仍然覆盖所有应用。关闭录屏不影响录音。画面通过 Windows Graphics Capture 和 Media Foundation 写入约 30 秒的无声 H.264 分段。暂停后继续使用同一目标，窗口关闭或尺寸变化时会停止录屏，请重新选择。
 
 「设置」可分别启用 Amazon Transcribe 识别、Bedrock 翻译和自动纪要。默认关闭。选择历史会议，点击「纪要」可查看已保存结果或单次发送给 Bedrock 生成纪要。区域、Profile 和模型的配置方式同上。
 
