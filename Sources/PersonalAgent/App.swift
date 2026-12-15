@@ -415,7 +415,7 @@ struct LibraryView: View {
                                           store.finalizing.contains(meeting.id) || store.pruning == meeting.id)
                         }
                         Button("用 Bedrock 生成纪要并发送逐字稿与笔记") { store.summarize(meeting.id) }
-                            .disabled(meeting.cues.isEmpty || store.summarizing.contains(meeting.id) || store.repairing == meeting.id || store.finalizing.contains(meeting.id))
+                            .disabled(meeting.cues.isEmpty || store.summaryTasks[meeting.id] != nil || store.repairing == meeting.id || store.finalizing.contains(meeting.id))
                         ForEach(exportFormats(meeting), id: \.self) { ext in
                             Button("导出 " + ext.uppercased()) { store.export(ext) }
                                 .disabled(store.exporting != nil || store.pruning == meeting.id ||
@@ -434,6 +434,12 @@ struct LibraryView: View {
                 Label(event.title, systemImage: "calendar").font(.callout)
                 if !event.attendees.isEmpty {
                     Text(event.attendees.joined(separator: "、")).lineLimit(2).foregroundStyle(.secondary)
+                }
+            }
+            if let task = store.summaryTasks[meeting.id] {
+                HStack {
+                    ProgressView("正在生成纪要…").controlSize(.small)
+                    Button("停止生成") { task.cancel() }
                 }
             }
             if store.finalizing.contains(meeting.id) {
@@ -549,7 +555,6 @@ struct Transcript: View {
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
-                    if store.summarizing.contains(meeting.id) { ProgressView("生成纪要中…") }
                     if !meeting.summary.isEmpty {
                         DisclosureGroup("会议纪要") {
                             ReferenceText(text: summary) { index in

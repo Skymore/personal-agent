@@ -130,6 +130,7 @@ sealed partial class MainWindow : Window
             reading?.Cancel();
             cancelRepair?.Cancel();
             foreach (var pending in translations.Values) pending.Cancel();
+            foreach (var pending in summarizing.Values) pending.Cancel();
             desktop.Dispose();
             StopPlayback();
             ClosePicture();
@@ -198,14 +199,16 @@ sealed partial class MainWindow : Window
         play.Visibility = !running && HasMedia ? Visibility.Visible : Visibility.Collapsed;
         bool ready = reading == null && Selected != null && Selected.Id != active?.Id && pruning != Selected.Id &&
             !draining.Contains(Selected.Id) && repairing != Selected.Id;
-        minutes.IsEnabled = ready && !summarizing.Contains(Selected!.Id);
+        bool generating = ready && summarizing.ContainsKey(Selected!.Id);
+        minutes.Content = generating ? "停止生成" : "纪要";
+        minutes.IsEnabled = ready;
         bool translating = ready && translations.ContainsKey(Selected!.Id);
         export.IsEnabled = !exporting && ready && (HasMedia || !translating);
         repair.Visibility = !running && Selected != null && (HasMedia || translating || repairing != null)
             ? Visibility.Visible : Visibility.Collapsed;
-        discard.IsEnabled = !running && !stopping && minutes.IsEnabled && !exporting && !translating;
+        discard.IsEnabled = !running && !stopping && ready && !generating && !exporting && !translating;
         repair.Content = repairing != null ? "停止补全" : translating ? "停止翻译" : "本地补全字幕";
-        repair.IsEnabled = repairing != null || translating || (minutes.IsEnabled && !exporting);
+        repair.IsEnabled = repairing != null || translating || (ready && !generating && !exporting);
         transport.Visibility = !running && HasMedia ? Visibility.Visible : Visibility.Collapsed;
         follow.Visibility = Selected != null && (running || HasMedia) ? Visibility.Visible : Visibility.Collapsed;
         follow.Content = running ? "跟随实时" : "跟随播放";

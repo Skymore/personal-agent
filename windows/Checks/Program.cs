@@ -24,6 +24,13 @@ if (args.Length > 0 && args[0] == "-region")
     {
         Check(args.Last() == "converse" && args.Contains("test-model"), "model arguments");
         var prompt = await Console.In.ReadToEndAsync();
+        if (prompt.StartsWith("slow:"))
+        {
+            File.WriteAllText(prompt[5..], "");
+            await Task.Delay(10000);
+            Console.WriteLine("迟到的回复");
+            return;
+        }
         if (prompt is "limit" or "filtered")
         {
             Console.WriteLine("不完整内容");
@@ -488,7 +495,7 @@ if (args.Length == 3)
 
 var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 var translated = new System.Collections.Concurrent.ConcurrentQueue<Cue>();
-var translations = new CaptionTranslations(async cue =>
+var translations = new CaptionTranslations(async (cue, _) =>
 {
     translated.Enqueue(cue);
     await gate.Task;
@@ -504,17 +511,35 @@ gate.SetResult();
 await translations.Finish();
 Check(translated.Count == 40 && translated.GroupBy(c => c.Track).All(g =>
     g.Select(c => (int)c.Time).SequenceEqual(Enumerable.Range(0, 20))), "ordered translations");
-var blocker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-var stopped = new CaptionTranslations(c => { translated.Enqueue(c); return blocker.Task; });
+var stopped = new CaptionTranslations((c, token) =>
+{
+    translated.Enqueue(c);
+    return Task.Delay(Timeout.Infinite, token);
+});
 stopped.Submit(new("first", 0, 1, "mic", "请求"));
 stopped.Submit(new("second", 1, 2, "mic", "排队"));
 stopped.Cancel();
-blocker.SetResult();
-await stopped.Finish();
+await stopped.Finish().WaitAsync(TimeSpan.FromSeconds(2));
 Check(translated.Count == 41 && translated.Last().Id == "first", "cancel pending translations");
 Console.WriteLine("PASS ordered and cancellable dual-track translation queue");
 
 var cloud = new Cloud(Environment.ProcessPath!, new CloudSettings { Profile = "test profile", Model = "test-model" });
+var markerPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+using (var stop = new CancellationTokenSource())
+{
+    try
+    {
+        var request = cloud.Converse("slow:" + markerPath, stop.Token);
+        for (int i = 0; i < 400 && !File.Exists(markerPath); i++) await Task.Delay(10);
+        Check(File.Exists(markerPath), "mock worker started");
+        stop.Cancel();
+        await request.WaitAsync(TimeSpan.FromSeconds(2));
+        throw new Exception("unexpected delayed reply");
+    }
+    catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+    finally { File.Delete(markerPath); }
+}
+Console.WriteLine("PASS cancelling an in-flight Bedrock request stops the helper");
 var events = new System.Collections.Concurrent.ConcurrentQueue<(Cue Cue, bool Final)>();
 var failures = new System.Collections.Concurrent.ConcurrentQueue<string>();
 var stream = new StreamingTrack(cloud, "system", (cue, final) => events.Enqueue((cue, final)), failures.Enqueue);

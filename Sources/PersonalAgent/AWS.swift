@@ -20,17 +20,24 @@ struct CloudOptions {
     }
 
     func converse(_ prompt: String) async throws -> String {
+        try Task.checkCancellation()
         guard !model.isEmpty else { throw CloudError.model }
-        return try await Task.detached(priority: .utility) {
-            let tool = process(["-model", model, "converse"])
-            let input = Pipe(), output = Pipe()
-            tool.standardInput = input
-            tool.standardOutput = output
-            try tool.run()
-            try input.fileHandleForWriting.write(contentsOf: Data(prompt.utf8))
-            try input.fileHandleForWriting.close()
-            let response = output.fileHandleForReading.readDataToEndOfFile()
-            tool.waitUntilExit()
+        let tool = process(["-model", model, "converse"])
+        let input = Pipe(), output = Pipe()
+        tool.standardInput = input
+        tool.standardOutput = output
+        try tool.run()
+        return try await withTaskCancellationHandler {
+            let result = await Task.detached(priority: .utility) {
+                defer { tool.waitUntilExit() }
+                do {
+                    defer { try? input.fileHandleForWriting.close() }
+                    try input.fileHandleForWriting.write(contentsOf: Data(prompt.utf8))
+                }
+                return output.fileHandleForReading.readDataToEndOfFile()
+            }.result
+            try Task.checkCancellation()
+            let response = try result.get()
             switch tool.terminationStatus {
             case 0: break
             case 3: throw CloudError.truncated
@@ -38,7 +45,9 @@ struct CloudOptions {
             default: throw CloudError.bedrock
             }
             return String(decoding: response, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        }.value
+        } onCancel: {
+            if tool.isRunning { tool.terminate() }
+        }
     }
 }
 

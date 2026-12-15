@@ -10,7 +10,7 @@ sealed partial class MainWindow
     Cloud? cloud;
     bool closed;
     readonly HashSet<string> draining = [];
-    readonly HashSet<string> summarizing = [];
+    readonly Dictionary<string, CancellationTokenSource> summarizing = [];
     readonly Dictionary<string, CaptionTranslations> translations = [];
     readonly Button minutes = new() { Content = "纪要" };
 
@@ -117,11 +117,11 @@ sealed partial class MainWindow
 
         if (service.Settings.Translate)
         {
-            translations[meeting.Id] = new CaptionTranslations(async cue =>
+            translations[meeting.Id] = new CaptionTranslations(async (cue, token) =>
             {
                 try
                 {
-                    var translation = await Task.Run(() => service.Translate(cue.Text));
+                    var translation = await Task.Run(() => service.Translate(cue.Text, token), token);
                     if (closed || !translations.ContainsKey(meeting.Id) ||
                         library.GetCue(meeting.Id, cue.Id) is not { } latest ||
                         latest.Text != cue.Text || latest.Translation != null) return;
@@ -184,14 +184,16 @@ sealed partial class MainWindow
 
     async Task Summarize(Meeting record, Cloud service)
     {
-        if (!summarizing.Add(record.Id)) return;
+        using var stop = new CancellationTokenSource();
+        if (!summarizing.TryAdd(record.Id, stop)) return;
         Refresh();
         try
         {
-            var cues = await library.TranscriptAsync(record.Id);
+            var cues = await library.TranscriptAsync(record.Id, stop.Token);
             if (closed || cues.Count == 0) return;
             if (active == null) status.Text = "Bedrock 正在整理会议…";
-            var result = await service.Summarize(record, cues);
+            var result = await service.Summarize(record, cues, stop.Token);
+            stop.Token.ThrowIfCancellationRequested();
             if (closed || library.Get(record.Id) is not { } latest) return;
             library.Save(latest.WithMinutes(result));
             if (active == null)
@@ -200,6 +202,10 @@ sealed partial class MainWindow
                 status.Text = "会议纪要已保存";
             }
         }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            if (!closed && active == null) status.Text = "已停止生成，已有纪要会保留。";
+        }
         catch (Exception ex) { if (!closed && active == null) status.Text = ex.Message; }
         finally { summarizing.Remove(record.Id); if (!closed) Refresh(); }
     }
@@ -207,6 +213,11 @@ sealed partial class MainWindow
     async Task ShowMinutes()
     {
         if (dialogOpen || Selected == null || library.Get(Selected.Id) is not { } meeting) return;
+        if (summarizing.TryGetValue(meeting.Id, out var pending))
+        {
+            pending.Cancel();
+            return;
+        }
         dialogOpen = true;
         try
         {

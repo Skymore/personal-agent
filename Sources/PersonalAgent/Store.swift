@@ -48,7 +48,7 @@ final class Store: ObservableObject {
     private var captions: CaptionQueue?
     private var streams: [Track: SpeechStream] = [:]
     private var configuration = CloudOptions()
-    @Published var summarizing: Set<UUID> = []
+    @Published private(set) var summaryTasks: [UUID: Task<Void, Never>] = [:]
     private let library: Library
     private var timer: Timer?
     @Published private(set) var loading = false
@@ -325,10 +325,9 @@ final class Store: ObservableObject {
     }
 
     func summarize(_ id: UUID, options: CloudOptions = CloudOptions()) {
-        guard !summarizing.contains(id) else { return }
-        summarizing.insert(id)
-        Task {
-            defer { summarizing.remove(id) }
+        guard summaryTasks[id] == nil else { return }
+        summaryTasks[id] = Task {
+            defer { summaryTasks[id] = nil }
             do {
                 let prompt = """
                 按话题写中文详细会议纪要，包括决策、待办、未解决的问题、关键原话和时间戳。
@@ -340,6 +339,7 @@ final class Store: ObservableObject {
                 guard !cues.isEmpty, meetings.contains(where: { $0.id == id }) else { return }
                 let transcript = cues.map { "[" + clock($0.time) + "] " + $0.label + " " + $0.text }
                 let text = try await options.converse(prompt + "\n" + transcript.joined(separator: "\n"))
+                try Task.checkCancellation()
                 let lines = text.split(separator: "\n", maxSplits: 2).map(String.init)
                 edit(id) { record in
                     if lines.count == 3 {
@@ -350,6 +350,7 @@ final class Store: ObservableObject {
                         record.summary = lines[2]
                     } else { record.summary = text }
                 }
+            } catch is CancellationError {
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -508,6 +509,7 @@ final class Store: ObservableObject {
         do {
             try library.discard(id)
             stopTranslation(id)
+            summaryTasks[id]?.cancel()
             meetings.removeAll { $0.id == id }
             if selected == id { selected = meetings.first?.id }
             transcriptRevision += 1

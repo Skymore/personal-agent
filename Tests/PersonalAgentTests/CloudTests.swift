@@ -7,6 +7,13 @@ func syntheticCloudWorker() {
     precondition(args.prefix(4) == ["-region", "unit", "-profile", "test profile"])
     let data = FileHandle.standardInput.readDataToEndOfFile()
     if args.last == "converse" {
+        if args[5] == "slow" {
+            let marker = String(decoding: data, as: UTF8.self)
+            precondition(FileManager.default.createFile(atPath: marker, contents: nil))
+            sleep(10)
+            print("迟到的回复")
+            return
+        }
         if args[5] == "limit" || args[5] == "filtered" {
             print("临时标题\n临时项目\n不完整内容")
             exit(args[5] == "limit" ? 3 : 4)
@@ -58,6 +65,25 @@ func cloudPipelineChecks() async throws {
     let reply = try await options.converse("会议内容")
     precondition(reply == "模拟结果")
     print("PASS offline AWS worker pipes, PCM, gaps, resume, partial IDs and Converse")
+
+    let marker = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: marker) }
+    var slow = options
+    slow.model = "slow"
+    let request = Task { try await slow.converse(marker.path) }
+    for _ in 0..<400 {
+        if FileManager.default.fileExists(atPath: marker.path) { break }
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    precondition(FileManager.default.fileExists(atPath: marker.path))
+    let start = ContinuousClock.now
+    request.cancel()
+    do {
+        _ = try await request.value
+        preconditionFailure("cancelled Converse returned a response")
+    } catch is CancellationError {}
+    precondition(start.duration(to: .now) < .seconds(2))
+    print("PASS cancelling an in-flight Bedrock request stops the helper")
 }
 
 @MainActor
@@ -102,10 +128,16 @@ func incompleteMinutesChecks() async throws {
         let options = CloudOptions(executable: Bundle.main.executableURL!, region: "unit", profile: "test profile",
                                    model: model, language: "zh")
         store.summarize(record.id, options: options)
-        while store.summarizing.contains(record.id) { try await Task.sleep(for: .milliseconds(5)) }
+        while store.summaryTasks[record.id] != nil { try await Task.sleep(for: .milliseconds(5)) }
         let saved = try db.load().first!
         precondition(saved.title == record.title && saved.project == record.project && saved.summary == record.summary)
         precondition(store.error == expected.localizedDescription, store.error)
     }
-    print("PASS incomplete and filtered Bedrock replies preserve existing SQLite minutes")
+    let previousError = store.error
+    store.summarize(record.id, options: CloudOptions(model: ""))
+    let task = store.summaryTasks[record.id]!
+    task.cancel()
+    await task.value
+    precondition(store.error == previousError && store.summaryTasks.isEmpty)
+    print("PASS incomplete, filtered and cancelled Bedrock replies preserve existing SQLite minutes")
 }

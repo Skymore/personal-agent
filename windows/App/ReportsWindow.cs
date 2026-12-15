@@ -88,7 +88,7 @@ sealed partial class MainWindow
                     var result = await Task.Run(async () =>
                     {
                         using var read = new Library(root, readOnly: true);
-                        return await read.MakeReport(date, sources, service.Converse, token);
+                        return await read.MakeReport(date, sources, prompt => service.Converse(prompt, token), token);
                     }, token);
                     if (token.IsCancellationRequested || closed) return;
                     library.Save(result);
