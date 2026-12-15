@@ -221,3 +221,44 @@ func speakerChecks() throws {
     precondition(reset?.label == "发言人 0" && remaining.count == 1)
     print("PASS speaker correction, stream boundaries, search index and export")
 }
+
+@MainActor
+func transcriptSelectionChecks() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let library = Library(root: root)
+    let big = Meeting(created: Date(timeIntervalSince1970: 2), title: "long", finished: true)
+    let small = Meeting(created: Date(timeIntervalSince1970: 1), title: "short", finished: true)
+    for record in [big, small] { try library.save(record) }
+    let original = Cue(id: "first", time: 0, end: 1, track: .mic, text: "short cue")
+    try library.catalog.save(original, in: small.id)
+    for i in 0..<2000 {
+        try library.catalog.save(Cue(id: "s-\(i)", time: Double(i), end: Double(i+1), track: .system,
+                                     text: "测试语音 \(i)"), in: big.id)
+    }
+    let store = Store(library: library)
+    precondition(store.readingTranscript && store.selected == big.id && store.current?.cues.isEmpty == true)
+    for _ in 0..<10 {
+        store.selected = small.id
+        store.selected = big.id
+    }
+    store.selected = small.id
+    // Simulate a translation arriving after selection and before the asynchronous read completes.
+    var translated = original
+    translated.translation = "短句"
+    let index = store.meetings.firstIndex { $0.id == small.id }!
+    store.meetings[index].upsert(translated)
+    for _ in 0..<300 where store.readingTranscript { try await Task.sleep(for: .milliseconds(10)) }
+    precondition(!store.readingTranscript && store.current?.cues == [translated], store.error)
+    precondition(store.meetings.first { $0.id == big.id }?.cues.isEmpty == true)
+    var edited = translated
+    edited.text = "新文字"
+    try store.correct(edited, original: translated, in: small.id, sameSpeaker: false)
+    precondition(store.current?.preview == "新文字" && store.current?.cues == [edited] && !store.readingTranscript)
+    store.selected = big.id
+    for _ in 0..<300 where store.readingTranscript { try await Task.sleep(for: .milliseconds(10)) }
+    precondition(store.current?.cues.count == 2000 && store.current?.cues.last?.id == "s-1999", store.error)
+    store.selected = nil
+    precondition(store.meetings.allSatisfy { $0.cues.isEmpty } && !store.readingTranscript)
+    print("PASS cancellable transcript selection, concurrent translation and in-place edit")
+}

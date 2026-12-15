@@ -13,10 +13,12 @@ final class Store: ObservableObject {
             if let oldValue, oldValue != liveID, let index = meetings.firstIndex(where: { $0.id == oldValue }) {
                 meetings[index].cues = []
             }
-            if let selected, selected != liveID { loadTranscript(selected) }
+            loadTranscript(selected)
         }
     }
     @Published private(set) var transcriptRevision = 0
+    @Published private(set) var readingTranscript = false
+    private var transcriptTask: Task<Void, Never>?
     @Published var liveID: UUID?
     @Published var busy = false
     @Published var paused = false
@@ -73,7 +75,7 @@ final class Store: ObservableObject {
         do {
             meetings = try library.load()
             selected = meetings.first?.id
-            if let selected { loadTranscript(selected) }
+            if !readingTranscript { loadTranscript(selected) }
         } catch { self.error = error.localizedDescription }
         observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 5), queue: .main) {
             [weak self] time in
@@ -85,18 +87,34 @@ final class Store: ObservableObject {
         }
     }
 
-    private func loadTranscript(_ id: UUID) {
-        guard let index = meetings.firstIndex(where: { $0.id == id }) else { return }
-        do { meetings[index].cues = try library.catalog.cues(id) }
-        catch { self.error = error.localizedDescription }
+    private func loadTranscript(_ id: UUID?) {
+        transcriptTask?.cancel()
+        guard let id, id != liveID else { readingTranscript = false; return }
+        readingTranscript = true
+        let root = library.root
+        transcriptTask = Task { [weak self] in
+            do {
+                let rows = try await Catalog.transcript(id, root: root)
+                try Task.checkCancellation()
+                guard let self, self.selected == id, let index = self.meetings.firstIndex(where: { $0.id == id }) else { return }
+                // Final captions and translations can arrive after the read snapshot.
+                var record = self.meetings[index]
+                let arriving = record.cues
+                record.cues = rows
+                for cue in arriving { record.upsert(cue) }
+                self.meetings[index] = record
+                self.readingTranscript = false
+            } catch is CancellationError {
+            } catch {
+                if Task.isCancelled { return }
+                self?.error = error.localizedDescription
+                self?.readingTranscript = false
+            }
+        }
     }
 
     func search(_ query: String) async throws -> [UUID: [Cue]] {
-        let root = library.root
-        return try await Task.detached(priority: .userInitiated) {
-            let hits = try Catalog(reading: root).search(query)
-            return Dictionary(grouping: hits, by: \.meeting).mapValues { $0.map(\.cue) }
-        }.value
+        try await Catalog.matches(query, root: library.root)
     }
 
     private func saveCue(_ cue: Cue, in id: UUID) {
@@ -131,10 +149,14 @@ final class Store: ObservableObject {
         if edited.text == original.text && edited.translation == original.translation {
             edited.translation = try library.catalog.cue(edited.id, in: id)?.translation
         }
-        try library.catalog.correct(edited, in: id, sameSpeaker: sameSpeaker)
-        loadTranscript(id)
+        let changes = try library.catalog.correct(edited, in: id, sameSpeaker: sameSpeaker)
         if let index = meetings.firstIndex(where: { $0.id == id }) {
-            meetings[index].preview = meetings[index].cues.first?.text
+            var record = meetings[index]
+            for i in record.cues.indices {
+                if let change = changes[record.cues[i].id] { record.cues[i] = change }
+            }
+            record.preview = record.cues.first?.text
+            meetings[index] = record
         }
         transcriptRevision += 1
     }
@@ -181,8 +203,8 @@ final class Store: ObservableObject {
             try await device.start()
             meetings.insert(meeting, at: 0)
             edit(id) { $0.created = Date(); $0.title = $0.defaultTitle }
-            selected = id
             liveID = id
+            selected = id
             recorder = device
             captions = queue
             if options.translate {

@@ -317,8 +317,12 @@ struct LibraryView: View {
                 header(meeting)
                 if store.hasVideo { VideoPlayer(player: store.player).frame(minHeight: 140, maxHeight: 260) }
                 Divider()
-                Transcript(store: store, meeting: meeting, matches: hits[meeting.id] ?? [])
-                    .id(meeting.id)
+                if store.readingTranscript {
+                    ProgressView("正在读取逐字稿…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    Transcript(store: store, meeting: meeting, matches: hits[meeting.id] ?? [])
+                        .id(meeting.id)
+                }
             } else {
                 ContentUnavailableView("开始一场会议", systemImage: "waveform",
                     description: Text("按 ⌃⌥⌘R 记录系统声音和麦克风。\n录制前请先征得与会者同意。"))
@@ -347,7 +351,7 @@ struct LibraryView: View {
                         ForEach(exportFormats(meeting), id: \.self) { ext in
                             Button("导出 " + ext.uppercased()) { store.export(ext) }
                                 .disabled(store.exporting != nil || store.pruning == meeting.id ||
-                                          (["md", "srt", "vtt"].contains(ext) && (store.finalizing.contains(meeting.id)
+                                          (["md", "srt", "vtt"].contains(ext) && (store.readingTranscript || store.finalizing.contains(meeting.id)
                                            || store.repairing == meeting.id || store.translations[meeting.id] != nil)))
                         }
                         Divider()

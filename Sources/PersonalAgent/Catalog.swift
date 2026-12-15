@@ -118,17 +118,23 @@ final class Catalog {
         }.first
     }
 
-    func correct(_ cue: Cue, in meeting: UUID, sameSpeaker: Bool) throws {
+    @discardableResult
+    func correct(_ cue: Cue, in meeting: UUID, sameSpeaker: Bool) throws -> [String: Cue] {
         guard sameSpeaker, let session = cue.speakerSession else {
-            return try save(cue, in: meeting)
+            try save(cue, in: meeting)
+            return [cue.id: cue]
         }
+        var edits: [String: Cue] = [:]
         try execute("BEGIN")
         do {
             for var row in try cues(meeting) where row.speakerSession == session && row.speaker == cue.speaker {
                 row.speakerName = cue.speakerName
-                try save(row.id == cue.id ? cue : row, in: meeting)
+                if row.id == cue.id { row = cue }
+                try save(row, in: meeting)
+                edits[row.id] = row
             }
             try execute("COMMIT")
+            return edits
         } catch {
             try? execute("ROLLBACK")
             throw error
@@ -155,9 +161,22 @@ final class Catalog {
             }
     }
 
+    // These reads run off the UI actor with their own SQLite connection and inherit cancellation.
+    static func transcript(_ id: UUID, root: URL) async throws -> [Cue] {
+        try Task.checkCancellation()
+        return try Catalog(reading: root).cues(id)
+    }
+
+    static func matches(_ query: String, root: URL) async throws -> [UUID: [Cue]] {
+        try Task.checkCancellation()
+        let hits = try Catalog(reading: root).search(query)
+        return Dictionary(grouping: hits, by: \.meeting).mapValues { $0.map(\.cue) }
+    }
+
     func cues(_ id: UUID) throws -> [Cue] {
         try query("SELECT payload FROM cues WHERE meeting=? ORDER BY start,rowid", [id.uuidString]) {
-            try decoder.decode(Cue.self, from: $0.data(0))
+            try Task.checkCancellation()
+            return try decoder.decode(Cue.self, from: $0.data(0))
         }
     }
 
@@ -171,6 +190,7 @@ final class Catalog {
             : "SELECT meeting,payload FROM cues WHERE instr(lower(body),lower(?))>0"
         let literal = indexed ? "\"" + term.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : term
         return try query(sql + " ORDER BY meeting,start", [literal]) {
+            try Task.checkCancellation()
             let cue = try decoder.decode(Cue.self, from: $0.data(1))
             return SearchHit(meeting: UUID(uuidString: $0.string(0))!, cue: cue)
         }

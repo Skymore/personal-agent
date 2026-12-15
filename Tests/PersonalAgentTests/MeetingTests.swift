@@ -217,6 +217,7 @@ struct Checks {
         transcriptTimelineChecks()
         try catalogChecks()
         try speakerChecks()
+        try await transcriptSelectionChecks()
         try recallChecks()
         referenceChecks()
         try calendarChecks()
