@@ -20,6 +20,25 @@ func TestAudio(t *testing.T) {
 	}
 }
 
+func TestTranscriptionLanguage(t *testing.T) {
+	for _, speakers := range []bool{false, true} {
+		for _, language := range []string{"auto", "zh-CN", "en-US"} {
+			in := transcriptionInput(language, speakers)
+			if in.MediaEncoding != tr.MediaEncodingPcm || aws.ToInt32(in.MediaSampleRateHertz) != 16000 ||
+				in.ShowSpeakerLabel != speakers || in.IdentifyLanguage {
+				t.Fatalf("unexpected stream settings for %q", language)
+			}
+			if language == "auto" {
+				if !in.IdentifyMultipleLanguages || aws.ToString(in.LanguageOptions) != "en-US,zh-CN" || in.LanguageCode != "" {
+					t.Fatal("automatic mode must allow language changes within the same stream")
+				}
+			} else if in.IdentifyMultipleLanguages || in.LanguageOptions != nil || string(in.LanguageCode) != language {
+				t.Fatalf("fixed language %q must disable automatic identification", language)
+			}
+		}
+	}
+}
+
 func TestTranscript(t *testing.T) {
 	r := tr.Result{StartTime: 1, EndTime: 2, IsPartial: true, Alternatives: []tr.Alternative{{Transcript: aws.String("hello"), Items: []tr.Item{{Speaker: aws.String("0")}}}}}
 	c := captions(r)[0]

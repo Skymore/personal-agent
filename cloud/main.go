@@ -117,17 +117,22 @@ func sendAudio(input io.Reader, send func([]byte) error) error {
 	}
 }
 
-func transcribe(ctx context.Context, cfg aws.Config, language string, speakers bool) error {
+func transcriptionInput(language string, speakers bool) *transcribestreaming.StartStreamTranscriptionInput {
 	in := &transcribestreaming.StartStreamTranscriptionInput{
 		MediaEncoding: tr.MediaEncodingPcm, MediaSampleRateHertz: aws.Int32(16000),
 		ShowSpeakerLabel: speakers,
 	}
 	if language == "auto" {
-		in.IdentifyLanguage = true
+		in.IdentifyMultipleLanguages = true
 		in.LanguageOptions = aws.String("en-US,zh-CN")
 	} else {
 		in.LanguageCode = tr.LanguageCode(language)
 	}
+	return in
+}
+
+func transcribe(ctx context.Context, cfg aws.Config, language string, speakers bool) error {
+	in := transcriptionInput(language, speakers)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	out, err := transcribestreaming.NewFromConfig(cfg).StartStreamTranscription(ctx, in)

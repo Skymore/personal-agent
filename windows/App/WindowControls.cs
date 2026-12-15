@@ -148,7 +148,7 @@ sealed partial class MainWindow
             foreach (var control in new Control[] { language, transcribe, region, profile, model, target, translate, summarize })
                 panel.Children.Add(control);
             panel.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
-                Text = "默认在本机运行 Whisper。开启云识别将分两条流发送麦克风和系统声音。翻译发送定稿文字，纪要发送逐字稿和笔记。使用本机 AWS 配置，按用量计费。" });
+                Text = "默认在本机运行 Whisper。开启云识别将分两条流发送麦克风和系统声音。auto 支持会议中途切换普通话和英语。翻译发送定稿文字，纪要发送逐字稿和笔记。使用本机 AWS 配置，按用量计费。" });
             var dialog = new ContentDialog
             {
                 Title = "设置", XamlRoot = Content.XamlRoot, Content = new ScrollViewer { Content = panel, MaxHeight = 480 },

@@ -652,7 +652,7 @@ struct CloudPreferences: View {
                 TextField("区域", text: $region)
                 TextField("AWS Profile", text: $profile, prompt: Text("default"))
                 Toggle("Amazon Transcribe 实时识别", isOn: $speech)
-                Text("启用后，麦克风与系统声音分两条流发送到 AWS 并分别计费。关闭时使用本地 Whisper。")
+                Text("启用后，麦克风与系统声音分两条流发送到 AWS 并分别计费。自动检测支持会议中途切换普通话和英语。关闭时使用本地 Whisper。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Amazon Bedrock") {
