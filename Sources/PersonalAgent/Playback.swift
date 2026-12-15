@@ -62,6 +62,32 @@ extension VideoPart {
     }
 }
 
+// Keep the asset alive until its track is inserted. AVAssetTrack holds a weak reference.
+private struct AudioSource {
+    let asset: AVURLAsset
+    let track: AVAssetTrack
+    let range: CMTimeRange
+    let frame: Int64
+
+    static func load(_ clips: ArraySlice<Clip>) async -> [AudioSource] {
+        await withTaskGroup(of: AudioSource?.self) { group in
+            for clip in clips {
+                group.addTask {
+                    let file = AVURLAsset(url: clip.url)
+                    guard let track = try? await file.loadTracks(withMediaType: .audio).first,
+                          let range = try? await track.load(.timeRange), range.duration > .zero else { return nil }
+                    return AudioSource(asset: file, track: track, range: range, frame: clip.frame)
+                }
+            }
+            var ready: [AudioSource] = []
+            for await source in group {
+                if let source { ready.append(source) }
+            }
+            return ready.sorted { $0.frame < $1.frame }
+        }
+    }
+}
+
 struct Playback {
     let asset = AVMutableComposition()
     private(set) var layout: AVVideoComposition?
@@ -101,19 +127,19 @@ struct Playback {
             guard !parts.isEmpty, let track = result.addMutableTrack(withMediaType: .audio,
                 preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
             var end = CMTime.zero
-            for clip in parts {
+            // Open a bounded batch concurrently, then mutate the composition in capture order.
+            let batchSize = 32
+            for i in stride(from: 0, to: parts.count, by: batchSize) {
                 try Task.checkCancellation()
-                let file = AVURLAsset(url: clip.url)
-                // Place each readable segment by its capture time, leaving gaps on this track only.
-                guard let audio = try? await file.loadTracks(withMediaType: .audio).first,
-                      let range = try? await audio.load(.timeRange), range.duration > .zero else {
-                    try Task.checkCancellation()
-                    playback.skipped += 1
-                    continue
+                let batch = parts[i...].prefix(batchSize)
+                let ready = await AudioSource.load(batch)
+                try Task.checkCancellation()
+                playback.skipped += batch.count - ready.count
+                for part in ready {
+                    let at = max(end, CMTime(value: part.frame, timescale: 16000))
+                    try track.insertTimeRange(part.range, of: part.track, at: at)
+                    end = at + part.range.duration
                 }
-                let at = max(end, CMTime(value: clip.frame, timescale: 16000))
-                try track.insertTimeRange(range, of: audio, at: at)
-                end = at + range.duration
             }
             if end == .zero { result.removeTrack(track); continue }
             playback.audio[source] = track

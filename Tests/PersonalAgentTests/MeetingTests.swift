@@ -329,6 +329,7 @@ struct Checks {
         try await interruptionAndMix()
         try await quietTimeline()
         try await dualTrackPlayback()
+        try await batchedAudioChecks()
         try await exactMediaOffsets()
         try await cancelStalledEncoder()
         try await screenOnlyPlayback()

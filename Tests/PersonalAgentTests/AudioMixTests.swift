@@ -124,3 +124,35 @@ func cancelStalledEncoder() async throws {
     }
     print("PASS cancellation unblocks stalled MP3 writes and flushes without replacing prior files")
 }
+
+func batchedAudioChecks() async throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let meeting = Meeting(duration: 7, finished: true)
+    try db.save(meeting)
+    let folder = db.folder(meeting.id)
+    var clips: [Clip] = []
+    var expected: [Int16] = []
+    for i in 0..<70 {
+        let time = Double(i) / 10
+        let mic = Int16(1000 + 20 * i)
+        let system = Int16(100 + 6 * i)
+        let damaged = i == 31 || i == 32 || i == 64
+        for track in Track.allCases {
+            if track == .mic && i == 63 { continue }
+            let clip = Clip(folder: folder, track: track, time: time)
+            let wave = AudioChunk.wav(Array(repeating: track == .mic ? mic : system, count: 1600))
+            try (track == .system && damaged ? Data("bad".utf8) : wave).write(to: clip.url)
+            clips.append(clip)
+        }
+        let amplitude = ((i == 63 ? 0 : mic) + (damaged ? 0 : system)) / 2
+        expected += Array(repeating: amplitude, count: 1600)
+    }
+    let playback = try await Playback.mix(clips.reversed(), duration: meeting.duration)
+    let actual = try await mixedPCM(playback.asset, mix: playback.audioMix())
+    precondition(playback.skipped == 3 && actual.count == expected.count)
+    for i in expected.indices {
+        precondition(abs(Int(actual[i]) - Int(expected[i])) <= 1, "batch boundary at sample \(i)")
+    }
+    print("PASS 139 out-of-order WAVs, three damaged segments and a gap across batch boundaries")
+}
