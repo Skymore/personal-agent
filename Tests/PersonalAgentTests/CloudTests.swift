@@ -4,6 +4,17 @@ import os
 // Run the test process itself as the worker. No credentials or service calls are involved.
 func syntheticCloudWorker() {
     let args = Array(CommandLine.arguments.dropFirst())
+    // A rejected local profile can fail before any of a long transcript is read.
+    if args.first == "-region", args[3] == "8" { exit(8) }
+    if args.last == "converse", let model = args.dropLast().last, model.hasPrefix("slow:") {
+        if args.contains("-session") { _ = readLine() }
+        else { _ = FileHandle.standardInput.readDataToEndOfFile() }
+        let marker = String(model.dropFirst(5))
+        precondition(FileManager.default.createFile(atPath: marker, contents: nil))
+        sleep(10)
+        print("迟到的回复")
+        return
+    }
     if args.contains("-session") {
         let openAI = args.last == "openai"
         var count = 0
@@ -34,8 +45,6 @@ func syntheticCloudWorker() {
         print(#"{"start":0,"end":0.05,"text":"已恢复","final":true}"#)
         return
     }
-    // A rejected local profile can fail before any of a long transcript is read.
-    if args.first == "-region", args[3] == "8" { exit(8) }
     let data = FileHandle.standardInput.readDataToEndOfFile()
     if args.first == "-region", let code = Int32(args[3]) { exit(code) }
     if args.last == "assemblyai" {
@@ -65,13 +74,6 @@ func syntheticCloudWorker() {
     }
     precondition(args.prefix(4) == ["-region", "unit", "-profile", "test profile"])
     if args.last == "converse" {
-        if args[5].hasPrefix("slow:") {
-            let marker = String(args[5].dropFirst(5))
-            precondition(FileManager.default.createFile(atPath: marker, contents: nil))
-            sleep(10)
-            print("迟到的回复")
-            return
-        }
         if args[5] == "english" {
             let prompt = String(decoding: data, as: UTF8.self)
             precondition(prompt.contains("Write English meeting minutes") && prompt.contains("[00:00:00] System 合成内容"))
@@ -95,9 +97,48 @@ func syntheticCloudWorker() {
     print(#"{"start":0.1,"end":0.1,"text":"abandoned","final":false}"#)
 }
 
+private func slowCloudChecks(_ options: CloudOptions) async throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let markers = (0..<8).map { db.root.appending(path: "ready-\($0)") }
+    let start = ContinuousClock.now
+    let tasks = markers.enumerated().map { index, marker in
+        Task.detached(priority: .utility) {
+            var config = options
+            config.model = "slow:" + marker.path
+            if index.isMultiple(of: 2) {
+                return try await TranslationSession().translate("测试字幕", options: config)
+            }
+            return try await config.converse("会议内容")
+        }
+    }
+    while !markers.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) {
+        precondition(start.duration(to: .now) < .seconds(4), "workers did not start together")
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    let scheduled = await Task.detached(priority: .utility) { ContinuousClock.now }.value
+    for task in tasks { task.cancel() }
+    for task in tasks {
+        do { _ = try await task.value; preconditionFailure("expected cancellation") }
+        catch is CancellationError {}
+    }
+    precondition(start.duration(to: scheduled) < .seconds(4) && scheduled.duration(to: .now) < .seconds(2))
+    print("PASS Swift background tasks run while eight translation and summary workers wait for replies")
+}
+
 func cloudPipelineChecks() async throws {
     let options = CloudOptions(executable: Bundle.main.executableURL!, region: "unit", profile: "test profile",
                                model: "mock", language: "zh", speechProvider: .transcribe, provider: .bedrock)
+    try await slowCloudChecks(options)
+    var invalid = options
+    invalid.profile = "8"
+    let restarted = TranslationSession()
+    do {
+        _ = try await restarted.translate(String(repeating: "会议", count: 100_000), options: invalid)
+        preconditionFailure("ignored invalid profile")
+    } catch CloudError.awsConfig {}
+    let recovered = try await restarted.translate("恢复", options: options)
+    precondition(recovered == "1\n恢复")
     for provider in [TextProvider.bedrock, .openAI] {
         var config = options
         config.provider = provider
