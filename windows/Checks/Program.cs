@@ -276,6 +276,34 @@ if (args.Length == 3)
     Console.WriteLine("PASS C# client and native speech worker");
 }
 
+var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+var translated = new System.Collections.Concurrent.ConcurrentQueue<Cue>();
+var translations = new CaptionTranslations(async cue =>
+{
+    translated.Enqueue(cue);
+    await gate.Task;
+});
+foreach (var i in Enumerable.Range(0, 20))
+{
+    translations.Submit(new($"mic-{i}", i, i + 1, "mic", "原文"));
+    translations.Submit(new($"system-{i}", i, i + 1, "system", "原文"));
+}
+translations.Submit(new("note", 0, 0, null, "笔记"));
+Check(translated.Count == 2, "bounded translations");
+gate.SetResult();
+await translations.Finish();
+Check(translated.Count == 40 && translated.GroupBy(c => c.Track).All(g =>
+    g.Select(c => (int)c.Time).SequenceEqual(Enumerable.Range(0, 20))), "ordered translations");
+var blocker = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+var stopped = new CaptionTranslations(c => { translated.Enqueue(c); return blocker.Task; });
+stopped.Submit(new("first", 0, 1, "mic", "请求"));
+stopped.Submit(new("second", 1, 2, "mic", "排队"));
+stopped.Cancel();
+blocker.SetResult();
+await stopped.Finish();
+Check(translated.Count == 41 && translated.Last().Id == "first", "cancel pending translations");
+Console.WriteLine("PASS ordered and cancellable dual-track translation queue");
+
 var cloud = new Cloud(Environment.ProcessPath!, new CloudSettings { Profile = "test profile", Model = "test-model" });
 var events = new System.Collections.Concurrent.ConcurrentQueue<(Cue Cue, bool Final)>();
 var failures = new System.Collections.Concurrent.ConcurrentQueue<string>();

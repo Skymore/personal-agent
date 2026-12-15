@@ -11,6 +11,7 @@ sealed partial class MainWindow
     bool closed;
     readonly HashSet<string> draining = [];
     readonly HashSet<string> summarizing = [];
+    readonly Dictionary<string, CaptionTranslations> translations = [];
     readonly Button minutes = new() { Content = "纪要" };
 
     readonly Button repair = new();
@@ -23,6 +24,13 @@ sealed partial class MainWindow
     {
         if (cancelRepair != null) { cancelRepair.Cancel(); return; }
         if (Selected is not { } meeting || active != null) return;
+        if (translations.Remove(meeting.Id, out var pending))
+        {
+            pending.Cancel();
+            status.Text = "已停止翻译，已保存的译文会保留。";
+            Refresh();
+            return;
+        }
         using var stop = new CancellationTokenSource();
         cancelRepair = stop;
         repairing = meeting.Id;
@@ -67,6 +75,14 @@ sealed partial class MainWindow
         }
     }
 
+    async Task FinishTranslations(string id)
+    {
+        if (!translations.TryGetValue(id, out var queue)) return;
+        await queue.Finish();
+        if (closed || !translations.Remove(id)) return;
+        Refresh();
+    }
+
     void PrepareSpeech(Meeting meeting)
     {
         var dir = AppContext.BaseDirectory;
@@ -77,7 +93,7 @@ sealed partial class MainWindow
             preview.Text = "字幕不可用 · " + text;
             UpdateOverlay();
         });
-        void Deliver(Cue cue, bool final) => DispatcherQueue.TryEnqueue(async () =>
+        void Deliver(Cue cue, bool final) => DispatcherQueue.TryEnqueue(() =>
         {
             if (closed || cue.Track == null) return;
             try
@@ -94,20 +110,36 @@ sealed partial class MainWindow
                         recent[cue.Track] = cue;
                     ShowRecent();
                 }
-                if (!final || !service.Settings.Translate || cue.Text.Length == 0) return;
-                var translation = await service.Translate(cue.Text);
-                if (closed || library.GetCue(meeting.Id, cue.Id) is not { } latest ||
-                    latest.Text != cue.Text || latest.Translation != null) return;
-                var translated = latest with { Translation = translation };
-                SaveCue(meeting, translated);
-                if (active?.Id == meeting.Id && recent.GetValueOrDefault(cue.Track)?.Id == cue.Id)
-                {
-                    recent[cue.Track] = translated;
-                    ShowRecent();
-                }
+                if (final && cue.Text.Length > 0) translations.GetValueOrDefault(meeting.Id)?.Submit(cue);
             }
             catch (Exception ex) { Error(ex.Message); }
         });
+
+        if (service.Settings.Translate)
+        {
+            translations[meeting.Id] = new CaptionTranslations(async cue =>
+            {
+                try
+                {
+                    var translation = await Task.Run(() => service.Translate(cue.Text));
+                    if (closed || !translations.ContainsKey(meeting.Id) ||
+                        library.GetCue(meeting.Id, cue.Id) is not { } latest ||
+                        latest.Text != cue.Text || latest.Translation != null) return;
+                    var translated = latest with { Translation = translation };
+                    SaveCue(meeting, translated);
+                    if (active?.Id == meeting.Id && recent.GetValueOrDefault(cue.Track!)?.Id == cue.Id)
+                    {
+                        recent[cue.Track!] = translated;
+                        ShowRecent();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (!closed && translations.ContainsKey(meeting.Id) && (active == null || active.Id == meeting.Id))
+                        preview.Text = "字幕翻译失败 · " + ex.Message;
+                }
+            });
+        }
 
         if (service.Settings.Transcribe)
         {

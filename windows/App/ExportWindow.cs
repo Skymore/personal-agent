@@ -21,9 +21,12 @@ sealed partial class MainWindow
                 SuggestedStartLocation = PickerLocationId.DocumentsLibrary
             };
             WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-            picker.FileTypeChoices.Add("Markdown 纪要与逐字稿", new[] { ".md" });
-            picker.FileTypeChoices.Add("SRT 字幕", new[] { ".srt" });
-            picker.FileTypeChoices.Add("WebVTT 字幕", new[] { ".vtt" });
+            if (!translations.ContainsKey(meeting.Id))
+            {
+                picker.FileTypeChoices.Add("Markdown 纪要与逐字稿", new[] { ".md" });
+                picker.FileTypeChoices.Add("SRT 字幕", new[] { ".srt" });
+                picker.FileTypeChoices.Add("WebVTT 字幕", new[] { ".vtt" });
+            }
             picker.FileTypeChoices.Add("MP3 混合音频", new[] { ".mp3" });
             picker.FileTypeChoices.Add("M4A 混合音频", new[] { ".m4a" });
             if (ScreenPart.Scan(library.Folder(meeting.Id)).Any())

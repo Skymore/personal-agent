@@ -136,7 +136,16 @@ sealed partial class MainWindow : Window
             if (!stopping && active != null) await Toggle();
             else Refresh();
         };
-        Closed += (_, _) => { closed = true; cancelRepair?.Cancel(); desktop.Dispose(); StopPlayback(); ClosePicture(); library.Dispose(); };
+        Closed += (_, _) =>
+        {
+            closed = true;
+            cancelRepair?.Cancel();
+            foreach (var pending in translations.Values) pending.Cancel();
+            desktop.Dispose();
+            StopPlayback();
+            ClosePicture();
+            library.Dispose();
+        };
         Load();
         Refresh();
     }
@@ -193,8 +202,9 @@ sealed partial class MainWindow : Window
         minutes.IsEnabled = ready && !summarizing.Contains(Selected!.Id);
         export.IsEnabled = !exporting && ready;
         repair.Visibility = running || Selected == null ? Visibility.Collapsed : Visibility.Visible;
-        repair.Content = repairing == null ? "本地补全字幕" : "停止补全";
-        repair.IsEnabled = repairing != null || (minutes.IsEnabled && !exporting);
+        bool translating = ready && translations.ContainsKey(Selected!.Id);
+        repair.Content = repairing != null ? "停止补全" : translating ? "停止翻译" : "本地补全字幕";
+        repair.IsEnabled = repairing != null || translating || (minutes.IsEnabled && !exporting);
         transport.Visibility = !running && Selected != null ? Visibility.Visible : Visibility.Collapsed;
         follow.Visibility = Selected != null ? Visibility.Visible : Visibility.Collapsed;
         follow.Content = running ? "跟随实时" : "跟随播放";
@@ -237,6 +247,7 @@ sealed partial class MainWindow : Window
                 capture?.Dispose();
                 capture = null;
                 await FinishSpeech();
+                if (translations.Remove(meeting.Id, out var queued)) queued.Cancel();
                 if (Directory.Exists(library.Folder(meeting.Id)) && !AudioPart.Scan(library.Folder(meeting.Id)).Any()) library.RemoveEmpty(meeting.Id);
                 active = null;
                 status.Text = ex.Message;
@@ -278,6 +289,7 @@ sealed partial class MainWindow : Window
         try { await pending; }
         catch (Exception ex) { error = ex.Message; }
         draining.Remove(finished.Id);
+        _ = FinishTranslations(finished.Id);
         if (quitting)
         {
             if (draining.Count == 0 && active == null && !stopping) Close();

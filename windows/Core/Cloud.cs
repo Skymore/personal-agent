@@ -154,3 +154,25 @@ public sealed class StreamingTrack(Cloud cloud, string track, Action<Cue, bool> 
         return Task.WhenAll(sessions);
     }
 }
+
+// Submitted from the UI dispatcher. Each input has one in-flight translation at most.
+public sealed class CaptionTranslations(Func<Cue, Task> translate)
+{
+    readonly Dictionary<string, Task> pending = [];
+    public bool Cancelled { get; private set; }
+
+    public void Submit(Cue cue)
+    {
+        if (cue.Track == null || Cancelled) return;
+        pending[cue.Track] = Run(pending.GetValueOrDefault(cue.Track, Task.CompletedTask), cue);
+    }
+
+    async Task Run(Task previous, Cue cue)
+    {
+        await previous;
+        if (!Cancelled) await translate(cue);
+    }
+
+    public void Cancel() => Cancelled = true;
+    public Task Finish() => Task.WhenAll(pending.Values);
+}
