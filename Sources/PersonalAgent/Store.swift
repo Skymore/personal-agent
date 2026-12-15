@@ -51,7 +51,7 @@ final class Store: ObservableObject {
     var current: Meeting? { meetings.first { $0.id == selected } }
     var live: Meeting? { meetings.first { $0.id == liveID } }
     var latest: [Cue] {
-        (Array((live?.cues ?? []).suffix(6)) + previews.values).sorted { $0.time < $1.time }
+        live?.captions(previews: Array(previews.values)) ?? []
     }
 
     init() {

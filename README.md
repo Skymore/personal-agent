@@ -33,7 +33,7 @@ MP3 编码使用独立的 LAME 程序，本地构建会将程序和许可证复�
 | V | 录音期间选择显示器或窗口，或结束当前录屏 |
 | H | 隐藏或恢复窗口 |
 
-在记录库里点击逐字稿可跳转回放。点击标题旁的铅笔修改标题和项目，通过更多菜单导出 Markdown、SRT、WebVTT、混合 MP3、M4A 或 MP4。原始音频按麦克风和系统声音分别存放在 `~/Library/Application Support/PersonalAgent/Meetings`。每轨约 6 秒写入一个 WAV 文件，异常退出时未写入的尾段可能丢失。双轨约占 230 MB/小时。默认永久保存媒体。
+手写笔记和重点标记只进入记录库，不会在悬浮字幕中显示。在记录库里点击逐字稿可跳转回放。点击标题旁的铅笔修改标题和项目，通过更多菜单导出 Markdown、SRT、WebVTT、混合 MP3、M4A 或 MP4。原始音频按麦克风和系统声音分别存放在 `~/Library/Application Support/PersonalAgent/Meetings`。每轨约 6 秒写入一个 WAV 文件，异常退出时未写入的尾段可能丢失。双轨约占 230 MB/小时。默认永久保存媒体。
 
 ## 录屏
 

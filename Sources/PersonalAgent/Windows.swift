@@ -124,6 +124,7 @@ struct CaptionPanel: View {
     @AppStorage("size") var size = 20.0
 
     var body: some View {
+        let latest = store.latest
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Circle().fill(store.paused ? .orange : .red).frame(width: 7, height: 7)
@@ -132,10 +133,10 @@ struct CaptionPanel: View {
                 Spacer()
                 Text("Personal Agent").foregroundStyle(.secondary)
             }.font(.caption)
-            if store.latest.isEmpty {
+            if latest.isEmpty {
                 Text("等待语音…").foregroundStyle(.secondary)
             }
-            ForEach(store.latest.suffix(mode == "both" && store.latest.last?.translation != nil ? 1 : 2)) { cue in
+            ForEach(latest.suffix(mode == "both" && latest.last?.translation != nil ? 1 : 2)) { cue in
                 HStack(alignment: .firstTextBaseline) {
                     Text(cue.label).font(.caption).foregroundStyle(.mint)
                     VStack(alignment: .leading) {

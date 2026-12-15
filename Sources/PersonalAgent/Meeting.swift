@@ -83,6 +83,11 @@ struct Meeting: Identifiable, Codable {
         if cue.track == nil { hasNotes = true }
     }
 
+    func captions(previews: [Cue]) -> [Cue] {
+        let spoken = cues.reversed().lazy.filter { $0.track != nil }.prefix(2)
+        return (Array(spoken.reversed()) + previews).sorted { $0.time < $1.time }
+    }
+
     func matchesMetadata(_ query: String) -> Bool {
         query.isEmpty || ([title, project, summary, calendarLink?.title ?? ""] + (calendarLink?.attendees ?? [])).contains { $0.localizedCaseInsensitiveContains(query) }
     }

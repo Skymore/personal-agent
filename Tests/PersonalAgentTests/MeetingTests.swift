@@ -30,6 +30,11 @@ func searchAndSubtitles() {
     precondition(m.subtitles(vtt: false) == "1\n01:00:01,456 --> 01:00:02,000\n系统 · 讨论 Swift\n")
     precondition(m.subtitles(vtt: true).hasPrefix("WEBVTT\n\n1\n01:00:01.456"))
     precondition(m.markdown().contains("笔记"))
+    let draft = Cue(id: "draft", time: 3602, end: 3603, track: .mic, text: "preview")
+    for index in 0..<8 {
+        m.upsert(Cue(id: "note-\(index)", time: 3603, end: 3603, track: nil, text: "private"))
+    }
+    precondition(m.captions(previews: [draft]).map(\.id) == ["a", "draft"])
     m.cues[1].translation = "Discuss Swift"
     precondition(m.markdown().contains("Discuss Swift"))
     precondition(m.subtitles(vtt: true).contains("讨论 Swift\nDiscuss Swift"))
