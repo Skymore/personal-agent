@@ -1,0 +1,15 @@
+.build/
+.swiftpm/
+.DS_Store
+.env*
+*.xcuserstate
+xcuserdata/
+*.bin
+*.wav
+*.m4a
+*.mp4
+*.mov
+*.sqlite*
+*.log
+*.pem
+*.key
