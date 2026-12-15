@@ -346,11 +346,16 @@ func hourOfAudio() async throws {
     let meeting = Meeting()
     try db.save(meeting)
     let frames = (0..<1600).map { Int16(sin(Double($0) * 0.3) * 4000) }
+    let marks = [0, 60, 18000, 35999]
     let writer = SegmentWriter(folder: db.folder(meeting.id)) { _ in }
     let start = Date()
     for n in 0..<36000 {
         for track in Track.allCases {
-            try writer.append(frames, to: track, at: Double(n) * 0.1)
+            var samples = frames
+            if let index = marks.firstIndex(of: n) {
+                samples[0] = Int16(12000 + index) * (track == .mic ? 1 : -1)
+            }
+            try writer.append(samples, to: track, at: Double(n) * 0.1)
         }
     }
     try writer.flushAll()
@@ -364,7 +369,35 @@ func hourOfAudio() async throws {
     precondition(abs(duration.seconds - 3600) < 0.001)
     let tracks = try await mix.loadTracks(withMediaType: .audio)
     precondition(tracks.count == 2)
-    print("PASS 1h synthetic audio: write + recover \(loadStart.timeIntervalSince(start))s, compose \(Date().timeIntervalSince(loadStart))s")
+    let composeTime = Date().timeIntervalSince(loadStart)
+    for (index, tick) in marks.enumerated() {
+        let frame = tick * 1600
+        var found: [Int16] = []
+        for track in tracks {
+            let reader = try AVAssetReader(asset: mix)
+            reader.timeRange = CMTimeRange(start: CMTime(value: Int64(max(0, frame - 320)), timescale: 16000),
+                                           duration: CMTime(value: 640, timescale: 16000))
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+            reader.add(output)
+            precondition(reader.startReading())
+            while let sample = output.copyNextSampleBuffer() {
+                // Segment boundaries can emit a marker. Output PTS follows the composition timeline.
+                guard let block = sample.dataBuffer else { continue }
+                let startFrame = Int((sample.outputPresentationTimeStamp.seconds * 16000).rounded())
+                let offset = frame - startFrame
+                guard offset >= 0, offset < sample.numSamples else { continue }
+                var value: Int16 = 0
+                let status = CMBlockBufferCopyDataBytes(block, atOffset: offset * 2, dataLength: 2, destination: &value)
+                precondition(status == noErr)
+                found.append(value)
+            }
+            if let error = reader.error { throw error }
+        }
+        let amplitude = Int16(12000 + index)
+        precondition(found.sorted() == [-amplitude, amplitude], "expected marker at frame \(frame), found \(found)")
+    }
+    print("PASS sample-accurate seeks on both tracks at 0, 6, 1800 and 3599.9 seconds")
+    print("PASS 1h synthetic audio: write + recover \(loadStart.timeIntervalSince(start))s, compose \(composeTime)s")
 }
 
 @MainActor

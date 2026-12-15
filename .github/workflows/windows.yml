@@ -26,6 +26,8 @@ jobs:
           cache-dependency-path: cloud/go.sum
       - name: Check dual-track audio, SQLite and offline cloud protocol
         run: dotnet run --project windows/Checks -c Release
+      - name: Verify one hour of synthetic PCM and seek boundaries
+        run: dotnet run --project windows/Checks -c Release --no-build -- --hour
       - name: Encode synthetic screen frames
         timeout-minutes: 2
         run: dotnet run --project windows/VideoChecks -c Release

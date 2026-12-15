@@ -143,6 +143,7 @@ public sealed class MeetingMix : ISampleProvider
 {
     readonly AudioPart[] parts;
     long position;
+    int firstPart;
     public long Frames { get; }
     public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(AudioSession.Rate, 1);
 
@@ -158,8 +159,10 @@ public sealed class MeetingMix : ISampleProvider
         count = (int)Math.Min(count, Frames - position);
         if (count == 0) return 0;
         Array.Clear(buffer, offset, count);
-        foreach (var part in parts)
+        while (firstPart < parts.Length && parts[firstPart].End <= position) firstPart++;
+        for (int i = firstPart; i < parts.Length; i++)
         {
+            var part = parts[i];
             if (part.Frame >= position + count) break;
             if (part.End <= position) continue;
             long start = Math.Max(part.Frame, position);
@@ -168,8 +171,8 @@ public sealed class MeetingMix : ISampleProvider
             file.Position = 44 + 2 * (start - part.Frame);
             var bytes = new byte[length * 2];
             file.ReadExactly(bytes);
-            for (int i = 0; i < length; i++)
-                buffer[offset + start - position + i] += BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(i * 2)) / 65536f;
+            for (int frame = 0; frame < length; frame++)
+                buffer[offset + start - position + frame] += BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(frame * 2)) / 65536f;
         }
         position += count;
         return count;

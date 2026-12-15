@@ -92,6 +92,43 @@ try
     var meeting = Meeting.New(DateTimeOffset.Now);
     library.Save(meeting);
     var folder = library.Folder(meeting.Id);
+    if (args is ["--hour"])
+    {
+        var source = new AudioSession(folder, _ => { });
+        var voice = new short[6 * AudioSession.Rate];
+        var remote = new short[voice.Length];
+        for (int block = 0; block < 600; block++)
+        {
+            voice[0] = (short)(4000 + block);
+            remote[0] = 8000;
+            remote[^1] = (short)(-4000 - block);
+            source.Append("mic", voice, block * voice.Length);
+            source.Append("system", remote, block * voice.Length);
+        }
+        source.Finish();
+        Check(AudioPart.Scan(folder).Count() == 1200 && library.Meetings().Single().Duration == 3600, "hour recovery");
+        var mixed = new MeetingMix(folder);
+        var buffer = new float[4096];
+        long cursor = 0;
+        while (mixed.Read(buffer, 0, buffer.Length) is int count && count > 0)
+        {
+            for (int j = 0; j < count; j++, cursor++)
+            {
+                long block = cursor / voice.Length, at = cursor % voice.Length;
+                long expected = at == 0 ? 12000 + block : at == voice.Length - 1 ? -4000 - block : 0;
+                if (buffer[j] != expected / 65536f) throw new InvalidOperationException($"mix drift at {cursor}");
+            }
+        }
+        Check(cursor == 3600 * 16000, "full mixed timeline");
+        foreach (int block in new[] { 1, 300, 599 })
+        {
+            var window = new MeetingMix(folder, block * 6d - .01);
+            Check(window.Read(buffer, 0, 320) == 320 && buffer[159] == (-3999 - block) / 65536f &&
+                buffer[160] == (12000 + block) / 65536f, "seek across segment boundary");
+        }
+        Console.WriteLine("PASS 1h C# dual-track mix, 1200 segments, full PCM markers and random seeks");
+        return;
+    }
     var updates = new List<SpeechChunk>();
     var session = new AudioSession(folder, updates.Add);
     var system = Enumerable.Repeat((short)8192, 16000).ToArray();
