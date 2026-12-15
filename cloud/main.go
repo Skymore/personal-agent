@@ -256,6 +256,20 @@ func bedrockText(output *bedrockruntime.ConverseOutput) (string, error) {
 	return text, nil
 }
 
+var errAWSConfig = errors.New("unable to load AWS configuration")
+
+func loadAWS(ctx context.Context, region, profile string) (aws.Config, error) {
+	opts := []func(*config.LoadOptions) error{config.WithRegion(strings.TrimSpace(region))}
+	if name := strings.TrimSpace(profile); name != "" {
+		opts = append(opts, config.WithSharedConfigProfile(name))
+	}
+	cfg, err := config.LoadDefaultConfig(ctx, opts...)
+	if err != nil || cfg.Region == "" {
+		return aws.Config{}, errAWSConfig
+	}
+	return cfg, nil
+}
+
 func run() error {
 	region := flag.String("region", "", "AWS region")
 	profile := flag.String("profile", "", "shared AWS profile")
@@ -270,11 +284,7 @@ func run() error {
 	if flag.Arg(0) == "openai" {
 		return openAI(ctx, http.DefaultClient, *model, os.Stdin, os.Stdout)
 	}
-	opts := []func(*config.LoadOptions) error{config.WithRegion(*region)}
-	if *profile != "" {
-		opts = append(opts, config.WithSharedConfigProfile(*profile))
-	}
-	cfg, err := config.LoadDefaultConfig(ctx, opts...)
+	cfg, err := loadAWS(ctx, *region, *profile)
 	if err != nil {
 		return err
 	}
@@ -300,6 +310,8 @@ func exitCode(err error) int {
 		return 5
 	case errServiceLimit:
 		return 6
+	case errAWSConfig:
+		return 8
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return 7

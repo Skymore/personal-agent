@@ -58,23 +58,24 @@ struct CloudOptions {
         tool.standardOutput = output
         let exit = try tool.runWithExitStatus()
         return try await withTaskCancellationHandler {
-            let result = await Task.detached(priority: .utility) {
-                do {
+            let (response, status, sent) = await Task.detached(priority: .utility) {
+                let sent = Result {
                     defer { try? input.fileHandleForWriting.close() }
                     try input.fileHandleForWriting.write(contentsOf: payload)
                 }
                 let response = output.fileHandleForReading.readDataToEndOfFile()
-                return (response, await exit.value)
-            }.result
+                return (response, await exit.value, sent)
+            }.value
             try Task.checkCancellation()
-            let (response, status) = try result.get()
+            // A profile error can close stdin before a long transcript finishes writing.
             switch status {
-            case 0: break
+            case 0: try sent.get()
             case 3: throw CloudError.truncated
             case 4: throw CloudError.noAnswer
             case 5: throw provider == .openAI ? CloudError.openAIAuth : CloudError.awsAuth
             case 6: throw provider == .openAI ? CloudError.openAILimit : CloudError.bedrockLimit
             case 7: throw CloudError.bedrockTimeout
+            case 8: throw CloudError.awsConfig
             default: throw provider == .openAI ? CloudError.openAI : CloudError.bedrock
             }
             return String(decoding: response, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -85,13 +86,14 @@ struct CloudOptions {
 }
 
 enum CloudError: LocalizedError {
-    case speech(SpeechProvider), bedrock, model(TextProvider), backlog, truncated, noAnswer
+    case speech(SpeechProvider), bedrock, model(TextProvider), backlog, truncated, noAnswer, awsConfig
     case awsAuth, bedrockLimit, bedrockTimeout, speechLimit(SpeechProvider), speechTimeout(SpeechProvider)
     case missingKey(ServiceKey), keychain(ServiceKey), assemblyAuth, openAI, openAIAuth, openAILimit
     var errorDescription: String? {
         switch self {
         case .backlog: return "云端识别积压，已停止发送此音轨。录音继续保存，可在会后用本地模型补全。"
         case .speech(let service): return "\(service.rawValue) 连接失败，请检查配置和网络。已采集的录音仍保存在本机。"
+        case .awsConfig: return "无法加载 AWS 配置，请检查区域、Profile 名称和本机配置文件。"
         case .awsAuth: return "AWS 拒绝访问，请检查所选配置的凭证是否过期，以及服务权限。"
         case .bedrockLimit: return "已达到 Amazon Bedrock 用量或请求速率限制。"
         case .bedrockTimeout: return "Amazon Bedrock 请求超时，请检查网络。"
@@ -203,6 +205,7 @@ final class SpeechStream {
                 case 5: throw service == .assemblyAI ? CloudError.assemblyAuth : CloudError.awsAuth
                 case 6: throw CloudError.speechLimit(service)
                 case 7: throw CloudError.speechTimeout(service)
+                case 8: throw CloudError.awsConfig
                 default: throw CloudError.speech(service)
                 }
             } catch { deliver(.failure(error as? CloudError ?? .speech(service)), true, offset) }

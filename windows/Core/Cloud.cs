@@ -27,6 +27,7 @@ public sealed class Cloud(string executable, CloudSettings settings, Func<string
     Func<string>? readAssemblyKey = null)
 {
     public CloudSettings Settings => settings;
+    const string AwsConfig = "无法加载 AWS 配置，请检查区域、Profile 名称和本机配置文件。";
     const string AwsAuth = "AWS 拒绝访问，请检查所选配置的凭证是否过期，以及服务权限。";
 
     Process Start(params string[] args)
@@ -68,23 +69,27 @@ public sealed class Cloud(string executable, CloudSettings settings, Func<string
             catch (InvalidOperationException) { } // Already exited.
         });
         var result = child.StandardOutput.ReadToEndAsync();
+        // The worker may reject the AWS profile before reading a long transcript.
+        IOException? pipeError = null;
         try
         {
-            await child.StandardInput.WriteAsync(prompt);
-            child.StandardInput.Close();
+            using var input = child.StandardInput;
+            await input.WriteAsync(prompt);
         }
-        catch (IOException) when (cancellation.IsCancellationRequested) { }
+        catch (IOException ex) { pipeError = ex; }
         await child.WaitForExitAsync();
         var text = (await result).Trim();
         cancellation.ThrowIfCancellationRequested();
         return child.ExitCode switch
         {
+            0 when pipeError != null => throw pipeError,
             0 => text,
             3 => throw new InvalidOperationException("已达到模型的上下文或输出上限。本次结果未保存，请选择支持更长内容的模型。"),
             4 => throw new InvalidOperationException("模型未返回可用的完整文字。本次结果未保存。"),
             5 when !settings.UseOpenAI => throw new InvalidOperationException(AwsAuth),
             6 when !settings.UseOpenAI => throw new InvalidOperationException("已达到 Amazon Bedrock 用量或请求速率限制。"),
             7 => throw new InvalidOperationException("Amazon Bedrock 请求超时，请检查网络。"),
+            8 => throw new InvalidOperationException(AwsConfig),
             5 => throw new InvalidOperationException("OpenAI 拒绝访问，请检查 API 密钥和模型权限。"),
             6 => throw new InvalidOperationException("已达到 OpenAI 用量或请求速率限制。"),
             _ when settings.UseOpenAI => throw new InvalidOperationException("OpenAI 请求失败，请检查模型 ID 和网络。"),
@@ -183,6 +188,7 @@ public sealed class Cloud(string executable, CloudSettings settings, Func<string
             5 => settings.UseAssemblyAI ? "AssemblyAI 拒绝访问，请检查 API 密钥及账户状态。" : AwsAuth,
             6 => $"已达到 {service} 并发或用量限制。",
             7 => $"{service} 连接超时，请检查网络。",
+            8 => AwsConfig,
             _ => $"{service} 连接中断。"
         });
         if (pipeError != null) throw pipeError;

@@ -41,4 +41,4 @@ agent-cloud 访问 AWS 时使用 AWS SDK 默认凭据链，公共参数为 `-reg
 - `-model <模型 ID> converse` 输入一段 UTF-8 提示，关闭输入后读取完整的 UTF-8 回复。辅助进程检查 [Amazon Bedrock Converse 的 stopReason](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html)。仅接受 end_turn 或 stop_sequence 结束的非空文字。退出码 3 表示上下文或输出长度超限，4 表示模型未返回可用的完整内容。两种情况都不会写出部分结果。
 - `-model <模型 ID> openai` 使用 [OpenAI Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create/)。通过标准输入传递含 `key` 和 `prompt` 的 UTF-8 JSON。进程将密钥放入 Authorization 头，发送 `model`、`input` 和 `store: false`，忽略推理项，只提取已完成消息中的 `output_text`。遇到拒绝、未完成、空内容时不写出部分结果。退出码 3 和 4 与 Bedrock 一致，5 代表认证或权限错误，6 代表限流或配额不足。此模式不加载 AWS 配置。
 
-AWS 和 AssemblyAI 请求遇到可识别的凭证或权限错误时返回 5，限流或配额不足返回 6，超时返回 7。两种语音服务的建连、单次发送和结束后等待定稿各有 15 秒期限，Bedrock 单次请求期限为 90 秒。应用根据退出码显示对应提示，辅助进程不会打印服务返回的错误正文。
+AWS 和 AssemblyAI 请求遇到可识别的凭证或权限错误时返回 5，限流或配额不足返回 6，超时返回 7。两种语音服务的建连、单次发送和结束后等待定稿各有 15 秒期限，Bedrock 单次请求期限为 90 秒。AWS 本地配置加载失败或无法确定区域时返回 8。即使辅助程序在读完逐字稿前就已退出，应用也优先报告服务错误。应用根据退出码显示对应提示，辅助进程不会打印服务返回的错误正文。

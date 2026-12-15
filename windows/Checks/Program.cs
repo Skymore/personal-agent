@@ -111,7 +111,7 @@ if (args.Length > 0 && args[0] == "-region")
     }
     if (int.TryParse(args[3], out var code))
     {
-        if (args.Last() == "converse") await Console.In.ReadToEndAsync();
+        if (code != 8 && args.Last() == "converse") await Console.In.ReadToEndAsync();
         Environment.Exit(code);
     }
     Check(args[1] == "us-west-2" && args[2] == "-profile" && args[3] == "test profile", "cloud options");
@@ -877,11 +877,12 @@ Check(!cloud.Settings.UseOpenAI && cloud.Settings.ProviderName == "Amazon Bedroc
 foreach (var (profile, modelError, speechError) in new[] {
     ("5", "AWS 拒绝访问", "AWS 拒绝访问"),
     ("6", "Bedrock 用量", "Transcribe 并发"),
-    ("7", "Bedrock 请求超时", "Transcribe 连接超时")
+    ("7", "Bedrock 请求超时", "Transcribe 连接超时"),
+    ("8", "AWS 配置", "AWS 配置")
 })
 {
     var rejected = new Cloud(Environment.ProcessPath!, cloud.Settings with { Profile = profile });
-    try { await rejected.Converse("会议内容"); throw new Exception("ignored AWS error"); }
+    try { await rejected.Converse(profile == "8" ? new string('云', 400000) : "会议内容"); throw new Exception("ignored AWS error"); }
     catch (InvalidOperationException ex) { Check(ex.Message.Contains(modelError), "AWS text errors"); }
     var reported = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
     var track = new StreamingTrack(rejected, "system", (_, _, _) => throw new Exception("unexpected cue"),

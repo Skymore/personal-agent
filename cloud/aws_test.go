@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -185,5 +187,31 @@ func TestTranscribePrematureEnd(t *testing.T) {
 	feed := io.MultiReader(bytes.NewReader(make([]byte, 3200)), input)
 	if err := transcribe(ctx, cfg, transcriptionInput("auto", false), feed, io.Discard, time.Second); exitCode(err) != 1 {
 		t.Fatalf("server ended before local EOF: %v", err)
+	}
+}
+
+func TestLocalAWSProfile(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "config")
+	t.Setenv("AWS_CONFIG_FILE", path)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(root, "credentials"))
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	t.Setenv("AWS_REGION", "")
+	t.Setenv("AWS_DEFAULT_REGION", "")
+	if err := os.WriteFile(path, []byte("[profile synthetic profile]\nregion=us-west-2\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ region, profile, want string }{
+		{"", "  synthetic profile  ", "us-west-2"},
+		{" us-east-1 ", "synthetic profile", "us-east-1"},
+	} {
+		cfg, err := loadAWS(context.Background(), tc.region, tc.profile)
+		if err != nil || cfg.Region != tc.want {
+			t.Fatalf("region %q expected %q, %v", cfg.Region, tc.want, err)
+		}
+	}
+	_, err := loadAWS(context.Background(), "us-west-2", "missing private profile")
+	if exitCode(err) != 8 || strings.Contains(err.Error(), "private") {
+		t.Fatalf("missing profile error %v", err)
 	}
 }

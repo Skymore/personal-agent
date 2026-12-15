@@ -12,6 +12,8 @@ func syntheticCloudWorker() {
         print(#"{"start":0,"end":0.05,"text":"已恢复","final":true}"#)
         return
     }
+    // A rejected local profile can fail before any of a long transcript is read.
+    if args.first == "-region", args[3] == "8" { exit(8) }
     let data = FileHandle.standardInput.readDataToEndOfFile()
     if args.first == "-region", let code = Int32(args[3]) { exit(code) }
     if args.last == "assemblyai" {
@@ -105,13 +107,15 @@ func cloudPipelineChecks() async throws {
     print("PASS offline AWS worker pipes, PCM, gaps, resume, partial IDs and Converse")
     for (profile, modelError, speechError) in [("5", CloudError.awsAuth, CloudError.awsAuth),
                                                ("6", .bedrockLimit, .speechLimit(.transcribe)),
-                                               ("7", .bedrockTimeout, .speechTimeout(.transcribe))] {
+                                               ("7", .bedrockTimeout, .speechTimeout(.transcribe)),
+                                               ("8", .awsConfig, .awsConfig)] {
         var rejected = options
         rejected.profile = profile
         do {
-            _ = try await rejected.converse("会议内容")
+            let text = profile == "8" ? String(repeating: "会议内容", count: 100_000) : "会议内容"
+            _ = try await rejected.converse(text)
             preconditionFailure("ignored AWS failure")
-        } catch { precondition(error.localizedDescription == modelError.localizedDescription) }
+        } catch { precondition(error.localizedDescription == modelError.localizedDescription, error.localizedDescription) }
         let failures = OSAllocatedUnfairLock(initialState: [String]())
         let track = SpeechStream(.system, config: rejected) { result, _, _ in
             if case .failure(let error) = result { failures.withLock { $0.append(error.localizedDescription) } }
