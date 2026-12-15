@@ -1,0 +1,105 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+
+namespace PersonalAgent;
+
+sealed partial class MainWindow
+{
+    readonly Preferences preferences = Preferences.Load();
+    readonly Desktop desktop;
+    bool hidden;
+    bool dialogOpen;
+
+    void ApplyDesktop()
+    {
+        desktop.Style(preferences.ClickThrough, preferences.Opacity, preferences.Size);
+        AppWindow.IsShownInSwitchers = !preferences.HideTaskbar || !desktop.CanRestore;
+        UpdateOverlay();
+    }
+
+    void UpdateOverlay()
+    {
+        var state = capture?.Paused == true ? "已暂停" : capture?.Muted == true ? "麦克风已关闭" : "录制中";
+        var content = string.IsNullOrWhiteSpace(preview.Text) ? "等待语音…" : preview.Text;
+        desktop.Update(!hidden && capture != null && preferences.Captions && !stopping, state + "   ·   " + content);
+    }
+
+    void Restore()
+    {
+        hidden = false;
+        AppWindow.Show();
+        Activate();
+        UpdateOverlay();
+    }
+
+    async void Shortcut(char key)
+    {
+        try
+        {
+            if (key == 'H')
+            {
+                if (hidden) Restore();
+                else { hidden = true; AppWindow.Hide(); UpdateOverlay(); }
+                return;
+            }
+            if (dialogOpen || stopping) return;
+            if (key == 'R') { await Toggle(); return; }
+            if (key == 'L')
+            {
+                preferences.Captions = !preferences.Captions;
+                preferences.Save();
+                UpdateOverlay();
+            }
+            if (capture == null) return;
+            switch (key)
+            {
+                case 'P': capture.Pause(); break;
+                case 'M': capture.ToggleMic(); break;
+                case 'B': AddNote("重点"); break;
+                case 'N': Restore(); note.Focus(FocusState.Programmatic); break;
+            }
+            Refresh();
+        }
+        catch (Exception ex) { preview.Text = ex.Message; }
+    }
+
+    async Task Settings()
+    {
+        if (dialogOpen) return;
+        dialogOpen = true;
+        try
+        {
+            var captions = new CheckBox { Content = "录音时显示悬浮字幕", IsChecked = preferences.Captions };
+            var through = new CheckBox { Content = "鼠标穿透（关闭后可拖动浮窗）", IsChecked = preferences.ClickThrough };
+            var hide = new CheckBox { Content = "隐藏任务栏和任务切换器入口", IsChecked = desktop.CanRestore && preferences.HideTaskbar,
+                IsEnabled = desktop.CanRestore };
+            var size = new Slider { Header = "字号", Minimum = 14, Maximum = 30, Value = preferences.Size };
+            var opacity = new Slider { Header = "不透明度", Minimum = 25, Maximum = 100, Value = preferences.Opacity };
+            var panel = new StackPanel { Spacing = 6 };
+            foreach (var control in new Control[] { captions, through, hide, size, opacity }) panel.Children.Add(control);
+            panel.Children.Add(new TextBlock
+            {
+                Text = "Ctrl + Alt + Shift 加以下字母\nR 录音　P 暂停　M 麦克风　B 重点\nN 笔记　L 字幕　H 隐藏或恢复\n" +
+                    (desktop.MissingKeys.Length == 0 ? "" : "未能注册：" + desktop.MissingKeys + "\n") +
+                    (desktop.ExclusionRequested ? "已请求系统排除捕获，请在共享接收端验证。" : "系统未能排除捕获，共享前请隐藏窗口。"),
+                TextWrapping = TextWrapping.Wrap
+            });
+            var dialog = new ContentDialog
+            {
+                Title = "窗口与快捷键", XamlRoot = Content.XamlRoot, Content = panel,
+                PrimaryButtonText = "保存", CloseButtonText = "取消"
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            preferences.Captions = captions.IsChecked == true;
+            preferences.ClickThrough = through.IsChecked == true;
+            preferences.HideTaskbar = hide.IsChecked == true;
+            preferences.Opacity = (int)opacity.Value;
+            preferences.Size = (int)size.Value;
+            preferences.Save();
+            ApplyDesktop();
+        }
+        catch (Exception ex) { status.Text = ex.Message; }
+        finally { dialogOpen = false; }
+    }
+}

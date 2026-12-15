@@ -1,0 +1,147 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+namespace PersonalAgent;
+
+// Both windows belong to the WinUI dispatcher thread. Keep the subclass delegate
+// rooted until both HWNDs have been detached.
+sealed class Desktop : IDisposable
+{
+    const int ExStyle = -20;
+    const int Layered = 0x80000, Tool = 0x80, NoActivate = 0x08000000, Transparent = 0x20;
+    const uint Popup = 0x80000000;
+    const uint Paint = 0xF, EraseBackground = 0x14, HitTest = 0x84, Hotkey = 0x312;
+    const uint CtrlAltShiftNoRepeat = 0x4007;
+    const uint ExcludeFromCapture = 0x11;
+    readonly nint main;
+    readonly nint panel;
+    readonly Subclass callback;
+    readonly Action<char> invoke;
+    readonly HashSet<char> registered = [];
+    readonly nint brush = CreateSolidBrush(0x251D17);
+    nint font;
+    string text = "";
+    bool visible;
+
+    public bool CanRestore => registered.Contains('H');
+    public bool ExclusionRequested { get; }
+    public string MissingKeys { get; }
+
+    public Desktop(nint window, Action<char> invoke)
+    {
+        this.invoke = invoke;
+        main = window;
+        callback = WindowProc;
+        double scale = GetDpiForWindow(main) / 96d;
+        int width = Math.Min((int)(760 * scale), GetSystemMetrics(0) - 40);
+        int height = (int)(156 * scale);
+        panel = CreateWindowExW(Layered | Tool | NoActivate, "STATIC", "", Popup,
+            (GetSystemMetrics(0) - width) / 2, GetSystemMetrics(1) - height - (int)(92 * scale),
+            width, height, 0, 0, 0, 0);
+        if (panel == 0 || !SetWindowSubclass(panel, callback, 1, 0) || !SetWindowSubclass(main, callback, 1, 0))
+            throw new Win32Exception();
+        const string keys = "HRPMBNL";
+        foreach (var key in keys)
+            if (RegisterHotKey(main, key, CtrlAltShiftNoRepeat, key)) registered.Add(key);
+        MissingKeys = string.Join(", ", keys.Where(key => !registered.Contains(key)));
+        ExclusionRequested = SetWindowDisplayAffinity(panel, ExcludeFromCapture) &
+                             SetWindowDisplayAffinity(main, ExcludeFromCapture);
+    }
+
+    public void Style(bool clickThrough, int opacity, int points)
+    {
+        SetWindowLongPtrW(panel, ExStyle, Layered | Tool | NoActivate | (clickThrough ? Transparent : 0));
+        SetLayeredWindowAttributes(panel, 0, (byte)(opacity * 255 / 100), 2);
+        if (font != 0) DeleteObject(font);
+        font = CreateFontW(-(int)(points * GetDpiForWindow(panel) / 96), 0, 0, 0, 500,
+            0, 0, 0, 1, 0, 0, 5, 0, "Microsoft YaHei UI");
+        InvalidateRect(panel, 0, false);
+    }
+
+    public void Update(bool show, string value)
+    {
+        if (value != text)
+        {
+            text = value;
+            InvalidateRect(panel, 0, false);
+        }
+        if (visible == show) return;
+        visible = show;
+        if (show) SetWindowPos(panel, -1, 0, 0, 0, 0, 0x53); // Topmost, show without activation.
+        else ShowWindow(panel, 0);
+    }
+
+    nint WindowProc(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data)
+    {
+        if (hwnd == main && message == Hotkey && registered.Contains((char)wParam))
+        {
+            invoke((char)wParam);
+            return 0;
+        }
+        if (hwnd == panel)
+        {
+            if (message == HitTest) return 2; // HTCAPTION lets the user drag the entire panel.
+            if (message == EraseBackground) return 1;
+            if (message == Paint)
+            {
+                var dc = BeginPaint(hwnd, out var paint);
+                GetClientRect(hwnd, out var rect);
+                FillRect(dc, ref rect, brush);
+                SetTextColor(dc, 0xF8F6F2);
+                SetBkMode(dc, 1);
+                var old = SelectObject(dc, font);
+                rect.Left += 18; rect.Top += 12; rect.Right -= 18; rect.Bottom -= 10;
+                DrawTextW(dc, text, -1, ref rect, 0x810); // Wrap, preserving ampersands in captions.
+                SelectObject(dc, old);
+                EndPaint(hwnd, ref paint);
+                return 0;
+            }
+        }
+        return DefSubclassProc(hwnd, message, wParam, lParam);
+    }
+
+    public void Dispose()
+    {
+        foreach (var key in registered) UnregisterHotKey(main, key);
+        RemoveWindowSubclass(main, callback, 1);
+        RemoveWindowSubclass(panel, callback, 1);
+        DestroyWindow(panel);
+        DeleteObject(font);
+        DeleteObject(brush);
+    }
+
+    delegate nint Subclass(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data);
+    [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential, Size = 72)] struct PaintStruct { public nint DC; }
+    [DllImport("comctl32.dll")] static extern bool SetWindowSubclass(nint hwnd, Subclass proc, nuint id, nuint data);
+    [DllImport("comctl32.dll")] static extern bool RemoveWindowSubclass(nint hwnd, Subclass proc, nuint id);
+    [DllImport("comctl32.dll")] static extern nint DefSubclassProc(nint hwnd, uint msg, nuint wp, nint lp);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    static extern nint CreateWindowExW(int ex, string cls, string title, uint style, int x, int y, int w, int h,
+        nint parent, nint menu, nint instance, nint param);
+    [DllImport("user32.dll")] static extern bool DestroyWindow(nint hwnd);
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(nint hwnd, int id, uint flags, uint key);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(nint hwnd, int id);
+    [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(nint hwnd, uint affinity);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(nint h, nint next, int x, int y, int w, int height, uint flags);
+    [DllImport("user32.dll")] static extern bool ShowWindow(nint hwnd, int mode);
+    [DllImport("user32.dll")] static extern nint SetWindowLongPtrW(nint hwnd, int index, nint value);
+    [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(nint hwnd, uint key, byte opacity, uint flags);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(nint hwnd);
+    [DllImport("user32.dll")] static extern bool InvalidateRect(nint hwnd, nint rect, bool erase);
+    [DllImport("user32.dll")] static extern nint BeginPaint(nint hwnd, out PaintStruct paint);
+    [DllImport("user32.dll")] static extern bool EndPaint(nint hwnd, ref PaintStruct paint);
+    [DllImport("user32.dll")] static extern bool GetClientRect(nint hwnd, out Rect rect);
+    [DllImport("user32.dll")] static extern int FillRect(nint dc, ref Rect rect, nint brush);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern int DrawTextW(nint dc, string text, int length, ref Rect rect, uint flags);
+    [DllImport("gdi32.dll")] static extern nint CreateSolidBrush(uint color);
+    [DllImport("gdi32.dll")] static extern uint SetTextColor(nint dc, uint color);
+    [DllImport("gdi32.dll")] static extern int SetBkMode(nint dc, int mode);
+    [DllImport("gdi32.dll")] static extern nint SelectObject(nint dc, nint handle);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(nint handle);
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern nint CreateFontW(int height, int width, int angle, int orientation, int weight, uint italic, uint underline,
+        uint strikeout, uint charset, uint precision, uint clip, uint quality, uint pitch, string name);
+}

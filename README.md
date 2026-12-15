@@ -77,7 +77,7 @@ MP3 编码使用独立的 LAME 程序，本地构建会将程序和许可证复�
 
 ## Windows 开发版
 
-Windows x64 使用 WinUI 3、WASAPI 和同一个本地 Whisper 进程。已接入双轨音频、暂停和静音、重点和笔记、逐字稿、本地检索及混合回放。Windows 与 Mac 共用 SQLite 表结构和媒体命名规则。Windows 录屏、悬浮字幕、全局快捷键、AWS 和日历仍在开发。
+Windows x64 使用 WinUI 3、WASAPI 和同一个本地 Whisper 进程。已接入双轨音频、暂停和静音、重点和笔记、逐字稿、本地检索及混合回放。Windows 与 Mac 共用 SQLite 表结构和媒体命名规则。在「设置」里可以调节浮窗字号和不透明度、切换鼠标穿透及隐藏任务栏入口。Windows 使用 Ctrl + Alt + Shift 加 R、P、M、B、N、L、H，对应上方快捷键表。恢复键 H 被占用时不会隐藏任务栏入口。共享时请在接收端验证浮窗与主窗口是否可见。Windows 录屏、AWS 和日历仍在开发。
 
 在装有 .NET 8 SDK、Visual Studio 2022 C++ 桌面工具、Windows SDK、CMake、Git 和 PowerShell 7.3+ 的 Windows 主机运行以下命令。
 

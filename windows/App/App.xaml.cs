@@ -1,7 +1,7 @@
 using Cue = PersonalAgent.Core.Cue;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
+using System.Collections.ObjectModel;
 using NAudio.Wave;
 using PersonalAgent.Core;
 using Windows.Graphics;
@@ -27,6 +27,8 @@ sealed partial class MainWindow : Window
         "PersonalAgent", "Meetings"));
     readonly ListView meetings = new();
     readonly ListView transcript = new();
+    readonly ObservableCollection<Cue> rows = [];
+    readonly Dictionary<string, Cue> recent = [];
     readonly TextBox search = new() { PlaceholderText = "搜索会议或逐字稿" };
     readonly TextBox note = new() { PlaceholderText = "写下笔记并按回车" };
     readonly TextBlock status = new() { Text = "就绪 · 录制前请先征得与会者同意", TextWrapping = TextWrapping.Wrap };
@@ -49,6 +51,10 @@ sealed partial class MainWindow : Window
     public MainWindow()
     {
         Title = "Personal Agent";
+        desktop = new Desktop(WinRT.Interop.WindowNative.GetWindowHandle(this),
+            key => DispatcherQueue.TryEnqueue(() => Shortcut(key)));
+        ApplyDesktop();
+        if (desktop.MissingKeys.Length > 0) status.Text = "快捷键已被占用：" + desktop.MissingKeys;
         AppWindow.Resize(new SizeInt32(1080, 700));
         var root = new Grid { Padding = new Thickness(20), ColumnSpacing = 22 };
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(280) });
@@ -64,19 +70,21 @@ sealed partial class MainWindow : Window
         for (var i = 0; i < 6; i++) detail.RowDefinitions.Add(new RowDefinition
             { Height = i == 4 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
         var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        foreach (var button in new[] { record, pause, mute, mark, play }) controls.Children.Add(button);
-        FrameworkElement[] rows = [title, controls, status, preview, transcript, note];
-        for (int i = 0; i < rows.Length; i++)
+        var settings = new Button { Content = "设置" };
+        settings.Click += async (_, _) => await Settings();
+        foreach (var button in new[] { record, pause, mute, mark, play, settings }) controls.Children.Add(button);
+        FrameworkElement[] layout = [title, controls, status, preview, transcript, note];
+        for (int i = 0; i < layout.Length; i++)
         {
-            Grid.SetRow(rows[i], i);
-            detail.Children.Add(rows[i]);
+            Grid.SetRow(layout[i], i);
+            detail.Children.Add(layout[i]);
         }
         Grid.SetColumn(detail, 1);
         root.Children.Add(detail);
         Content = root;
         record.Click += async (_, _) => await Toggle();
-        pause.Click += (_, _) => { capture?.Pause(); Refresh(); };
-        mute.Click += (_, _) => { capture?.ToggleMic(); Refresh(); };
+        pause.Click += (_, _) => Shortcut('P');
+        mute.Click += (_, _) => Shortcut('M');
         mark.Click += (_, _) => AddNote("重点");
         note.KeyDown += (_, e) =>
         {
@@ -91,9 +99,11 @@ sealed partial class MainWindow : Window
         {
             StopPlayback();
             title.Text = Selected?.Title ?? "个人会议助手";
-            transcript.ItemsSource = Selected == null ? null : library.Transcript(Selected.Id);
+            rows.Clear();
+            if (Selected != null) foreach (var cue in library.Transcript(Selected.Id)) rows.Add(cue);
             Refresh();
         };
+        transcript.ItemsSource = this.rows;
         transcript.IsItemClickEnabled = true;
         transcript.ItemClick += (_, e) => { if (e.ClickedItem is Cue cue) Play(cue.Time); };
         play.Click += (_, _) => { if (output != null) StopPlayback(); else Play(0); };
@@ -105,7 +115,7 @@ sealed partial class MainWindow : Window
             quitting = true;
             if (!stopping) await Toggle();
         };
-        Closed += (_, _) => { StopPlayback(); library.Dispose(); };
+        Closed += (_, _) => { desktop.Dispose(); StopPlayback(); library.Dispose(); };
         Load();
         Refresh();
     }
@@ -120,6 +130,7 @@ sealed partial class MainWindow : Window
 
     void Refresh()
     {
+        UpdateOverlay();
         bool running = capture != null;
         record.IsEnabled = !stopping;
         record.Content = running ? "停止" : "开始录音";
@@ -137,6 +148,8 @@ sealed partial class MainWindow : Window
         if (active == null)
         {
             StopPlayback();
+            recent.Clear();
+            preview.Text = "";
             active = Meeting.New(DateTimeOffset.Now);
             var meeting = active;
             try
@@ -147,7 +160,11 @@ sealed partial class MainWindow : Window
                     (cue, final) => DispatcherQueue.TryEnqueue(() =>
                     {
                         if (final && cue.Text.Length > 0) SaveCue(meeting, cue);
-                        preview.Text = cue.Text;
+                        if (active?.Id != meeting.Id || cue.Track == null) return;
+                        if (cue.Text.Length > 0) recent[cue.Track] = cue;
+                        else recent.Remove(cue.Track);
+                        preview.Text = string.Join("\n", recent.Values.OrderBy(x => x.Time).Select(x => $"{x.Label}　{x.Text}"));
+                        UpdateOverlay();
                     }), error => DispatcherQueue.TryEnqueue(() => preview.Text = "字幕不可用 · " + error));
                 capture = new Capture(library.Folder(meeting.Id), speech.Submit,
                     error => DispatcherQueue.TryEnqueue(async () =>
@@ -207,8 +224,15 @@ sealed partial class MainWindow : Window
     {
         library.Save(meeting.Id, cue);
         if (Selected?.Id != meeting.Id) return;
-        transcript.ItemsSource = library.Transcript(meeting.Id);
-        transcript.ScrollIntoView(cue);
+        var existing = rows.FirstOrDefault(c => c.Id == cue.Id);
+        if (existing != null) rows[rows.IndexOf(existing)] = cue;
+        else
+        {
+            int index = rows.Count;
+            while (index > 0 && rows[index - 1].Time > cue.Time) index--;
+            rows.Insert(index, cue);
+            transcript.ScrollIntoView(cue);
+        }
     }
 
     void StopPlayback()
