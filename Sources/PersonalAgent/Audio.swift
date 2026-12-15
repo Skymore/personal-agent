@@ -17,7 +17,8 @@ struct AudioChunk {
     let clip: Clip
     let samples: [Int16]
     let final: Bool
-    var voiced: Bool { samples.contains { abs(Int($0)) > 250 } }
+    static func audible(_ sample: Int16) -> Bool { sample.magnitude > 250 }
+    var voiced: Bool { samples.contains(where: Self.audible) }
     var end: Double { clip.time + Double(samples.count) / 16000 }
 
     func wav() -> Data { Self.wav(samples) }
@@ -52,6 +53,7 @@ final class SegmentWriter {
     private var buffers: [Track: [Int16]] = [:]
     private var starts: [Track: Int] = [:]
     private var lastPreview: [Track: Int] = [:]
+    private var voiceEnd: [Track: Int] = [:]
 
     init(folder: URL, emit: @escaping (AudioChunk) -> Void) {
         self.folder = folder
@@ -80,10 +82,18 @@ final class SegmentWriter {
                 frame = expected
             }
         }
+        let last = samples.lastIndex(where: AudioChunk.audible)
+        // Keep new speech out of a mostly silent segment approaching its six-second limit.
+        if last != nil, voiceEnd[track] == nil, (buffers[track]?.count ?? 0) >= 32000 {
+            try flush(track)
+        }
         if starts[track] == nil { starts[track] = frame }
         buffers[track, default: []].append(contentsOf: samples)
         let count = buffers[track]!.count
-        if count >= 96000 {
+        if let last { voiceEnd[track] = count - samples.count + last + 1 }
+        // Prefer a 600 ms pause to cutting the next sentence in half.
+        let pause = count >= 32000 && count - (voiceEnd[track] ?? count) >= 9600
+        if count >= 96000 || pause {
             try flush(track)
             starts[track] = frame + samples.count
         } else if count - lastPreview[track, default: 0] >= 16000 {
@@ -104,6 +114,7 @@ final class SegmentWriter {
             try part.wav().write(to: part.clip.url, options: .atomic)
             buffers[track] = []
             lastPreview[track] = 0
+            voiceEnd[track] = nil
             emit(part)
         }
         starts[track] = nil

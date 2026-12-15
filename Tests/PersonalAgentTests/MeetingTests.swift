@@ -168,7 +168,8 @@ func dualTrackInference(_ dir: URL, _ engine: Whisper, _ mic: [Int16]) throws {
             let clip = Clip(folder: dir, track: track, time: Double(second - second % 6))
             let final = length == 96000
             let cue = try session.recognize(AudioChunk(clip: clip, samples: audio, final: final))
-            precondition(cue.track == track && cue.end == Double(second + 1))
+            let expectedEnd = clip.time + Double(min(length, source.count)) / 16000
+            precondition(cue.track == track && cue.time == clip.time && abs(cue.end - expectedEnd) <= 0.101)
             if final {
                 precondition(cue.text.localizedCaseInsensitiveContains(track == .mic ? "meeting" : "budget"), cue.text)
             }
@@ -196,6 +197,7 @@ func whisperSample() async throws {
     session.close()
     if CommandLine.arguments.contains("--hour") {
         try dualTrackInference(dir, engine, samples)
+        try spokenBoundary(dir, engine, samples)
     }
     var replies: [(Cue, Bool)] = []
     let queue = CaptionQueue(whisper: engine) { result, final in
@@ -294,6 +296,7 @@ struct Checks {
         try convertCaptureBuffers()
         try packetTimingChecks()
         try idlePacketChecks()
+        try speechBoundaryChecks()
         searchAndSubtitles()
         transcriptTimelineChecks()
         captionLayoutChecks()
@@ -800,6 +803,14 @@ func interruptedWhisper() async throws {
         precondition(finals == (mode == "missing" ? [system.id] : []))
     }
     print("PASS missing WAV isolated from next caption and worker exit clears both previews")
+    let engine = Whisper(binary: Bundle.main.executableURL!, model: URL(filePath: "mock-speech"))
+    let session = try WhisperSession(engine)
+    defer { session.close() }
+    let quiet = [Int16](repeating: 250, count: 3200)
+    let clip = Clip(folder: db.root, track: .mic, time: 5)
+    let cue = try session.recognize(AudioChunk(clip: clip, samples: quiet + samples + quiet, final: true))
+    precondition(cue.id == clip.id && cue.time == 5.1 && cue.end == 5.31 && cue.text == "ok")
+    print("PASS local caption timing preserves 100 ms around the signal without changing the file ID")
 }
 
 @MainActor
@@ -827,4 +838,27 @@ func repairWithDamagedWAV() async throws {
     } catch RecognitionError.partialRepair {}
     precondition(last == 1 && added.map(\.time) == [0, 2] && added.allSatisfy { $0.text == "ok" })
     print("PASS local repair continues after a damaged WAV and reports skipped audio at completion")
+}
+
+func spokenBoundary(_ dir: URL, _ engine: Whisper, _ first: [Int16]) throws {
+    let second = try speechSamples(dir.appending(path: "test-system.wav"))
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    var parts: [Clip] = []
+    let writer = SegmentWriter(folder: db.root) { if $0.final { parts.append($0.clip) } }
+    // A fixed six-second cut loses the beginning of the second sentence in this sample.
+    let audio = first + [Int16](repeating: 0, count: 80000 - first.count) + second
+    for start in stride(from: 0, to: audio.count, by: 1600) {
+        try writer.append(Array(audio[start..<min(audio.count, start + 1600)]), to: .mic, at: Double(start) / 16000)
+    }
+    try writer.flushAll()
+    let session = try WhisperSession(engine)
+    defer { session.close() }
+    let results = try parts.map { try session.recognize($0.read()) }
+    precondition(results.count == 2 && results[0].end < parts[1].time && parts[1].time < 5)
+    precondition((4.9...5.1).contains(results[1].time), "second sentence starts at 5 seconds")
+    precondition(results[0].text.localizedCaseInsensitiveContains("meeting") &&
+                 results[1].text.localizedCaseInsensitiveContains("budget") &&
+                 results[1].text.localizedCaseInsensitiveContains("review"), results.map(\.text).joined(separator: " | "))
+    print("PASS real local Whisper keeps the second synthetic sentence across the six-second boundary")
 }

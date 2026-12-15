@@ -99,7 +99,9 @@ if (args.Length == 2 && args[0] == "--fake-model")
         int length = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(header);
         var samples = new byte[length];
         input.ReadExactly(samples);
-        Check(length > 0 && samples[1] is 16 or 32, "PCM from WAV");
+        if (args[1] == "timing")
+            Check(length == 13120 && samples[6401] == 16, "full input for recognition");
+        else Check(length > 0 && samples[1] is 16 or 32, "PCM from WAV");
         if (++request == 3 && args[1] == "interrupt") return;
         System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(header, 2);
         output.Write(header);
@@ -283,6 +285,25 @@ try
         Check(disk[i * 1600 + 800 - firstFrame] == (missing ? 0 : 8192), "loopback gap at " + i);
     }
     Console.WriteLine("PASS short loopback gaps, delayed callback and matching Transcribe PCM across WAV segments");
+    var phraseFolder = Directory.CreateDirectory(Path.Combine(root, "phrases")).FullName;
+    var phrases = new List<SpeechChunk>();
+    var phraseWriter = new AudioSession(phraseFolder, chunk => { if (chunk.Final) phrases.Add(chunk); });
+    var utterance = new List<short>();
+    for (int i = 0; i < 130; i++)
+    {
+        bool voiced = i is >= 50 and < 60 or >= 65 and < 75;
+        var packet = Enumerable.Repeat((short)(voiced ? -251 : 250), 1600).ToArray();
+        utterance.AddRange(packet);
+        phraseWriter.Append("system", packet, i * 1600);
+        phraseWriter.Append("mic", Enumerable.Repeat((short)1024, 1600).ToArray(), i * 1600);
+    }
+    phraseWriter.Finish();
+    var turns = phrases.Where(c => c.Track == "system").ToArray();
+    Check(turns.Select(c => c.Frame).SequenceEqual(new long[] { 0, 80000, 129600 }) &&
+        turns.SelectMany(c => c.Read()).SequenceEqual(utterance) &&
+        phrases.Where(c => c.Track == "mic").Select(c => c.Frame).SequenceEqual(new long[] { 0, 96000, 192000 }),
+        "pause-aware segment boundaries and exact PCM");
+    Console.WriteLine("PASS quiet lead-in, 500 ms hesitation, 600 ms phrase boundary and independent tracks");
     var updates = new List<SpeechChunk>();
     var session = new AudioSession(folder, updates.Add);
     var system = Enumerable.Repeat((short)8192, 16000).ToArray();
@@ -311,6 +332,14 @@ try
     Check(localError == "" && captions.Count == 6 && captions.All(c => c.Text == "ok") && captions.Max(c => c.End) == 10,
         "queued finals and offsets " + localError);
     Console.WriteLine("PASS disk-backed final captions across pause and mute boundaries");
+    var timed = new List<Cue>();
+    var timerSpeech = new LocalSpeech(Environment.ProcessPath!, "--fake-model", (cue, _) => timed.Add(cue),
+        e => throw new Exception(e), "timing");
+    var quietMargin = Enumerable.Repeat((short)250, 3200).ToArray();
+    timerSpeech.Submit(new("timed", "mic", 80000, [..quietMargin, ..Enumerable.Repeat((short)4096, 160), ..quietMargin]));
+    await timerSpeech.Finish();
+    Check(timed.Single() is { Id: "timed", Time: 5.1, End: 5.31, Text: "ok" }, "caption margins");
+    Console.WriteLine("PASS local caption timing preserves 100 ms around the signal without changing the file ID");
     foreach (string mode in new[] { "missing", "interrupt" })
     {
         var eventsForWorker = new List<(Cue Cue, bool Final)>();

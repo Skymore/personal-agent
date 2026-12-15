@@ -8,9 +8,10 @@ func packetTimingChecks() throws {
     var finals: [AudioChunk] = []
     let writer = SegmentWriter(folder: db.folder(record.id)) { if $0.final { finals.append($0) } }
     var sent: [Int16] = []
+    // Keep every marker above the speech threshold so the automatic cut stays at six seconds.
     for tick in 0..<650 {
         let time = Double(tick) / 100
-        let input = Array(repeating: Int16(tick + 1), count: 160)
+        let input = Array(repeating: Int16(tick + 1001), count: 160)
         try writer.append(input, to: .mic, at: time)
         // Missing packets include the exact boundary between automatic WAV segments.
         if (30..<38).contains(tick % 100) || (600..<608).contains(tick) { continue }
@@ -44,8 +45,8 @@ func packetTimingChecks() throws {
     for tick in 0..<650 {
         let range = (tick * 160)..<((tick + 1) * 160)
         let missing = (30..<38).contains(tick % 100) || (600..<608).contains(tick)
-        precondition(playback[range].allSatisfy { $0 == (missing ? 0 : Int16(tick + 1)) })
-        precondition(voice[range].allSatisfy { $0 == Int16(tick + 1) })
+        precondition(playback[range].allSatisfy { $0 == (missing ? 0 : Int16(tick + 1001)) })
+        precondition(voice[range].allSatisfy { $0 == Int16(tick + 1001) })
     }
     print("PASS short dropouts, packet overlap, jitter, WAV boundary and matching Transcribe PCM")
 }
@@ -86,4 +87,32 @@ func idlePacketChecks() throws {
     try writer.flushAll()
     precondition(closed == [.system, .system, .mic] && finals.count == 3)
     print("PASS idle input finalizes short audio without a new packet and leaves the other track continuous")
+}
+
+func speechBoundaryChecks() throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let meeting = Meeting()
+    try db.save(meeting)
+    var finals: [AudioChunk] = []
+    let writer = SegmentWriter(folder: db.folder(meeting.id)) { if $0.final { finals.append($0) } }
+    var sent: [Int16] = []
+    for i in 0..<130 {
+        let time = Double(i) / 10
+        // Five seconds of room tone, a short hesitation and a longer sentence break.
+        let voiced = (50..<60).contains(i) || (65..<75).contains(i)
+        let packet = [Int16](repeating: voiced ? -251 : 250, count: 1600)
+        let cloud = try writer.append(packet, to: .system, at: time)!
+        precondition(cloud.time == time && cloud.samples == packet)
+        sent += packet
+        try writer.append([Int16](repeating: 1024, count: 1600), to: .mic, at: time)
+    }
+    try writer.flushAll()
+    let system = finals.filter { $0.clip.track == .system }
+    let mic = finals.filter { $0.clip.track == .mic }
+    precondition(system.map { $0.clip.time } == [0, 5, 8.1] && system.map(\.voiced) == [false, true, false])
+    precondition(mic.map { $0.clip.time } == [0, 6, 12])
+    let saved = try system.flatMap { try $0.clip.read().samples }
+    precondition(saved == sent)
+    print("PASS quiet lead-in, 500 ms hesitation, 600 ms phrase boundary and exact PCM on independent tracks")
 }

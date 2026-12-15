@@ -69,8 +69,14 @@ final class WhisperSession {
     }
 
     func recognize(_ chunk: AudioChunk) throws -> Cue {
-        let text = chunk.voiced ? try transcribe(chunk.samples) : ""
-        return Cue(id: chunk.clip.id, time: chunk.clip.time, end: chunk.end, track: chunk.clip.track, text: text)
+        var cue = Cue(id: chunk.clip.id, time: chunk.clip.time, end: chunk.end, track: chunk.clip.track, text: "")
+        guard let first = chunk.samples.firstIndex(where: AudioChunk.audible),
+              let last = chunk.samples.lastIndex(where: AudioChunk.audible) else { return cue }
+        // Keep the full signal for inference. Limit quiet margins on the displayed timeline to 100 ms.
+        cue.time += Double(max(0, first - 1600)) / 16000
+        cue.end = chunk.clip.time + Double(min(chunk.samples.count, last + 1 + 1600)) / 16000
+        cue.text = try transcribe(chunk.samples)
+        return cue
     }
 
     func close() {

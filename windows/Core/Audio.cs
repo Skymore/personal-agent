@@ -54,6 +54,7 @@ public sealed class AudioSession(string directory, Action<SpeechChunk> caption)
 {
     public const int Rate = 16000;
     const int IdleFrames = Rate * 3 / 2;
+    internal const short VoiceThreshold = 250;
     readonly Dictionary<string, Segment> segments = new()
     {
         ["mic"] = new Segment(), ["system"] = new Segment()
@@ -69,6 +70,7 @@ public sealed class AudioSession(string directory, Action<SpeechChunk> caption)
         internal readonly List<short> Samples = new(Rate * 6);
         internal long Start;
         internal int Preview;
+        internal int VoiceEnd;
         internal long ActiveSince;
         internal Resampler? Converter;
         internal long? LastInput;
@@ -148,10 +150,20 @@ public sealed class AudioSession(string directory, Action<SpeechChunk> caption)
         {
             if (segment.Samples.Count == 0) segment.Start = Math.Max(at, segment.Start);
             int take = Math.Min(samples.Length, Rate * 6 - segment.Samples.Count);
+            int last = samples[..take].LastIndexOfAnyExceptInRange((short)-VoiceThreshold, VoiceThreshold);
+            if (last >= 0 && segment.VoiceEnd == 0 && segment.Samples.Count >= 2 * Rate)
+            {
+                Flush(track);
+                continue;
+            }
+            if (last >= 0) segment.VoiceEnd = segment.Samples.Count + last + 1;
             segment.Samples.AddRange(samples[..take]);
             samples = samples[take..];
             at += take;
-            if (segment.Samples.Count == Rate * 6) Flush(track);
+            // Prefer a 600 ms pause to cutting the next sentence in half.
+            bool pause = segment.Samples.Count >= 2 * Rate && segment.VoiceEnd > 0 &&
+                segment.Samples.Count - segment.VoiceEnd >= Rate * 6 / 10;
+            if (segment.Samples.Count == Rate * 6 || pause) Flush(track);
             else if (segment.Samples.Count - segment.Preview >= Rate)
             {
                 segment.Preview = segment.Samples.Count;
@@ -214,6 +226,7 @@ public sealed class AudioSession(string directory, Action<SpeechChunk> caption)
         part.Start += samples.Length;
         part.Samples.Clear();
         part.Preview = 0;
+        part.VoiceEnd = 0;
     }
 }
 

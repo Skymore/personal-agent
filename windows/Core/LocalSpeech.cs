@@ -80,8 +80,15 @@ public sealed class LocalSpeech
                 continue;
             }
             string text = "";
-            if (samples.Any(x => Math.Abs((int)x) > 250))
+            long start = chunk.Frame, end = chunk.Frame + samples.Length;
+            const short threshold = AudioSession.VoiceThreshold;
+            int first = samples.AsSpan().IndexOfAnyExceptInRange((short)-threshold, threshold);
+            if (first >= 0)
             {
+                // Keep the full signal for inference and at most 100 ms of quiet on each side of the cue.
+                int last = samples.AsSpan().LastIndexOfAnyExceptInRange((short)-threshold, threshold);
+                start += Math.Max(0, first - 1600);
+                end = chunk.Frame + Math.Min(samples.Length, last + 1 + 1600);
                 var pcm = MemoryMarshal.AsBytes(samples.AsSpan()).ToArray();
                 BinaryPrimitives.WriteInt32LittleEndian(header, pcm.Length);
                 await input.WriteAsync(header);
@@ -92,7 +99,7 @@ public sealed class LocalSpeech
                 await output.ReadExactlyAsync(bytes);
                 text = Encoding.UTF8.GetString(bytes).Trim();
             }
-            var cue = new Cue(chunk.Id, chunk.Frame / 16000d, (chunk.Frame + samples.Length) / 16000d, chunk.Track, text);
+            var cue = new Cue(chunk.Id, start / 16000d, end / 16000d, chunk.Track, text);
             if (chunk.Final || text.Length == 0) partials.Remove(chunk.Track);
             else partials[chunk.Track] = cue;
             deliver(cue, chunk.Final);
