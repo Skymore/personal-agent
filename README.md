@@ -74,3 +74,16 @@ MP3 编码使用独立的 LAME 程序，本地构建会将程序和许可证复�
 在「设置 → 存储」查看已完成记录的原始媒体大小。默认关闭自动清理。主动设置并确认上限后，录制结束时按会议开始时间从旧到新永久清理音视频，保留逐字稿、纪要和笔记。上限按已完成会议的 WAV 和 MP4 总大小计算，不包括数据库和未完成的录制。正在播放或导出的记录会推迟清理。恢复永久保存不会找回已清理的文件。
 
 手动删除整场会议需要确认。媒体目录移入系统废纸篓，同时从 SQLite 永久移除会议文字、搜索索引和引用该会议的日报。
+
+## Windows 开发版
+
+Windows x64 使用 WinUI 3、WASAPI 和同一个本地 Whisper 进程。已接入双轨音频、暂停和静音、重点和笔记、逐字稿、本地检索及混合回放。Windows 与 Mac 共用 SQLite 表结构和媒体命名规则。Windows 录屏、悬浮字幕、全局快捷键、AWS 和日历仍在开发。
+
+在装有 .NET 8 SDK、Visual Studio 2022 C++ 桌面工具、Windows SDK、CMake、Git 和 PowerShell 7.3+ 的 Windows 主机运行以下命令。
+
+```powershell
+./scripts/build-windows.ps1
+./.build/win-x64/PersonalAgent.exe
+```
+
+可在其他平台运行 `dotnet run --project windows/Checks` 检查音轨时间轴、静音、恢复、重采样及检索。该测试不访问录音设备。

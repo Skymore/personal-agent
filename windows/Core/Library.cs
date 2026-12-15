@@ -107,5 +107,13 @@ public sealed class Library : IDisposable
         return rows;
     }
 
+    public void RemoveEmpty(string id)
+    {
+        using var cmd = Command("DELETE FROM meetings WHERE id=$p0 AND NOT EXISTS(SELECT 1 FROM cues WHERE meeting=$p0)", id);
+        cmd.ExecuteNonQuery();
+        if (Directory.Exists(Folder(id)) && !Directory.EnumerateFileSystemEntries(Folder(id)).Any())
+            Directory.Delete(Folder(id));
+    }
+
     public void Dispose() => db.Dispose();
 }

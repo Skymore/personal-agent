@@ -46,3 +46,35 @@ try
     Console.WriteLine("PASS dual tracks, pause, mute, recovery, mixed seek and SQLite transcript");
 }
 finally { Directory.Delete(root, true); }
+
+foreach (int rate in new[] { 44100, 48000 })
+{
+    var format = NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(rate, 2);
+    var resampler = new Resampler(format);
+    int frames = 0;
+    float[] stereo = Enumerable.Range(0, 512).SelectMany(i => new[] { 0.5f, 0.25f }).ToArray();
+    var bytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(stereo.AsSpan()).ToArray();
+    for (int n = 0; n < 500; n++)
+    {
+        var samples = resampler.Convert(bytes, bytes.Length);
+        frames += samples.Length;
+        Check(samples.Max() > 11000 && samples.Max() < 15000, "mono resampling");
+    }
+    Console.WriteLine($"rate {rate}, frames {frames} vs expected {512 * 500 * 16000d / rate}");
+    Check(Math.Abs(frames - 512 * 500 * 16000d / rate) < 20, "duration conversion");
+}
+if (args.Length == 3)
+{
+    using var reader = new NAudio.Wave.WaveFileReader(args[2]);
+    var bytes = new byte[reader.Length];
+    reader.ReadExactly(bytes);
+    var pcm = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(bytes).ToArray();
+    List<Cue> transcript = [];
+    string error = "";
+    var worker = new LocalSpeech(args[0], args[1], (cue, final) => { if (final) transcript.Add(cue); }, e => error = e);
+    worker.Submit(new("mic-0.wav", "mic", 0, pcm, true));
+    await worker.Finish();
+    Check(error == "" && transcript.Count == 1 && transcript[0].Text.Contains("meeting", StringComparison.OrdinalIgnoreCase),
+        "Whisper " + error);
+    Console.WriteLine("PASS C# client and native speech worker");
+}
