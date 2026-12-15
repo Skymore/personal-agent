@@ -383,7 +383,7 @@ struct LibraryView: View {
                 if store.readingTranscript {
                     ProgressView("正在读取逐字稿…").frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    Transcript(store: store, meeting: meeting, matches: hits[meeting.id] ?? [])
+                    Transcript(store: store, meeting: meeting, results: TranscriptMatches(term: term, cues: hits[meeting.id] ?? []))
                         .id(meeting.id)
                 }
             } else {
@@ -513,29 +513,31 @@ struct LibraryView: View {
 struct Transcript: View {
     @ObservedObject var store: Store
     let meeting: Meeting
-    let matches: [Cue]
+    let results: TranscriptMatches
     @State private var summary = AttributedString()
     @State private var editingCue: Cue?
-    @State private var hitIndex = 0
+    @State private var focused: String?
     @State private var follow = true
-    var focused: String? { matches.indices.contains(hitIndex) ? matches[hitIndex].id : nil }
+
     var live: Bool { store.liveID == meeting.id }
     var rows: [Cue] {
         live ? meeting.cues.withPreviews(Array(store.previews.values)) : meeting.cues
     }
     var body: some View {
         let rows = self.rows
+        let matches = results.cues
         let current = live ? rows.last : rows.active(at: store.position)
         let active = current?.id
         ScrollViewReader { proxy in
             if !matches.isEmpty {
+                let hitIndex = matches.firstIndex { $0.id == focused } ?? 0
                 HStack {
                     Text("匹配 \(hitIndex + 1) / \(matches.count)").monospacedDigit()
                     Spacer()
-                    Button { hitIndex = (hitIndex + matches.count - 1) % matches.count } label: {
+                    Button { focused = matches[(hitIndex + matches.count - 1) % matches.count].id } label: {
                         Image(systemName: "chevron.up")
                     }.help("上一个匹配")
-                    Button { hitIndex = (hitIndex + 1) % matches.count } label: {
+                    Button { focused = matches[(hitIndex + 1) % matches.count].id } label: {
                         Image(systemName: "chevron.down")
                     }.help("下一个匹配")
                 }.padding(.horizontal).padding(.vertical, 6).background(.bar)
@@ -589,10 +591,12 @@ struct Transcript: View {
             .sheet(item: $editingCue) { cue in
                 CueEditor(store: store, meeting: meeting.id, original: cue)
             }
-            .onChange(of: matches, initial: true) {
-                hitIndex = 0
-                follow = matches.isEmpty
-                if let first = matches.first { proxy.scrollTo(first.id, anchor: .center) }
+            .onChange(of: results, initial: true) { previous, updated in
+                focused = updated.selection(after: previous, focused: focused)
+                if focused == nil {
+                    follow = true
+                    if live, let active { proxy.scrollTo(active, anchor: .bottom) }
+                }
             }
             .onChange(of: store.focusCue, initial: true) {
                 guard let id = store.focusCue, meeting.cues.contains(where: { $0.id == id }) else { return }

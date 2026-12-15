@@ -52,6 +52,16 @@ extension Array where Element == Cue {
     }
 }
 
+struct TranscriptMatches: Equatable {
+    let term: String
+    let cues: [Cue]
+
+    func selection(after previous: Self, focused: String?) -> String? {
+        if term == previous.term, let focused, cues.contains(where: { $0.id == focused }) { return focused }
+        return cues.first?.id
+    }
+}
+
 struct Clip: Identifiable, Equatable {
     let url: URL
     let track: Track
