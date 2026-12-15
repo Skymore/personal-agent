@@ -33,4 +33,4 @@ Windows 用 WASAPI 回调时的单调时钟和输入帧数估算缓冲起点。�
 agent-cloud 使用 AWS SDK 默认凭据链，公共参数为 `-region <region> -profile <profile>`。所有选项放在子命令前。标准输入、输出通过进程管道传输。结束时关闭标准输入，继续读取直到标准输出结束。
 
 - `-language <auto|en-US|zh-CN> [-speakers] transcribe` 每条音轨单独一个进程，连续输入单声道 PCM S16LE 16 kHz。输出为逐行 JSON，包含 start、end、text、final 和可选 speaker。时间是相对当前流的秒数，客户端加上流的起点。临时文字覆盖同一条正在识别的字幕，final 为真时定稿。依据 [Amazon Transcribe 流式 Item 字段](https://docs.aws.amazon.com/transcribe/latest/APIReference/API_streaming_Item.html)中的 speaker、起止时间与单词位置，遇到发言人变化时连续输出多条定稿。第一条沿用预览的 ID，后续条目在同一条流中递增。
-- `-model <模型 ID> converse` 输入一段 UTF-8 提示，关闭输入后读取完整的 UTF-8 回复。
+- `-model <模型 ID> converse` 输入一段 UTF-8 提示，关闭输入后读取完整的 UTF-8 回复。辅助进程检查 [Amazon Bedrock Converse 的 stopReason](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html)。仅接受 end_turn 或 stop_sequence 结束的非空文字。退出码 3 表示上下文或输出长度超限，4 表示模型未返回可用的完整内容。两种情况都不会写出部分结果。

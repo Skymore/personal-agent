@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
+	br "github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 	tr "github.com/aws/aws-sdk-go-v2/service/transcribestreaming/types"
 )
 
@@ -63,5 +65,40 @@ func TestSpeakerTurns(t *testing.T) {
 	items[3].Content = aws.String("different")
 	if raw := captions(r); len(raw) != 1 || raw[0].Text != text || raw[0].Speaker != "" || !raw[0].Final {
 		t.Fatal(raw)
+	}
+}
+
+func TestBedrockCompletion(t *testing.T) {
+	output := &bedrockruntime.ConverseOutput{
+		Output: &br.ConverseOutputMemberMessage{Value: br.Message{Content: []br.ContentBlock{
+			&br.ContentBlockMemberText{Value: " 会议"},
+			&br.ContentBlockMemberText{Value: "纪要\n"},
+		}}},
+	}
+	for _, test := range []struct {
+		stop br.StopReason
+		want string
+		err  error
+	}{
+		{br.StopReasonEndTurn, "会议纪要", nil},
+		{br.StopReasonStopSequence, "会议纪要", nil},
+		{br.StopReasonMaxTokens, "", errTruncated},
+		{br.StopReasonModelContextWindowExceeded, "", errTruncated},
+		{br.StopReasonContentFiltered, "", errNoAnswer},
+		{br.StopReasonGuardrailIntervened, "", errNoAnswer},
+		{br.StopReasonToolUse, "", errNoAnswer},
+	} {
+		output.StopReason = test.stop
+		text, err := bedrockText(output)
+		if text != test.want || err != test.err {
+			t.Errorf("stop %s: %q, %v", test.stop, text, err)
+		}
+	}
+	output.StopReason = br.StopReasonEndTurn
+	output.Output = &br.ConverseOutputMemberMessage{Value: br.Message{Content: []br.ContentBlock{
+		&br.ContentBlockMemberText{Value: "  \n"},
+	}}}
+	if _, err := bedrockText(output); err != errNoAnswer {
+		t.Fatal("expected no answer for whitespace")
 	}
 }

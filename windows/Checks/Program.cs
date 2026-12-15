@@ -24,6 +24,11 @@ if (args.Length > 0 && args[0] == "-region")
     {
         Check(args.Last() == "converse" && args.Contains("test-model"), "model arguments");
         var prompt = await Console.In.ReadToEndAsync();
+        if (prompt is "limit" or "filtered")
+        {
+            Console.WriteLine("不完整内容");
+            Environment.Exit(prompt == "limit" ? 3 : 4);
+        }
         Check(prompt.Contains("远端"), "transcript");
         if (prompt.Contains("标题"))
         {
@@ -509,6 +514,16 @@ foreach (var cue in finals)
     Check(events.Single(e => !e.Final && e.Cue.Id == cue.Id).Cue.Text == "draft", "partial");
 }
 Check(await cloud.Translate(finals[0].Text) == "译文", "translation");
+foreach (var (prompt, message) in new[] { ("limit", "上下文或输出上限"), ("filtered", "完整文字") })
+{
+    try
+    {
+        await cloud.Converse(prompt);
+        throw new Exception("unexpected partial result");
+    }
+    catch (InvalidOperationException ex) { Check(ex.Message.Contains(message), "incomplete response"); }
+}
+Console.WriteLine("PASS truncated and filtered Bedrock output rejected");
 var summary = await cloud.Summarize(Meeting.New(DateTimeOffset.Now), finals);
 Check(summary.Title == "会议标题" && summary.Project == "测试项目" && summary.Summary == "纪要 [00:00:04]", "summary");
 Check(SourceLink.Summary(summary.Summary, finals).Single() == new SourceLink(3, 10, 1), "minutes link");

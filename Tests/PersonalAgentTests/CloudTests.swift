@@ -7,6 +7,10 @@ func syntheticCloudWorker() {
     precondition(args.prefix(4) == ["-region", "unit", "-profile", "test profile"])
     let data = FileHandle.standardInput.readDataToEndOfFile()
     if args.last == "converse" {
+        if args[5] == "limit" || args[5] == "filtered" {
+            print("临时标题\n临时项目\n不完整内容")
+            exit(args[5] == "limit" ? 3 : 4)
+        }
         precondition(args.suffix(3) == ["-model", "mock", "converse"])
         precondition(String(decoding: data, as: UTF8.self) == "会议内容")
         print("模拟结果")
@@ -83,4 +87,25 @@ func translationQueueChecks() async {
     cancelled.cancel()
     await cancelled.drain()
     print("PASS ordered dual-track translation, cancellation and note exclusion")
+}
+
+@MainActor
+func incompleteMinutesChecks() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let db = Library(root: root)
+    let record = Meeting(title: "原有标题", project: "原有项目", finished: true, summary: "原有纪要")
+    try db.save(record)
+    try db.catalog.save(Cue(id: "1", time: 0, end: 1, track: .system, text: "合成内容"), in: record.id)
+    let store = Store(library: db)
+    for (model, expected) in [("limit", CloudError.truncated), ("filtered", .noAnswer)] {
+        let options = CloudOptions(executable: Bundle.main.executableURL!, region: "unit", profile: "test profile",
+                                   model: model, language: "zh")
+        store.summarize(record.id, options: options)
+        while store.summarizing.contains(record.id) { try await Task.sleep(for: .milliseconds(5)) }
+        let saved = try db.load().first!
+        precondition(saved.title == record.title && saved.project == record.project && saved.summary == record.summary)
+        precondition(store.error == expected.localizedDescription, store.error)
+    }
+    print("PASS incomplete and filtered Bedrock replies preserve existing SQLite minutes")
 }

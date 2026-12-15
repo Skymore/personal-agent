@@ -43,8 +43,14 @@ public sealed class Cloud(string executable, CloudSettings settings)
         await child.StandardInput.WriteAsync(prompt);
         child.StandardInput.Close();
         await child.WaitForExitAsync();
-        if (child.ExitCode != 0) throw new InvalidOperationException("Bedrock 请求失败，请检查区域、模型与 AWS 权限。");
-        return (await result).Trim();
+        var text = (await result).Trim();
+        return child.ExitCode switch
+        {
+            0 => text,
+            3 => throw new InvalidOperationException("已达到 Bedrock 模型的上下文或输出上限。本次结果未保存，请选择支持更长内容的模型。"),
+            4 => throw new InvalidOperationException("Bedrock 未返回可用的完整文字。本次结果未保存。"),
+            _ => throw new InvalidOperationException("Bedrock 请求失败，请检查区域、模型与 AWS 权限。")
+        };
     }
 
     public Task<string> Translate(string text) =>

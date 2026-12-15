@@ -31,19 +31,26 @@ struct CloudOptions {
             try input.fileHandleForWriting.close()
             let response = output.fileHandleForReading.readDataToEndOfFile()
             tool.waitUntilExit()
-            guard tool.terminationStatus == 0 else { throw CloudError.bedrock }
+            switch tool.terminationStatus {
+            case 0: break
+            case 3: throw CloudError.truncated
+            case 4: throw CloudError.noAnswer
+            default: throw CloudError.bedrock
+            }
             return String(decoding: response, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         }.value
     }
 }
 
 enum CloudError: LocalizedError {
-    case speech, bedrock, model, backlog
+    case speech, bedrock, model, backlog, truncated, noAnswer
     var errorDescription: String? {
         switch self {
         case .backlog: return "云端识别积压，已停止发送此音轨。录音继续保存，可在会后用本地模型补全。"
         case .speech: return "Amazon Transcribe 连接失败，请检查 AWS 配置。已采集的录音仍保存在本机。"
         case .bedrock: return "Bedrock 请求失败，请检查 AWS 配置及模型权限。"
+        case .truncated: return "已达到 Bedrock 模型的上下文或输出上限。本次结果未保存，请选择支持更长内容的模型。"
+        case .noAnswer: return "Bedrock 未返回可用的完整文字。本次结果未保存。"
         case .model: return "请先设置 Bedrock 模型 ID。"
         }
     }

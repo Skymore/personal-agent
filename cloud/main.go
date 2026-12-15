@@ -182,9 +182,28 @@ func converse(ctx context.Context, cfg aws.Config, model string) error {
 	if err != nil {
 		return err
 	}
+	response, err := bedrockText(output)
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(os.Stdout, response)
+	return err
+}
+
+var errTruncated = errors.New("Bedrock context or output limit reached")
+var errNoAnswer = errors.New("Bedrock did not return a complete text answer")
+
+func bedrockText(output *bedrockruntime.ConverseOutput) (string, error) {
+	switch output.StopReason {
+	case br.StopReasonMaxTokens, br.StopReasonModelContextWindowExceeded:
+		return "", errTruncated
+	case br.StopReasonEndTurn, br.StopReasonStopSequence:
+	default:
+		return "", errNoAnswer
+	}
 	msg, ok := output.Output.(*br.ConverseOutputMemberMessage)
 	if !ok {
-		return errors.New("no message")
+		return "", errNoAnswer
 	}
 	var response strings.Builder
 	for _, block := range msg.Value.Content {
@@ -192,11 +211,11 @@ func converse(ctx context.Context, cfg aws.Config, model string) error {
 			response.WriteString(content.Value)
 		}
 	}
-	if response.Len() == 0 {
-		return errors.New("empty model response")
+	text := strings.TrimSpace(response.String())
+	if text == "" {
+		return "", errNoAnswer
 	}
-	_, err = io.WriteString(os.Stdout, response.String())
-	return err
+	return text, nil
 }
 
 func run() error {
@@ -227,6 +246,13 @@ func run() error {
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		switch err {
+		case errTruncated:
+			os.Exit(3)
+		case errNoAnswer:
+			os.Exit(4)
+		default:
+			os.Exit(1)
+		}
 	}
 }
