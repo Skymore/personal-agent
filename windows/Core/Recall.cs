@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Text.Json;
 
 namespace PersonalAgent.Core;
@@ -6,6 +7,28 @@ public sealed record Evidence(Meeting Record, Cue Cue)
 {
     public string Heading => $"{Record.LocalDate:g} · {Record.Project} · {Record.Title} · {Cue.Heading}";
     public string Quote => $"{Heading}\n{Cue.Body}";
+}
+
+public readonly record struct SourceLink(int Start, int Length, int Index)
+{
+    public static IEnumerable<SourceLink> Summary(string text, IReadOnlyList<Cue> cues)
+    {
+        var labels = new Dictionary<string, int>();
+        for (int i = 0; i < cues.Count; i++) labels.TryAdd(cues[i].Timestamp, i);
+        return Resolve(text, token => labels.GetValueOrDefault(token, -1));
+    }
+
+    public static IEnumerable<SourceLink> Answer(string text, int count) =>
+        Resolve(text, token => int.TryParse(token, out int n) && n > 0 && n <= count ? n - 1 : -1);
+
+    static IEnumerable<SourceLink> Resolve(string text, Func<string, int> resolve)
+    {
+        foreach (Match match in Regex.Matches(text, @"\[([0-9:]+)\]"))
+        {
+            int index = resolve(match.Groups[1].Value);
+            if (index >= 0) yield return new(match.Index, match.Length, index);
+        }
+    }
 }
 
 public sealed record Reference(string Meeting, string Cue);

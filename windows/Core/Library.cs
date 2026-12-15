@@ -24,7 +24,8 @@ public sealed record Cue(string Id, double Time, double End, string? Track, stri
     };
     [JsonIgnore] public Guid? SpeakerSession =>
         Track == "system" && Speaker != null && Id.Length >= 36 && Guid.TryParse(Id.AsSpan(0, 36), out var id) ? id : null;
-    [JsonIgnore] public string Heading => $"{TimeSpan.FromSeconds(Time):hh\\:mm\\:ss}   {Label}";
+    [JsonIgnore] public string Timestamp => $"{(int)Time / 3600:00}:{(int)Time / 60 % 60:00}:{(int)Time % 60:00}";
+    [JsonIgnore] public string Heading => $"{Timestamp}   {Label}";
     [JsonIgnore] public string Body => string.IsNullOrEmpty(Translation) ? Text : Text + "\n" + Translation;
 }
 

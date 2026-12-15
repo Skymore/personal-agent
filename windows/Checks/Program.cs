@@ -25,7 +25,13 @@ if (args.Length > 0 && args[0] == "-region")
         Check(args.Last() == "converse" && args.Contains("test-model"), "model arguments");
         var prompt = await Console.In.ReadToEndAsync();
         Check(prompt.Contains("远端"), "transcript");
-        Console.WriteLine(prompt.Contains("标题") ? "会议标题\n测试项目\n纪要" : "译文");
+        if (prompt.Contains("标题"))
+        {
+            Check(prompt.Contains("[00:00:01] 发言人 0 远端") && prompt.Contains("[00:00:04] 发言人 0 远端"),
+                "timestamped transcript");
+            Console.WriteLine("会议标题\n测试项目\n纪要 [00:00:04]");
+        }
+        else Console.WriteLine("译文");
     }
     return;
 }
@@ -410,5 +416,14 @@ foreach (var cue in finals)
 }
 Check(await cloud.Translate(finals[0].Text) == "译文", "translation");
 var summary = await cloud.Summarize(Meeting.New(DateTimeOffset.Now), finals);
-Check(summary.Title == "会议标题" && summary.Project == "测试项目" && summary.Summary == "纪要", "summary");
+Check(summary.Title == "会议标题" && summary.Project == "测试项目" && summary.Summary == "纪要 [00:00:04]", "summary");
+Check(SourceLink.Summary(summary.Summary, finals).Single() == new SourceLink(3, 10, 1), "minutes link");
+var stamps = "📌 [00:00:01][00:00:02] [12:01] [00:00:04] [25:01:02]";
+var labels = SourceLink.Summary(stamps, [finals[0], finals[0] with { Time = 1.9 }, finals[1],
+    finals[1] with { Time = 90062 }]).ToList();
+Check(labels.Select(link => link.Index).SequenceEqual([0, 2, 3]) &&
+    stamps.Substring(labels[0].Start, labels[0].Length) == "[00:00:01]", "same-second links and unknown timestamps");
+var citations = "结论 [2][1] [0] [3] [00:00:04] [1] [99999999999999]";
+Check(SourceLink.Answer(citations, 2).Select(link => link.Index).SequenceEqual([1, 0, 0]), "answer links");
+Console.WriteLine("PASS clickable minutes and answer references, duplicates and unresolved labels");
 Console.WriteLine("PASS offline Transcribe PCM, captions, pause, Bedrock translation and minutes");

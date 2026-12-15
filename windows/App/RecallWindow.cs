@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using PersonalAgent.Core;
 using Windows.Data.Text;
 
@@ -8,6 +9,36 @@ namespace PersonalAgent;
 sealed partial class MainWindow
 {
     readonly Button recall = new() { Content = "跨会议问答", HorizontalAlignment = HorizontalAlignment.Stretch };
+
+    static void ShowLinks(TextBlock block, string text, IEnumerable<SourceLink> links, Action<int> jump)
+    {
+        block.Inlines.Clear();
+        int offset = 0;
+        foreach (var link in links)
+        {
+            if (link.Start > offset) block.Inlines.Add(new Run { Text = text[offset..link.Start] });
+            var target = new Hyperlink();
+            target.Inlines.Add(new Run { Text = text.Substring(link.Start, link.Length) });
+            target.Click += (_, _) => jump(link.Index);
+            block.Inlines.Add(target);
+            offset = link.Start + link.Length;
+        }
+        if (offset < text.Length) block.Inlines.Add(new Run { Text = text[offset..] });
+    }
+
+    void JumpToCue(string meetingId, string cueId)
+    {
+        if (Selected?.Id != meetingId)
+        {
+            search.Text = "";
+            Load(meetingId);
+        }
+        var cue = rows.FirstOrDefault(c => c.Id == cueId);
+        if (cue == null) return;
+        transcript.SelectedItem = cue;
+        transcript.ScrollIntoView(cue);
+        Play(cue.Time);
+    }
 
     static List<string> Keywords(string query)
     {
@@ -93,7 +124,9 @@ sealed partial class MainWindow
                 try
                 {
                     ShowEvidence(library.Resolve(entry));
-                    answer.Text = entry.Question + "\n\n" + entry.Text;
+                    ShowLinks(answer, entry.Text, SourceLink.Answer(entry.Text, sources.Count),
+                        index => { jump = sources[index]; dialog.Hide(); });
+                    answer.Inlines.Insert(0, new Run { Text = entry.Question + "\n\n" });
                     ask.IsEnabled = false;
                     remove.Visibility = Visibility.Visible;
                 }
@@ -166,10 +199,7 @@ sealed partial class MainWindow
             await dialog.ShowAsync();
             open = false;
             if (jump == null || closed) return;
-            search.Text = "";
-            Load(jump.Record.Id);
-            var cue = rows.FirstOrDefault(c => c.Id == jump.Cue.Id);
-            if (cue != null) { transcript.SelectedItem = cue; transcript.ScrollIntoView(cue); Play(cue.Time); }
+            JumpToCue(jump.Record.Id, jump.Cue.Id);
         }
         catch (Exception ex) { if (!closed) status.Text = ex.Message; }
         finally { open = false; dialogOpen = false; }

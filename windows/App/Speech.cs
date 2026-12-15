@@ -210,19 +210,29 @@ sealed partial class MainWindow
         dialogOpen = true;
         try
         {
+            var summary = new TextBlock { IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap };
+            var panel = new StackPanel { Spacing = 16 };
+            panel.Children.Add(summary);
+            panel.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.75,
+                Text = "点击生成将向 Bedrock 发送逐字稿和笔记，并更新纪要、默认标题与空白项目。按 AWS 用量计费。" });
             var dialog = new ContentDialog
             {
                 XamlRoot = Content.XamlRoot, Title = "会议纪要", CloseButtonText = "关闭",
-                Content = new ScrollViewer
-                {
-                    MaxHeight = 420,
-                    Content = new TextBlock { IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap,
-                        Text = (meeting.Summary.Length == 0 ? "尚未生成纪要。" : meeting.Summary) +
-                            "\n\n点击生成将向 Bedrock 发送逐字稿和笔记，并更新纪要、默认标题与空白项目。按 AWS 用量计费。" }
-                },
+                Content = new ScrollViewer { MaxHeight = 420, Content = panel },
                 PrimaryButtonText = "发送并生成", IsPrimaryButtonEnabled = rows.Count > 0
             };
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            string? jump = null;
+            if (meeting.Summary.Length == 0) summary.Text = "尚未生成纪要。";
+            else
+            {
+                var cues = rows.ToArray();
+                ShowLinks(summary, meeting.Summary, SourceLink.Summary(meeting.Summary, cues),
+                    index => { jump = cues[index].Id; dialog.Hide(); });
+            }
+            var action = await dialog.ShowAsync();
+            if (closed) return;
+            if (jump != null) JumpToCue(meeting.Id, jump);
+            else if (action == ContentDialogResult.Primary)
                 await Summarize(meeting, new Cloud(Path.Combine(AppContext.BaseDirectory, "agent-cloud.exe"), preferences.Cloud));
         }
         finally { dialogOpen = false; }
