@@ -217,7 +217,7 @@ struct CaptionPanel: View {
 
     var body: some View {
         let latest = store.latest
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Circle().fill(store.paused ? .orange : .red).frame(width: 7, height: 7)
                 Text(store.paused ? ui("已暂停", "Paused") : clock(store.elapsed)).monospacedDigit()
@@ -236,7 +236,8 @@ struct CaptionPanel: View {
                 CaptionLines(cues: latest, mode: mode, size: size)
             }
         }
-        .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .foregroundStyle(.primary)
         .background((scheme == .dark ? Color.black : .white).opacity(opacity), in: RoundedRectangle(cornerRadius: 16))
         .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.separator) }
@@ -260,11 +261,11 @@ struct CaptionLines: View {
     }
 
     private func lines(_ count: Int, limit: Int) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 4) {
             ForEach(cues.suffix(count)) { cue in
-                HStack(alignment: .firstTextBaseline) {
+                GridRow(alignment: .firstTextBaseline) {
                     Text(cue.label).font(.caption).foregroundStyle(accent)
-                        .lineLimit(1).frame(maxWidth: 92, alignment: .leading)
+                        .lineLimit(1).frame(maxWidth: 92, alignment: .leading).fixedSize(horizontal: true, vertical: false)
                     VStack(alignment: .leading, spacing: 2) {
                         if mode != "target" || cue.translation == nil { Text(cue.text) }
                         if mode != "source", let translation = cue.translation {

@@ -96,7 +96,7 @@ sealed partial class MainWindow : Window
             capture.ReconnectCaptions(liveCaptions.BeginReconnect());
             ShowRecent();
         };
-        foreach (var button in new Control[] { record, pause, mute, reconnect, mark, screen, play, minutes, export, follow, settings }) controls.Children.Add(button);
+        foreach (var button in new Control[] { pause, mute, reconnect, mark, screen, play, minutes, export, follow }) controls.Children.Add(button);
         InstallPlayback();
         var context = new StackPanel { Spacing = 6 };
         context.Children.Add(preview);
@@ -105,7 +105,17 @@ sealed partial class MainWindow : Window
         context.Children.Add(matches);
         var actions = new ScrollViewer { Content = controls, HorizontalScrollMode = ScrollMode.Enabled,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        FrameworkElement[] layout = [MeetingHeader(), actions, StatusRow(), context, transcript, note];
+        // Keep Stop and Settings reachable while the other actions scroll on narrow displays.
+        var toolbar = new Grid { ColumnSpacing = 8 };
+        toolbar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        toolbar.ColumnDefinitions.Add(new());
+        toolbar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        Grid.SetColumn(actions, 1);
+        Grid.SetColumn(settings, 2);
+        toolbar.Children.Add(record);
+        toolbar.Children.Add(actions);
+        toolbar.Children.Add(settings);
+        FrameworkElement[] layout = [MeetingHeader(), toolbar, StatusRow(), context, transcript, note];
         for (int i = 0; i < layout.Length; i++)
         {
             Grid.SetRow(layout[i], i);

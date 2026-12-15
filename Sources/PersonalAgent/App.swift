@@ -525,15 +525,21 @@ struct LibraryView: View {
 
     var controls: some View {
         VStack {
-            HStack {
+            HStack(spacing: 6) {
                 if let live = store.liveID, store.selected != live {
                     Button { showMeeting(live) } label: { Image(systemName: "arrow.uturn.backward") }
                         .help(ui("返回正在录制的会议", "Return to Recording")).accessibilityLabel(ui("返回正在录制的会议", "Return to Recording"))
                 }
-                Text(clock(store.elapsed)).monospacedDigit().foregroundStyle(store.paused ? Color.orange : .red)
-                Button(store.paused ? ui("继续", "Resume") : ui("暂停", "Pause")) { store.pause() }
-                    .disabled(store.busy || store.videoBusy)
-                    .help(Windows.shared.shortcutHint("P", store.paused ? ui("继续", "Resume") : ui("暂停", "Pause")))
+                Text(clock(store.elapsed)).monospacedDigit().fixedSize().foregroundStyle(store.paused ? Color.orange : .red)
+                let pauseTitle = store.paused ? ui("继续", "Resume") : ui("暂停", "Pause")
+                Button { store.pause() } label: {
+                    ViewThatFits(in: .horizontal) {
+                        Text(pauseTitle).fixedSize()
+                        Image(systemName: store.paused ? "play.fill" : "pause.fill").frame(width: 16)
+                    }
+                }.disabled(store.busy || store.videoBusy)
+                    .accessibilityLabel(pauseTitle)
+                    .help(Windows.shared.shortcutHint("P", pauseTitle))
                 Button { store.mic() } label: { Image(systemName: store.muted ? "mic.slash" : "mic") }
                     .help(Windows.shared.shortcutHint("M", store.muted ? ui("打开麦克风", "Unmute Microphone") : ui("关闭麦克风", "Mute Microphone")))
                     .accessibilityLabel(store.muted ? ui("打开麦克风", "Unmute Microphone") : ui("关闭麦克风", "Mute Microphone"))
@@ -544,15 +550,20 @@ struct LibraryView: View {
                     .accessibilityLabel(store.videoSource == nil ? ui("选择录屏范围", "Choose Screen or Window") : ui("停止录屏", "Stop Screen Recording"))
                 Button { store.mark() } label: { Image(systemName: "bookmark") }
                     .help(Windows.shared.shortcutHint("B", ui("在当前录制中标记重点", "Bookmark the current recording"))).accessibilityLabel(ui("标记重点", "Add Bookmark"))
-                Toggle(ui("字幕", "Captions"), isOn: $store.captionVisible).toggleStyle(.switch)
-                    .help(Windows.shared.shortcutHint("L", ui("显示或隐藏字幕", "Show or Hide Captions")))
+                ViewThatFits(in: .horizontal) {
+                    Toggle(ui("字幕", "Captions"), isOn: $store.captionVisible).toggleStyle(.switch).fixedSize()
+                    Toggle(isOn: $store.captionVisible) {
+                        Label(ui("字幕", "Captions"), systemImage: "captions.bubble").labelStyle(.iconOnly)
+                    }.toggleStyle(.button)
+                }
+                .help(Windows.shared.shortcutHint("L", ui("显示或隐藏字幕", "Show or Hide Captions")))
                 if !store.reconnectableTracks.isEmpty {
                     Button { store.reconnectCaptions() } label: {
                         Label(ui("重连字幕", "Reconnect"), systemImage: "arrow.clockwise").labelStyle(.iconOnly)
                     }
                         .help(ui("仅为异常音轨重新连接云端，从下一包音频继续识别", "Resume cloud captions for failed tracks with the next audio packet"))
                 }
-                Spacer()
+                Spacer(minLength: 0)
             }
             HStack(spacing: 12) {
                 TextField(ui("输入笔记，回车保存到当前录制", "Add a note and press Return"), text: $store.note)

@@ -31,21 +31,31 @@ func captionLayoutChecks() {
                                         bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
                 context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
                 let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
-                var originals = 0, translations = 0
-                // Exclude the speaker label on the left.
+                var originals = 0, translations = 0, nearLabel = 0
+                // Short speaker names leave room for text before the maximum label width.
                 for y in 0..<image.height {
-                    for x in 105..<image.width {
+                    for x in 0..<image.width {
                         let at = (y * image.width + x) * 4
                         let red = Int(bytes[at]), green = Int(bytes[at + 1])
-                        if (scheme == .dark ? red > 170 : red < 85) && abs(red - green) < 10 { originals += 1 }
-                        if green - red > 45 { translations += 1 }
+                        if (scheme == .dark ? red > 170 : red < 85) && abs(red - green) < 10 {
+                            if x >= 105 { originals += 1 }
+                            if x < 92 { nearLabel += 1 }
+                        }
+                        if x >= 105 && green - red > 45 { translations += 1 }
                     }
                 }
+                if mode != "target" { precondition(nearLabel > 10, "short speaker label consumed full width") }
                 precondition((originals > 10) == (mode != "target") && (translations > 10) == (mode != "source"),
                              "caption colors \(scheme) \(mode) at \(size) pt: \(originals) original, \(translations) translated")
             }
         }
     }
+    // The default header and padding leave about 110 points for both bilingual rows.
+    let short = rows.map { Cue(id: $0.id, time: $0.time, end: $0.end, track: $0.track, text: "Friday", translation: "周五") }
+    let normal = ImageRenderer(content: CaptionLines(cues: short, mode: "both", size: 20))
+    normal.proposedSize = ProposedViewSize(width: 328, height: 110)
+    guard let image = normal.cgImage else { preconditionFailure("default caption rendering") }
+    precondition(image.height >= 80 && image.height <= 110, "missing bilingual row at default text size")
     print("PASS caption placement after display changes and compact bilingual rendering")
 }
 
