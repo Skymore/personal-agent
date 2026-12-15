@@ -149,8 +149,9 @@ sealed partial class MainWindow
     void ShowRecent()
     {
         var text = liveCaptions.Text(preferences.CaptionMode);
-        preview.Text = liveCaptions.Warning.Length == 0 ? text :
-            $"{liveCaptions.Warning} · {liveCaptions.Details}\n{text}".TrimEnd();
+        string details = liveCaptions.Details;
+        var message = liveCaptions.Warning + (details.Length == 0 ? "" : " · " + details);
+        preview.Text = message.Length == 0 ? text : $"{message}\n{text}".TrimEnd();
         UpdateOverlay();
     }
 

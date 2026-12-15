@@ -117,20 +117,35 @@ public sealed class LiveCaptions
     readonly Dictionary<string, Cue> recent = [];
     readonly Dictionary<string, string> failures = [];
     readonly Dictionary<string, long> starts = [];
+    readonly HashSet<string> reconnecting = [];
+
+    IEnumerable<string> FailedTracks => failures.Keys.Where(t => (t is "mic" or "system") && !reconnecting.Contains(t));
+    public bool CanReconnect => FailedTracks.Any();
+
+    public string[] BeginReconnect()
+    {
+        var tracks = FailedTracks.ToArray();
+        reconnecting.UnionWith(tracks);
+        return tracks;
+    }
 
     public string Warning => failures.Count switch
     {
         0 => "",
+        _ when reconnecting.Count == failures.Count => "字幕重连中",
         1 when failures.ContainsKey("mic") => "麦克风字幕异常",
         1 when failures.ContainsKey("system") => "系统字幕异常",
         _ => "字幕异常"
     };
-    public string Details => string.Join("\n", failures.Values.Distinct());
+    public string Details => string.Join("\n", failures.Where(f => !reconnecting.Contains(f.Key))
+        .Select(f => f.Value).Distinct());
 
     // Earlier pipes can still drain their final results after a pause or an input gap.
     bool Current(string source, long start)
     {
-        if (start < starts.GetValueOrDefault(source)) return false;
+        long previous = starts.GetValueOrDefault(source);
+        if (start < previous || (start == previous && reconnecting.Contains(source))) return false;
+        reconnecting.Remove(source);
         starts[source] = start;
         return true;
     }

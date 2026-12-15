@@ -117,6 +117,15 @@ sealed class Capture : IDisposable
         idleTimer.Change(1500, 250);
     }
 
+    public void ReconnectCaptions(string[] tracks)
+    {
+        lock (gate)
+        {
+            if (tracks.Contains("mic")) microphoneStream?.Close();
+            if (tracks.Contains("system")) systemStream?.Close();
+        }
+    }
+
     public void Pause()
     {
         lock (gate)

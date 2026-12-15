@@ -73,6 +73,18 @@ if (args.Length > 0 && args[0] == "-model")
 if (args.Length > 0 && args[0] == "-region")
 {
     Console.InputEncoding = Console.OutputEncoding = new System.Text.UTF8Encoding(false);
+    if (args[3] == "recover")
+    {
+        var input = Console.OpenStandardInput();
+        var first = new byte[2];
+        await input.ReadExactlyAsync(first);
+        if (first[1] == 4) Environment.Exit(7);
+        using var tail = new MemoryStream();
+        await input.CopyToAsync(tail);
+        Check(first[1] == 16 && tail.Length == 1598, "replayed PCM during reconnect");
+        Console.WriteLine("""{"start":0,"end":0.05,"text":"已恢复","final":true}""");
+        return;
+    }
     if (int.TryParse(args[3], out var code))
     {
         if (args.Last() == "converse") await Console.In.ReadToEndAsync();
@@ -768,11 +780,20 @@ Check(liveCaptions.Warning == "" && !liveCaptions.Translate(oldCaption), "track 
 liveCaptions.Fail("system", "backlog", 96000);
 liveCaptions.Update(new("d", 4, 5, "system", "迟到的定稿"), 48000);
 Check(liveCaptions.Warning == "系统字幕异常" && liveCaptions.Details == "backlog", "late final cleared outage");
+Check(liveCaptions.CanReconnect && liveCaptions.BeginReconnect().SequenceEqual(["system"]) &&
+    !liveCaptions.CanReconnect && liveCaptions.Warning == "字幕重连中" && liveCaptions.Details == "", "manual reconnect");
+liveCaptions.Fail("system", "old pipe", 96000);
+Check(liveCaptions.Warning == "字幕重连中" && liveCaptions.Text("双语").Contains("我说的话"), "other track preserved");
+liveCaptions.Fail("system", "retry failed", 100000);
+Check(liveCaptions.CanReconnect && liveCaptions.Details == "retry failed", "retry enabled after new failure");
+liveCaptions.BeginReconnect();
 liveCaptions.Update(new("e", 7, 8, "system", "恢复后"), 112000);
 liveCaptions.Fail("system", "late failure", 48000);
 Check(liveCaptions.Warning == "" && liveCaptions.Text("原文").Contains("恢复后"), "late outage after resume");
 Console.WriteLine("PASS per-track caption outage, continued speech, private error details and recovery");
 Console.WriteLine("PASS old cloud finals and failures cannot change the new stream status");
+liveCaptions.Fail("local", "local failure");
+Check(!liveCaptions.CanReconnect && liveCaptions.BeginReconnect().Length == 0, "local mode cannot open a cloud pipe");
 
 var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 var translated = new System.Collections.Concurrent.ConcurrentQueue<Cue>();
@@ -824,6 +845,23 @@ foreach (var (profile, modelError, speechError) in new[] {
     await track.Finish();
 }
 Console.WriteLine("PASS AWS authentication, service limits and timeouts on speech and text pipes");
+var recover = new Cloud(Environment.ProcessPath!, cloud.Settings with { Profile = "recover" });
+var failure = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+var resumedCaptions = new List<Cue>();
+var reconnectStream = new StreamingTrack(recover, "system", (cue, final, start) =>
+{
+    Check(final && start == 1600, "unexpected stream offset");
+    resumedCaptions.Add(cue);
+}, (message, _) => failure.SetResult(message));
+reconnectStream.Append(Enumerable.Repeat((short)1024, 800).ToArray(), 0);
+Check((await failure.Task.WaitAsync(TimeSpan.FromSeconds(5))).Contains("超时"), "first stream failed");
+reconnectStream.Append(new short[800], 800);
+reconnectStream.Close();
+reconnectStream.Append(Enumerable.Repeat((short)4096, 800).ToArray(), 1600);
+await reconnectStream.Finish().WaitAsync(TimeSpan.FromSeconds(5));
+Check(resumedCaptions.Single() is { Text: "已恢复", Time: .1, Track: "system" }, "reconnected Transcribe");
+Console.WriteLine("PASS manual Transcribe reconnect at new PCM offset without replay");
+
 var assemblyOptions = cloud.Settings with { Transcribe = true, UseAssemblyAI = true, Language = "zh-CN" };
 var assembly = new Cloud(Environment.ProcessPath!, assemblyOptions, () => throw new Exception("wrong key"),
     () => "synthetic-assembly");
@@ -848,6 +886,22 @@ foreach (var (service, expected) in new[] { (assembly, "AssemblyAI 拒绝访问"
     await track.Finish();
     Check(messages.Single().Contains(expected), "AssemblyAI authentication");
 }
+int keyReads = 0;
+var updatedKey = new Cloud(Environment.ProcessPath!, assemblyOptions, null,
+    () => ++keyReads == 1 ? "" : "synthetic-assembly");
+var keyError = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+var afterKeyUpdate = new List<Cue>();
+var assemblyRetry = new StreamingTrack(updatedKey, "system", (cue, final, _) =>
+{
+    if (final) afterKeyUpdate.Add(cue);
+}, (message, _) => keyError.SetResult(message));
+assemblyRetry.Append(new short[800], 0);
+Check((await keyError.Task.WaitAsync(TimeSpan.FromSeconds(5))).Contains("保存 AssemblyAI"), "initial missing key");
+assemblyRetry.Close();
+assemblyRetry.Append(Enumerable.Repeat((short)4096, 800).ToArray(), 800);
+await assemblyRetry.Finish().WaitAsync(TimeSpan.FromSeconds(5));
+Check(keyReads == 2 && afterKeyUpdate.Single().Time == .05, "new speech session reads corrected key");
+Console.WriteLine("PASS manual AssemblyAI reconnect after updating the key");
 Console.WriteLine("PASS AssemblyAI dual-track arguments, key isolation, PCM alignment, captions and authorization errors");
 var alternate = cloud.Settings with { UseOpenAI = true, OpenAIModel = "mock-openai" };
 var openAI = new Cloud(Environment.ProcessPath!, alternate, () => "synthetic-token");

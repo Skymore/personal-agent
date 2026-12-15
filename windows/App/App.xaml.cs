@@ -39,6 +39,7 @@ sealed partial class MainWindow : Window
     readonly Button record = new() { Content = "开始录音" };
     readonly Button pause = new() { Content = "暂停" };
     readonly Button mute = new() { Content = "关闭麦克风" };
+    readonly Button reconnect = new() { Content = "重连字幕", Visibility = Visibility.Collapsed };
     readonly Button mark = new() { Content = "标记重点" };
     readonly Button play = new() { Content = "回放" };
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(500) };
@@ -72,7 +73,13 @@ sealed partial class MainWindow : Window
         settings.Click += async (_, _) => await Settings();
         minutes.Click += async (_, _) => await ShowMinutes();
         export.Click += async (_, _) => await ExportMeeting();
-        foreach (var button in new Control[] { record, pause, mute, mark, screen, play, minutes, export, follow, settings }) controls.Children.Add(button);
+        reconnect.Click += (_, _) =>
+        {
+            if (stopping || capture == null) return;
+            capture.ReconnectCaptions(liveCaptions.BeginReconnect());
+            ShowRecent();
+        };
+        foreach (var button in new Control[] { record, pause, mute, reconnect, mark, screen, play, minutes, export, follow, settings }) controls.Children.Add(button);
         InstallPlayback();
         var context = new StackPanel { Spacing = 6 };
         context.Children.Add(preview);
@@ -194,6 +201,7 @@ sealed partial class MainWindow : Window
         UpdateOverlay();
         UpdateMeters();
         bool running = capture != null;
+        reconnect.Visibility = running && !stopping && liveCaptions.CanReconnect ? Visibility.Visible : Visibility.Collapsed;
         backToLive.Visibility = running && active?.Id != Selected?.Id ? Visibility.Visible : Visibility.Collapsed;
         record.IsEnabled = !stopping && !quitting;
         daily.IsEnabled = recall.IsEnabled = !running && !stopping && draining.Count == 0;
