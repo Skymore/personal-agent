@@ -29,11 +29,15 @@ sealed partial class MainWindow
             }
             if (HasMedia)
             {
-                picker.FileTypeChoices.Add("MP3 混合音频", new[] { ".mp3" });
-                picker.FileTypeChoices.Add("M4A 混合音频", new[] { ".m4a" });
-                if (ScreenPart.Scan(library.Folder(meeting.Id)).Any())
-                    picker.FileTypeChoices.Add("MP4 录屏与混合音频", new[] { ".mp4" });
+                if (media.Audio)
+                {
+                    picker.FileTypeChoices.Add("MP3 混合音频", new[] { ".mp3" });
+                    picker.FileTypeChoices.Add("M4A 混合音频", new[] { ".m4a" });
+                }
+                if (media.Video)
+                    picker.FileTypeChoices.Add(media.Audio ? "MP4 录屏与混合音频" : "MP4 录屏", new[] { ".mp4" });
             }
+            meeting = meeting with { Duration = media.Duration };
             var destination = await picker.PickSaveFileAsync();
             dialogOpen = false;
             if (destination == null || closed) return;

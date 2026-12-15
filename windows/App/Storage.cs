@@ -15,7 +15,8 @@ sealed partial class MainWindow
     bool scanning;
     string? pruning;
     bool mediaRemoved;
-    bool HasMedia => Selected != null && !mediaRemoved && pruning != Selected.Id;
+    MeetingMedia media;
+    bool HasMedia => Selected != null && !mediaRemoved && pruning != Selected.Id && (media.Audio || media.Video);
 
     async Task ShowUsage(TextBlock text)
     {

@@ -21,6 +21,23 @@ sealed record ScreenPart(string File, TimeSpan Start)
     }
 }
 
+readonly record struct MeetingMedia(bool Audio, bool Video, double Duration)
+{
+    public static async Task<MeetingMedia> Inspect(string folder, Meeting meeting)
+    {
+        var audio = AudioPart.Scan(folder).Any();
+        var last = ScreenPart.Scan(folder).MaxBy(part => part.Start);
+        double duration = meeting.Duration;
+        if (!meeting.Finished && last != null)
+        {
+            var file = await StorageFile.GetFileFromPathAsync(last.File);
+            var video = await file.Properties.GetVideoPropertiesAsync();
+            duration = Math.Max(duration, (last.Start + video.Duration).TotalSeconds);
+        }
+        return new(audio, last != null, duration);
+    }
+}
+
 static class ScreenMovie
 {
     public static async Task<(MediaComposition Composition, uint Width, uint Height)> Timeline(
@@ -54,8 +71,7 @@ static class ScreenMovie
 
     public static async Task Export(string folder, string destination, double seconds)
     {
-        var mix = new MeetingMix(folder, duration: seconds);
-        if (mix.Frames == 0) throw new InvalidOperationException("这条记录没有音频。");
+        var mix = new MeetingMix(folder, duration: seconds, hasVideo: true);
         var duration = TimeSpan.FromSeconds(mix.Frames / (double)AudioSession.Rate);
         var (composition, width, height) = await Timeline(folder, duration);
         if (composition.Clips.Count == 0) throw new InvalidOperationException("这条记录没有录屏。");

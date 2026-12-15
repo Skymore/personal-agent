@@ -126,8 +126,8 @@ sealed partial class MainWindow
         StopPlayback();
         try
         {
-            var mix = new MeetingMix(library.Folder(Selected.Id), time, Selected.Duration);
-            if (mix.Frames == 0) { status.Text = "没有可播放的音频"; return; }
+            var mix = new MeetingMix(library.Folder(Selected.Id), time, media.Duration, media.Video);
+            if (mix.Frames == 0) { status.Text = "没有可播放的音视频"; return; }
             var player = new WasapiOut();
             output = player;
             player.Init(mix.ToWaveProvider());
@@ -142,7 +142,7 @@ sealed partial class MainWindow
             playbackStart = time;
             DisplayPosition(time);
             player.Play();
-            OpenPicture(Selected.Id, mix.Frames / (double)AudioSession.Rate);
+            if (media.Video) OpenPicture(Selected.Id, mix.Frames / (double)AudioSession.Rate);
             playClock.Start();
             play.Content = "暂停播放";
         }

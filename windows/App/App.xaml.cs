@@ -145,6 +145,7 @@ sealed partial class MainWindow : Window
         reading?.Cancel();
         reading = null;
         UpdateHeader();
+        media = default;
         rows = new TranscriptRows([]);
         UpdateMatches();
         transcript.ItemsSource = rows;
@@ -162,6 +163,14 @@ sealed partial class MainWindow : Window
             foreach (var cue in rows) loaded.Upsert(cue);
             rows = loaded;
             transcript.ItemsSource = rows;
+            if (active?.Id != meeting.Id && !mediaRemoved)
+            {
+                var folder = library.Folder(meeting.Id);
+                var available = await Task.Run(() => MeetingMedia.Inspect(folder, meeting), request.Token);
+                if (request.IsCancellationRequested) return;
+                media = available;
+                seek.Maximum = Math.Max(0.1, media.Duration);
+            }
             if (active?.Id == meeting.Id && follow.IsChecked == true && rows.Count > 0)
                 transcript.ScrollIntoView(rows[^1]);
             else DisplayPosition(seek.Value);
@@ -204,7 +213,7 @@ sealed partial class MainWindow : Window
         minutes.IsEnabled = ready;
         bool translating = ready && translations.ContainsKey(Selected!.Id);
         export.IsEnabled = !exporting && ready && (HasMedia || !translating);
-        repair.Visibility = !running && Selected != null && (HasMedia || translating || repairing != null)
+        repair.Visibility = !running && Selected != null && ((HasMedia && media.Audio) || translating || repairing != null)
             ? Visibility.Visible : Visibility.Collapsed;
         discard.IsEnabled = !running && !stopping && ready && !generating && !exporting && !translating;
         repair.Content = repairing != null ? "停止补全" : translating ? "停止翻译" : "本地补全字幕";

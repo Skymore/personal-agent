@@ -215,12 +215,13 @@ public sealed class MeetingMix : ISampleProvider
     public long Frames { get; }
     public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(AudioSession.Rate, 1);
 
-    public MeetingMix(string folder, double start = 0, double duration = 0)
+    public MeetingMix(string folder, double start = 0, double duration = 0, bool hasVideo = false)
     {
         parts = AudioPart.Scan(folder).OrderBy(c => c.Frame).ToArray();
         // WASAPI loopback can stop emitting packets while the microphone is muted.
-        Frames = parts.Length == 0 ? 0 :
-            Math.Max(parts.Max(c => c.End), (long)Math.Round(duration * AudioSession.Rate));
+        long audioEnd = parts.Length == 0 ? 0 : parts.Max(c => c.End);
+        Frames = parts.Length == 0 && !hasVideo ? 0 :
+            Math.Max(audioEnd, (long)Math.Round(duration * AudioSession.Rate));
         position = Math.Clamp((long)(start * AudioSession.Rate), 0, Frames);
     }
 

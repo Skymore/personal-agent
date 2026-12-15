@@ -44,6 +44,20 @@ try
         Directory.EnumerateFiles(root).Count() != 1)
         throw new Exception($"video {video.Width}x{video.Height} duration {video.Duration}");
     Console.WriteLine("PASS synthetic BGRA to H.264, timestamps, frame size and finalized file");
+    var recovered = await MeetingMedia.Inspect(root, Meeting.New(DateTimeOffset.UtcNow));
+    if (recovered.Audio || !recovered.Video || Math.Abs(recovered.Duration - 4.5) > .15)
+        throw new Exception($"screen-only recovery {recovered}");
+    var silent = new MeetingMix(root, 3.5, 6, hasVideo: true);
+    var samples = Enumerable.Repeat(1f, 40001).ToArray();
+    if (silent.Read(samples, 0, samples.Length) != 40000 || samples.Take(40000).Any(x => x != 0))
+        throw new Exception("screen-only playback clock");
+    var slides = Path.Combine(root, "slides.mp4");
+    await ScreenMovie.Export(root, slides, 6);
+    var file = await StorageFile.GetFileFromPathAsync(slides);
+    var slideInfo = await file.Properties.GetVideoPropertiesAsync();
+    if (Math.Abs(slideInfo.Duration.TotalSeconds - 6) > .15 || AudioPart.Scan(root).Any())
+        throw new Exception($"screen-only MP4 duration {slideInfo.Duration}");
+    Console.WriteLine("PASS screen-only recovery, silent playback and MP4 without source WAVs");
     var session = new AudioSession(root, _ => { });
     session.Append("mic", Enumerable.Repeat((short)2048, 7 * 16000).ToArray(), 0);
     session.Append("system", Enumerable.Repeat((short)4096, 7 * 16000).ToArray(), 0);
