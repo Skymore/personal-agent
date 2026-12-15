@@ -257,8 +257,10 @@ sealed partial class MainWindow : Window
                 capture = new Capture(library.Folder(meeting.Id), chunk => speech?.Submit(chunk),
                     error => DispatcherQueue.TryEnqueue(async () =>
                     {
-                        if (active?.Id == meeting.Id && !stopping) await Toggle();
-                        status.Text = error;
+                        if (closed || stopping || active?.Id != meeting.Id || capture == null) return;
+                        await Toggle();
+                        // Saving the last captions replaces the status line.
+                        if (!closed) preview.Text = "录音已中断 · " + error;
                     }), micStream, systemStream, preferences.Microphone);
                 capture.Start();
                 OpenMeeting(meeting.Id);
@@ -268,14 +270,22 @@ sealed partial class MainWindow : Window
             }
             catch (Exception ex)
             {
-                capture?.Dispose();
-                capture = null;
-                await FinishSpeech();
-                if (translations.Remove(meeting.Id, out var queued)) queued.Cancel();
-                if (Directory.Exists(library.Folder(meeting.Id)) && !AudioPart.Scan(library.Folder(meeting.Id)).Any()) library.RemoveEmpty(meeting.Id);
-                active = null;
+                stopping = true;
+                timer.Stop();
+                meterClock.Stop();
                 status.Text = ex.Message;
+                try { capture?.Dispose(); }
+                catch (Exception disposeError) { status.Text += " · " + disposeError.Message; }
+                capture = null;
                 Refresh();
+                try { await FinishSpeech(); }
+                catch (Exception speechError) { status.Text += " · " + speechError.Message; }
+                if (translations.Remove(meeting.Id, out var queued)) queued.Cancel();
+                active = null;
+                stopping = false;
+                if (Directory.Exists(library.Folder(meeting.Id)) && !AudioPart.Scan(library.Folder(meeting.Id)).Any()) library.RemoveEmpty(meeting.Id);
+                Refresh();
+                if (quitting && draining.Count == 0 && !exporting) Close();
             }
             return;
         }
