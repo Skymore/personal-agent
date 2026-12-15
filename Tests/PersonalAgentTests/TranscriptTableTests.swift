@@ -49,5 +49,19 @@ func transcriptTableChecks() async throws {
     precondition(visible(20_001) && table.rect(ofRow: 20_001).height > height)
     NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: table.enclosingScrollView)
     precondition(scrolled)
-    print("PASS native transcript follows 20000 cues, search, manual scroll and wrapped live previews")
+    let long = String(repeating: "会议 meeting ", count: 120)
+    host.rootView = transcript(live: true, follow: false, focused: 100, preview: "Draft")
+    precondition(visible(101))
+    host.rootView = transcript(live: true, follow: false, focused: 100, preview: long)
+    precondition(visible(101))
+    for preview in [long, long + long] {
+        host.rootView = transcript(live: true, preview: preview)
+        host.layoutSubtreeIfNeeded()
+        let last = table.rect(ofRow: 20_001)
+        precondition(last.height > table.visibleRect.height && abs(last.maxY - table.visibleRect.maxY) <= 1,
+                     "latest words hidden below the visible transcript")
+    }
+    host.rootView = transcript(live: true, preview: "Final")
+    precondition(visible(20_001))
+    print("PASS native transcript follows 20000 cues, search, manual scroll and oversized live previews")
 }

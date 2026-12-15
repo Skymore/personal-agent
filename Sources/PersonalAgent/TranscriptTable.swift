@@ -79,22 +79,32 @@ struct TranscriptTable<Row: View>: NSViewRepresentable {
         }
 
         let destination: Int
+        var followingLive = false
         if let id = target ?? (focused != old.focused ? focused : nil),
            let index = rows.firstIndex(where: { $0.id == id }) {
             destination = index + offset
         } else if follow, live, count > 0 {
             destination = count - 1
+            followingLive = true
         } else if follow, !live, let active, !old.follow || active != old.active,
                   let index = rows.firstIndex(where: { $0.id == active }) {
             destination = index + offset
         } else { return }
 
-        // The first jump uses estimated heights. Finish after wrapping bilingual text.
-        table.scrollRowToVisible(destination)
-        table.layoutSubtreeIfNeeded()
-        if !table.visibleRect.contains(table.rect(ofRow: destination)) {
-            table.scrollRowToVisible(destination)
+        func reveal() {
+            let frame = table.rect(ofRow: destination)
+            if followingLive && frame.height > table.visibleRect.height {
+                // AppKit aligns an oversized row at the top, hiding newly arriving words.
+                table.scrollToVisible(NSRect(x: frame.minX, y: frame.maxY - 1, width: 1, height: 1))
+            } else {
+                table.scrollRowToVisible(destination)
+            }
         }
+
+        // The first jump uses estimated heights. Finish after wrapping bilingual text.
+        reveal()
+        table.layoutSubtreeIfNeeded()
+        if !table.visibleRect.contains(table.rect(ofRow: destination)) { reveal() }
     }
 
     @MainActor final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
