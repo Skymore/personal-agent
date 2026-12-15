@@ -121,6 +121,23 @@ func whisperSample() async throws {
 @main
 struct Checks {
     static func main() async throws {
+        if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--exchange" {
+            let library = Library(root: URL(fileURLWithPath: CommandLine.arguments[2]))
+            var record = try library.load().first!
+            precondition(record.created.timeIntervalSince1970 == 1800000000 && record.title == "跨平台")
+            let lines = try library.catalog.cues(record.id)
+            precondition(lines.first?.text == "Test note")
+            let mix = try await Playback.mix(library.clips(record.id))
+            let duration = try await mix.load(.duration)
+            precondition(duration.seconds == 1)
+            let writer = SegmentWriter(folder: library.folder(record.id)) { _ in }
+            try writer.append(Array(repeating: 4096, count: 16000), to: .system, at: 0)
+            try writer.flushAll()
+            record.summary = "来自 Swift"
+            try library.save(record)
+            try library.catalog.save(Cue(id: "note", time: 0.5, end: 0.5, track: nil, text: "确认"), in: record.id)
+            return
+        }
         pauseAndResume()
         try convertCaptureBuffers()
         searchAndSubtitles()

@@ -29,3 +29,9 @@
 - 使用临时 SQLite 目录检查早期记录导入、逐条更新、分词检索、短关键词与标点、索引清除和只读查询。测试结束后移除临时目录。
 - 使用合成的日程检查时间边界、重复候选、手改标题及参会人搜索，不访问本机日历。
 - 使用模拟模型检查本地日期、项目分组、优先复用纪要和日报回读。跨会议问答检查同名字幕的跨会议隔离、项目权重、检索范围和引用时间戳。
+
+## 双端格式往返测试
+
+在同时安装 .NET 8、Swift 和 Mac 构建依赖的机器上执行 `scripts/test-exchange.sh`。测试在临时目录里先用 C# 生成一条麦克风录音、字幕和元数据，再通过 Swift 读取音频并补写另一条音轨、纪要和笔记，最后由 C# 验证日期、全文检索与两轨叠加后的样本值。测试不读写个人记录库。
+
+`dotnet run --project windows/Checks` 可单独测试 C# 音轨与 SQLite。Mac 本地构建和合成语音测试完成后，可以使用 `dotnet run --project windows/Checks -- .build/speech/agent-speech .build/ggml-tiny.bin .build/test-speech.wav` 验证 C# 与原生识别进程的通信。

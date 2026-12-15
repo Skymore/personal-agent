@@ -5,6 +5,32 @@ static void Check(bool pass, string name)
     if (!pass) throw new InvalidOperationException(name);
 }
 
+if (args.Length == 2 && args[0] == "--exchange")
+{
+    using var exchange = new Library(args[1]);
+    if (exchange.Meetings().Count == 0)
+    {
+        var record = Meeting.New(DateTimeOffset.FromUnixTimeSeconds(1800000000)) with { Title = "跨平台", Duration = 1, Finished = true };
+        exchange.Save(record);
+        exchange.Save(record.Id, new Cue("mic-0.wav", 0, 1, "mic", "Test note"));
+        var capture = new AudioSession(exchange.Folder(record.Id), _ => {});
+        capture.Append("mic", Enumerable.Repeat((short)8192, 16000).ToArray(), 0);
+        capture.Finish();
+    }
+    else
+    {
+        var record = exchange.Meetings("Swift").Single();
+        Check(record.Summary == "来自 Swift", "metadata from Swift");
+        var transcript = exchange.Transcript(record.Id);
+        Check(transcript.Last().Text == "确认", "note from Swift");
+        var samples = new float[16000];
+        var mix = new MeetingMix(exchange.Folder(record.Id));
+        Check(mix.Read(samples, 0, samples.Length) == 16000 && samples[0] == 0.1875f, "Swift and C# audio");
+        Console.WriteLine("PASS C# → Swift → C# calendar epoch, SQLite, metadata, notes and audio timeline");
+    }
+    return;
+}
+
 var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
 try
 {
