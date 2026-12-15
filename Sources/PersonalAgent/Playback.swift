@@ -33,8 +33,33 @@ enum Playback {
                 try video.insertTimeRange(range, of: source, at: at)
                 end = at + range.duration
             }
+            // AVFoundation otherwise stops rendering when the final screen clip ends.
+            let total = try await result.load(.duration)
+            if total > end { video.insertEmptyTimeRange(CMTimeRange(start: end, end: total)) }
         }
         return result
+    }
+
+    static func videoLayout(_ asset: AVComposition) async throws -> AVVideoComposition {
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw RecordingError.noVideo }
+        let layout = AVMutableVideoComposition()
+        layout.renderSize = try await track.load(.naturalSize)
+        layout.frameDuration = CMTime(value: 1, timescale: 15)
+        let instruction = AVMutableVideoCompositionInstruction()
+        instruction.timeRange = CMTimeRange(start: .zero, duration: try await asset.load(.duration))
+        instruction.backgroundColor = CGColor(gray: 0, alpha: 1)
+        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
+        // An empty range can hold the previous frame, including after screen capture stops.
+        let segments = try await track.load(.segments)
+        for segment in segments {
+            layer.setOpacity(segment.isEmpty ? 0 : 1, at: segment.timeMapping.target.start)
+        }
+        if let end = segments.last?.timeMapping.target.end, end < instruction.timeRange.end {
+            layer.setOpacity(0, at: end)
+        }
+        instruction.layerInstructions = [layer]
+        layout.instructions = [instruction]
+        return layout
     }
 
     static func export(_ clips: [Clip], to url: URL, videos: [VideoPart] = [], encoder: URL = MP3.executable) async throws {
@@ -50,6 +75,7 @@ enum Playback {
             let preset = movie ? AVAssetExportPreset1920x1080 : AVAssetExportPresetAppleM4A
             guard let session = AVAssetExportSession(asset: asset, presetName: preset)
             else { throw RecordingError.format }
+            if movie { session.videoComposition = try await videoLayout(asset) }
             try await session.export(to: temporary, as: movie ? .mp4 : .m4a)
         }
         if fm.fileExists(atPath: url.path) {

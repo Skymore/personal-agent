@@ -235,7 +235,20 @@ func movieCheck(_ db: Library, _ id: UUID, _ clips: [Clip]) async throws {
     let audio = try await output.loadTracks(withMediaType: .audio)
     let frames = try await output.loadTracks(withMediaType: .video)
     precondition(!audio.isEmpty && !frames.isEmpty && abs(duration.seconds - 8) < 0.1)
-    print("PASS MP4 segments at 1s and 5s with 8s of audio")
+    let generator = AVAssetImageGenerator(asset: output)
+    generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 10)
+    generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 10)
+    for time in [0.5, 1.5, 3.5, 5.5, 7.5] {
+        let frame = try await generator.image(at: CMTime(seconds: time, preferredTimescale: 600))
+        precondition(abs(frame.actualTime.seconds - time) <= 0.1)
+        let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.draw(frame.image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let brightness = context.data!.load(as: UInt8.self)
+        let visible = time == 1.5 || time == 5.5
+        precondition(visible ? brightness > 150 : brightness < 10, "frame at \(time) brightness \(brightness)")
+    }
+    print("PASS MP4 black frames before, between and after video clips with 8s of audio")
 }
 
 // Accelerated media workload, independent of real-time device capture.

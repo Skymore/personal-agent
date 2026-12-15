@@ -363,9 +363,11 @@ final class Store: ObservableObject {
                 if player.currentItem == nil {
                     let videos = try library.videos(id)
                     let mix = try await Playback.mix(library.clips(id), videos: videos)
+                    let item = AVPlayerItem(asset: mix)
+                    if !videos.isEmpty { item.videoComposition = try await Playback.videoLayout(mix) }
                     guard id == selected, id != liveID else { return }
                     hasVideo = !videos.isEmpty
-                    player.replaceCurrentItem(with: AVPlayerItem(asset: mix))
+                    player.replaceCurrentItem(with: item)
                 }
                 if let time {
                     await player.seek(to: CMTime(seconds: time, preferredTimescale: 16000))
