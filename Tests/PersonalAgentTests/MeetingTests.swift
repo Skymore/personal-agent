@@ -3,7 +3,7 @@ import AVFoundation
 import ScreenCaptureKit
 
 
-private func sandbox() throws -> Library {
+func sandbox() throws -> Library {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     return Library(root: root)
@@ -288,6 +288,7 @@ struct Checks {
         recordingPermissionMessages()
         pauseAndResume()
         try convertCaptureBuffers()
+        try packetTimingChecks()
         searchAndSubtitles()
         transcriptTimelineChecks()
         captionLayoutChecks()

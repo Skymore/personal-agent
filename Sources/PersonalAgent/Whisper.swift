@@ -78,10 +78,17 @@ final class WhisperSession {
 extension Clip {
     func read() throws -> AudioChunk {
         let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatInt16, interleaved: false)
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 16000)
         else { throw RecordingError.format }
-        try file.read(into: buffer)
-        let samples = Array(UnsafeBufferPointer(start: buffer.int16ChannelData![0], count: Int(buffer.frameLength)))
+        // A single read can return fewer frames than requested, even for an uncompressed WAV.
+        let count = Int(file.length)
+        var samples: [Int16] = []
+        samples.reserveCapacity(count)
+        while samples.count < count {
+            try file.read(into: buffer)
+            guard buffer.frameLength > 0 else { throw RecognitionError.unreadableClip }
+            samples.append(contentsOf: UnsafeBufferPointer(start: buffer.int16ChannelData![0], count: Int(buffer.frameLength)))
+        }
         return AudioChunk(clip: self, samples: samples, final: true)
     }
 }

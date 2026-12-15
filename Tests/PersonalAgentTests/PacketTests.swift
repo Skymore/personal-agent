@@ -1,0 +1,51 @@
+import Foundation
+
+func packetTimingChecks() throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let record = Meeting()
+    try db.save(record)
+    var finals: [AudioChunk] = []
+    let writer = SegmentWriter(folder: db.folder(record.id)) { if $0.final { finals.append($0) } }
+    var sent: [Int16] = []
+    for tick in 0..<650 {
+        let time = Double(tick) / 100
+        let input = Array(repeating: Int16(tick + 1), count: 160)
+        try writer.append(input, to: .mic, at: time)
+        // Missing packets include the exact boundary between automatic WAV segments.
+        if (30..<38).contains(tick % 100) || (600..<608).contains(tick) { continue }
+        let delta = tick == 15 ? 0.000125 : 0
+        let packet = try writer.append(input, to: .system, at: time + delta)!
+        precondition(packet.time == Double(sent.count) / 16000)
+        sent.append(contentsOf: packet.samples)
+        if tick == 240 {
+            let duplicate = try writer.append(input, to: .system, at: time)
+            precondition(duplicate == nil)
+        }
+    }
+    // Overlap the last 30 ms. Only the remaining 20 ms belong to this clip.
+    let next = try writer.append(Array(repeating: -1, count: 480) + Array(repeating: 123, count: 320),
+                                 to: .system, at: 6.47)!
+    precondition(next.time == 6.5 && next.samples == Array(repeating: 123, count: 320))
+    sent += next.samples
+    let longGap = try writer.append([456], to: .system, at: 7)!
+    precondition(longGap.time == 7 && longGap.samples == [456])
+    try writer.flush(.system)
+    let resumed = try writer.append([789], to: .system, at: 7.1)!
+    precondition(resumed.time == 7.1 && resumed.samples == [789])
+    try writer.flushAll()
+
+    let system = finals.filter { $0.clip.track == .system }
+    let mic = finals.filter { $0.clip.track == .mic }
+    precondition(system.map { $0.clip.time } == [0, 6, 7, 7.1] && mic.count == 2)
+    let playback = try system.prefix(2).flatMap { try $0.clip.read().samples }
+    precondition(playback == sent && playback.count == 104320)
+    let voice = try mic.flatMap { try $0.clip.read().samples }
+    for tick in 0..<650 {
+        let range = (tick * 160)..<((tick + 1) * 160)
+        let missing = (30..<38).contains(tick % 100) || (600..<608).contains(tick)
+        precondition(playback[range].allSatisfy { $0 == (missing ? 0 : Int16(tick + 1)) })
+        precondition(voice[range].allSatisfy { $0 == Int16(tick + 1) })
+    }
+    print("PASS short dropouts, packet overlap, jitter, WAV boundary and matching Transcribe PCM")
+}

@@ -191,6 +191,33 @@ try
     Check(accepted[2].At >= 4800 && accepted[3].At >= 6400 && accepted[3].At + accepted[3].Pcm.Length == 8000,
         "active windows and paused offsets");
     Console.WriteLine("PASS 48 kHz buffered packets excluded after resume and unmute on disk and cloud");
+    var packetFolder = Directory.CreateDirectory(Path.Combine(root, "loopback")).FullName;
+    var captured = new List<SpeechChunk>();
+    var loopback = new AudioSession(packetFolder, captured.Add);
+    var sent = new List<short>();
+    var speech = Enumerable.Repeat(.25f, 9600).ToArray();
+    var speechBytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(speech.AsSpan()).ToArray();
+    long firstFrame = -1;
+    for (int i = 0; i < 75; i++)
+    {
+        if (i is 10 or 25 or 49 or 60 or 70) continue;
+        long end = (i + 1) * 1600 + (i == 32 ? 64 : 0);
+        loopback.Capture("system", deviceFormat, speechBytes, speechBytes.Length, end, (pcm, at) =>
+        {
+            if (firstFrame < 0) firstFrame = at;
+            Check(at == firstFrame + sent.Count, "Transcribe packet clock");
+            sent.AddRange(pcm);
+        });
+    }
+    loopback.Finish();
+    var disk = captured.Where(c => c.Final).SelectMany(c => c.Read()).ToArray();
+    Check(disk.SequenceEqual(sent) && disk.Length + firstFrame == 75 * 1600, "loopback WAV and cloud stay aligned");
+    for (int i = 0; i < 75; i++)
+    {
+        bool missing = i is 10 or 25 or 49 or 60 or 70;
+        Check(disk[i * 1600 + 800 - firstFrame] == (missing ? 0 : 8192), "loopback gap at " + i);
+    }
+    Console.WriteLine("PASS short loopback gaps, delayed callback and matching Transcribe PCM across WAV segments");
     var updates = new List<SpeechChunk>();
     var session = new AudioSession(folder, updates.Add);
     var system = Enumerable.Repeat((short)8192, 16000).ToArray();

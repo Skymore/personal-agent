@@ -50,7 +50,7 @@ final class SegmentWriter {
     let folder: URL
     let emit: (AudioChunk) -> Void
     private var buffers: [Track: [Int16]] = [:]
-    private var starts: [Track: Double] = [:]
+    private var starts: [Track: Int] = [:]
     private var lastPreview: [Track: Int] = [:]
 
     init(folder: URL, emit: @escaping (AudioChunk) -> Void) {
@@ -58,39 +58,55 @@ final class SegmentWriter {
         self.emit = emit
     }
 
-    func append(_ audio: [Int16], to track: Track, at time: Double) throws {
-        guard !audio.isEmpty else { return }
-        let previous = buffers[track]?.count ?? 0
-        let expected = (starts[track] ?? time) + Double(previous) / 16000
-        if time - expected > 0.25 {
-            try flush(track)
-            starts[track] = time
-        } else if previous == 0 {
-            starts[track] = max(time, expected)
+    // Use one sample clock for the WAV, local captions and Transcribe.
+    @discardableResult
+    func append(_ audio: [Int16], to track: Track, at time: Double) throws -> (samples: [Int16], time: Double)? {
+        guard !audio.isEmpty else { return nil }
+        var frame = Int((time * 16000).rounded())
+        var samples = audio
+        if let start = starts[track] {
+            let expected = start + (buffers[track]?.count ?? 0)
+            let gap = frame - expected
+            if gap > 4000 {
+                try flush(track)
+            } else {
+                // Ignore sub-millisecond conversion jitter. Compare to the running end so it cannot accumulate.
+                if gap >= 16 {
+                    samples = Array(repeating: 0, count: gap) + audio
+                } else if gap <= -16 {
+                    guard audio.count > -gap else { return nil }
+                    samples = Array(audio.dropFirst(-gap))
+                }
+                frame = expected
+            }
         }
-        buffers[track, default: []].append(contentsOf: audio)
+        if starts[track] == nil { starts[track] = frame }
+        buffers[track, default: []].append(contentsOf: samples)
         let count = buffers[track]!.count
         if count >= 96000 {
             try flush(track)
+            starts[track] = frame + samples.count
         } else if count - lastPreview[track, default: 0] >= 16000 {
             emit(chunk(track, final: false))
             lastPreview[track] = count
         }
+        return (samples, Double(frame) / 16000)
     }
 
     private func chunk(_ track: Track, final: Bool) -> AudioChunk {
-        let clip = Clip(folder: folder, track: track, time: starts[track]!)
+        let clip = Clip(folder: folder, track: track, time: Double(starts[track]!) / 16000)
         return AudioChunk(clip: clip, samples: buffers[track]!, final: final)
     }
 
     func flush(_ track: Track) throws {
-        guard let buffer = buffers[track], !buffer.isEmpty else { return }
-        let part = chunk(track, final: true)
-        try part.wav().write(to: part.clip.url, options: .atomic)
-        starts[track] = part.end
-        buffers[track] = []
-        lastPreview[track] = 0
-        emit(part)
+        if let buffer = buffers[track], !buffer.isEmpty {
+            let part = chunk(track, final: true)
+            try part.wav().write(to: part.clip.url, options: .atomic)
+            buffers[track] = []
+            lastPreview[track] = 0
+            emit(part)
+        }
+        starts[track] = nil
     }
 
     func flushAll() throws {
@@ -263,9 +279,9 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let time = timeline.withLock({ $0.position(timestamp, track: track) }) else { return }
         do {
             let audio = try convert(sample, for: track)
-            try writer.append(audio, to: track, at: time)
+            guard let packet = try writer.append(audio, to: track, at: time) else { return }
             meters.record(audio, track: track, at: CaptureClock.now)
-            if !audio.isEmpty { streams[track]?.append(audio, at: time) }
+            streams[track]?.append(packet.samples, at: packet.time)
         } catch {
             accepting = false
             failure(error)

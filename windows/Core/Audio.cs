@@ -102,6 +102,22 @@ public sealed class AudioSession(string directory, Action<SpeechChunk> caption)
         var samples = segment.Converter.Convert(data, count);
         if (samples.Length == 0) return;
         long start = end - samples.Length;
+        if (segment.LastInput.HasValue)
+        {
+            // WASAPI callback times are estimates. Preserve all samples through scheduling jitter.
+            long expected = segment.Start + segment.Samples.Count + offset;
+            long gap = start - expected;
+            if (gap <= Rate / 4)
+            {
+                if (gap >= Rate / 20)
+                {
+                    var padded = new short[gap + samples.Length];
+                    samples.CopyTo(padded, gap);
+                    samples = padded;
+                }
+                start = expected;
+            }
+        }
         Append(track, samples, start);
         int peak = 1;
         foreach (short sample in samples) peak = Math.Max(peak, Math.Abs((int)sample));
