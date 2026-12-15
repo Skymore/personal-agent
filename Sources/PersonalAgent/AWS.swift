@@ -1,6 +1,7 @@
 import Foundation
 
 struct CloudOptions {
+    var executable = Bundle.main.executableURL!.deletingLastPathComponent().appending(path: "agent-cloud")
     var region = UserDefaults.standard.string(forKey: "region") ?? "us-west-2"
     var profile = UserDefaults.standard.string(forKey: "profile") ?? ""
     var model = UserDefaults.standard.string(forKey: "model") ?? ""
@@ -12,7 +13,7 @@ struct CloudOptions {
 
     func process(_ args: [String]) -> Process {
         let process = Process()
-        process.executableURL = Bundle.main.executableURL!.deletingLastPathComponent().appending(path: "agent-cloud")
+        process.executableURL = executable
         process.arguments = ["-region", region, "-profile", profile] + args
         process.standardError = FileHandle.nullDevice
         return process
@@ -37,9 +38,10 @@ struct CloudOptions {
 }
 
 enum CloudError: LocalizedError {
-    case speech, bedrock, model
+    case speech, bedrock, model, backlog
     var errorDescription: String? {
         switch self {
+        case .backlog: return "云端识别积压，已停止发送此音轨。录音继续保存，可在会后用本地模型补全。"
         case .speech: return "Amazon Transcribe 连接失败，请检查 AWS 配置。已采集的录音仍保存在本机。"
         case .bedrock: return "Bedrock 请求失败，请检查 AWS 配置及模型权限。"
         case .model: return "请先设置 Bedrock 模型 ID。"
@@ -62,6 +64,10 @@ final class SpeechStream {
     private let config: CloudOptions
     private let deliver: Delivery
     private let track: Track
+    // The capture queue owns the time base and never blocks on network writes.
+    private let available = DispatchSemaphore(value: 250)
+    private var expected = 0.0
+    private var overloaded = false
     private var handle: FileHandle?
     private var failed = false
     private let readers = DispatchGroup()
@@ -73,7 +79,17 @@ final class SpeechStream {
     }
 
     func append(_ samples: [Int16], at time: Double) {
+        guard !overloaded, !samples.isEmpty else { return }
+        guard available.wait(timeout: .now()) == .success else {
+            overloaded = true
+            close()
+            deliver(.failure(CloudError.backlog), true)
+            return
+        }
+        if time - expected > 0.25 { close() }
+        expected = time + Double(samples.count) / 16000
         queue.async { [self] in
+            defer { available.signal() }
             guard !failed else { return }
             do {
                 if handle == nil { try open(offset: time) }

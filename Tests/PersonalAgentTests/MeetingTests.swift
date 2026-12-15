@@ -150,6 +150,10 @@ func whisperSample() async throws {
 @main
 struct Checks {
     static func main() async throws {
+        if CommandLine.arguments.dropFirst().first == "-region" {
+            syntheticCloudWorker()
+            return
+        }
         if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--exchange" {
             let library = Library(root: URL(fileURLWithPath: CommandLine.arguments[2]))
             var record = try library.load().first!
@@ -181,6 +185,7 @@ struct Checks {
         try await interruptionAndMix()
         try await screenSegmentChecks()
         print("PASS timeline, search, subtitles, recovery, audio mix and M4A")
+        try await cloudPipelineChecks()
         try await whisperSample()
         if CommandLine.arguments.contains("--hour") { try await hourOfAudio() }
     }
