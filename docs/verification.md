@@ -46,6 +46,10 @@
 
 Windows C# 测试仅使用临时目录模拟回收站。先抛出移动失败异常，检查 SQLite 回滚，再移动目录，验证搜索、逐字稿、关联问答和日报同步清除，其他场次不受影响。Mac 与 Windows 共用删除触发器。两端分别检查默认永久保存、按时间清理已完成会议的媒体，以及文字与未完成录制的保留。Windows 额外检查不清理未封装的 MP4 和非录音文件。
 
+## Windows 托盘
+
+Windows 自动检查创建并销毁三种状态的原生图标，不向桌面注册托盘。交互仍需真机验证，包括鼠标与键盘打开菜单、隐藏后恢复、录音中退出、资源管理器重启，以及恢复快捷键冲突时的入口保留。回调语义见 Microsoft [Shell_NotifyIconW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shell_notifyiconw) 和 [NOTIFYICONDATAW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ns-shellapi-notifyicondataw)。
+
 ## Windows 合成视频
 
 在 Windows 上运行 `dotnet run --project windows/VideoChecks -c Release`。使用内存中的 30 帧合成 BGRA 画面，通过正式编码器生成静音 MP4，验证起点文件名、尺寸、时长和临时文件封装。将两段视频加入一条 9 秒合成双轨录音，在 2.5 秒、6 秒位置放置画面，检查五段时间轴和 MP4 的混合音轨及总时长。测试不打开桌面捕获，不涵盖显卡驱动、窗口缩放、跨屏或真实共享可见性。

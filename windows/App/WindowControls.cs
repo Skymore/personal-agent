@@ -20,6 +20,8 @@ sealed partial class MainWindow
 
     void UpdateOverlay()
     {
+        desktop.Tray.Update(!preferences.HideTray, new TrayState(capture != null, capture?.Paused == true,
+            capture?.Muted == true, preferences.Captions, source != null, hidden));
         var state = capture?.Paused == true ? "已暂停" : capture?.Muted == true ? "麦克风已关闭" : "录制中";
         var content = string.IsNullOrWhiteSpace(preview.Text) ? "等待语音…" : preview.Text;
         desktop.Update(!hidden && capture != null && preferences.Captions && !stopping, state + "   ·   " + content);
@@ -37,6 +39,8 @@ sealed partial class MainWindow
     {
         try
         {
+            if (closed) return;
+            if (key == 'O') { Restore(); return; }
             if (key == 'H')
             {
                 if (hidden) Restore();
@@ -44,6 +48,15 @@ sealed partial class MainWindow
                 return;
             }
             if (dialogOpen || stopping || quitting) return;
+            if (key == 'Q')
+            {
+                if (pruning != null || deleting) return;
+                quitting = true;
+                if (active != null) await Toggle();
+                else if (draining.Count == 0) Close();
+                else Refresh();
+                return;
+            }
             if (key == 'R') { await Toggle(); return; }
             if (key == 'L')
             {
@@ -55,7 +68,10 @@ sealed partial class MainWindow
             switch (key)
             {
                 case 'P': await PauseAll(); break;
-                case 'V': await ToggleScreen(); break;
+                case 'V':
+                    if (source == null && hidden) Restore();
+                    await ToggleScreen();
+                    break;
                 case 'M': capture.ToggleMic(); break;
                 case 'B': AddNote("重点"); break;
                 case 'N':
@@ -89,10 +105,11 @@ sealed partial class MainWindow
             var through = new CheckBox { Content = "鼠标穿透（关闭后可拖动浮窗）", IsChecked = preferences.ClickThrough };
             var hide = new CheckBox { Content = "隐藏任务栏和任务切换器入口", IsChecked = desktop.CanRestore && preferences.HideTaskbar,
                 IsEnabled = desktop.CanRestore };
+            var tray = new CheckBox { Content = "隐藏系统托盘图标", IsChecked = preferences.HideTray };
             var size = new Slider { Header = "字号", Minimum = 14, Maximum = 30, Value = preferences.Size };
             var opacity = new Slider { Header = "不透明度", Minimum = 25, Maximum = 100, Value = preferences.Opacity };
             var panel = new StackPanel { Spacing = 6 };
-            foreach (var control in new Control[] { microphone, captions, mode, through, hide, size, opacity }) panel.Children.Add(control);
+            foreach (var control in new Control[] { microphone, captions, mode, through, hide, tray, size, opacity }) panel.Children.Add(control);
             panel.Children.Add(new TextBlock
             {
                 Text = "Ctrl + Alt + Shift 加以下字母\nR 录音　P 暂停　M 麦克风　B 重点\nN 笔记　L 字幕　V 录屏　H 隐藏或恢复\n" +
@@ -152,6 +169,7 @@ sealed partial class MainWindow
             preferences.Captions = captions.IsChecked == true;
             preferences.ClickThrough = through.IsChecked == true;
             preferences.HideTaskbar = hide.IsChecked == true;
+            preferences.HideTray = tray.IsChecked == true;
             preferences.Opacity = (int)opacity.Value;
             preferences.Size = (int)size.Value;
             preferences.Cloud = new CloudSettings

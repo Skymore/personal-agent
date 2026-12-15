@@ -14,6 +14,7 @@ sealed class Preferences
     public string CaptionMode { get; set; } = "双语";
     public bool Captions { get; set; } = true;
     public bool ClickThrough { get; set; }
+    public bool HideTray { get; set; }
     public bool HideTaskbar { get; set; }
     public int Size { get; set; } = 20;
     public int Opacity { get; set; } = 85;

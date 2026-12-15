@@ -23,6 +23,7 @@ sealed class Desktop : IDisposable
     string text = "";
     bool visible;
 
+    public Tray Tray { get; }
     public bool CanRestore => registered.Contains('H');
     public bool ExclusionRequested { get; }
     public string MissingKeys { get; }
@@ -31,6 +32,7 @@ sealed class Desktop : IDisposable
     {
         this.invoke = invoke;
         main = window;
+        Tray = new Tray(window, invoke);
         callback = WindowProc;
         double scale = GetDpiForWindow(main) / 96d;
         int width = Math.Min((int)(760 * scale), GetSystemMetrics(0) - 40);
@@ -73,6 +75,7 @@ sealed class Desktop : IDisposable
 
     nint WindowProc(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data)
     {
+        if (hwnd == main && Tray.Handle(message, lParam)) return 0;
         if (hwnd == main && message == Hotkey && registered.Contains((char)wParam))
         {
             invoke((char)wParam);
@@ -102,6 +105,7 @@ sealed class Desktop : IDisposable
 
     public void Dispose()
     {
+        Tray.Dispose();
         foreach (var key in registered) UnregisterHotKey(main, key);
         RemoveWindowSubclass(main, callback, 1);
         RemoveWindowSubclass(panel, callback, 1);

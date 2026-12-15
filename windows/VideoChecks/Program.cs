@@ -4,6 +4,15 @@ using Windows.Media.Core;
 using Windows.Storage;
 using Windows.Storage.Streams;
 
+// Exercise native icon creation without publishing anything to the notification area.
+using (var tray = new Tray(0, _ => throw new Exception("unexpected tray activation")))
+{
+    if (!tray.IconsReady) throw new Exception("icon creation");
+    var state = new TrayState(true, true, true, false, false, true);
+    if (state.Status != "已暂停 · 麦克风已关闭") throw new Exception("tray state");
+    Console.WriteLine("PASS native tray icons and paused microphone status");
+}
+
 if (ScreenEncoder.Dimensions(3840, 2160) != (1920, 1080) || ScreenEncoder.Dimensions(901, 601) != (900, 600))
     throw new Exception("screen dimensions");
 var root = Directory.CreateTempSubdirectory().FullName;
