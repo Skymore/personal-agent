@@ -255,6 +255,7 @@ struct Checks {
         searchAndSubtitles()
         transcriptTimelineChecks()
         captionLayoutChecks()
+        inputMeterChecks()
         try catalogChecks()
         try speakerChecks()
         try await transcriptSelectionChecks()

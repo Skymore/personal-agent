@@ -493,19 +493,24 @@ struct LibraryView: View {
                 Toggle("字幕", isOn: $store.captionVisible).toggleStyle(.switch)
                 Spacer()
             }
-            TextField("输入笔记，回车保存到当前录制", text: $store.note)
-                .focused($noteFocused)
-                .onChange(of: store.focusNote, initial: true) {
-                    if store.focusNote, let live = store.liveID {
-                        showMeeting(live)
-                        noteFocused = true
-                        store.focusNote = false
+            HStack(spacing: 12) {
+                TextField("输入笔记，回车保存到当前录制", text: $store.note)
+                    .focused($noteFocused)
+                    .onChange(of: store.focusNote, initial: true) {
+                        if store.focusNote, let live = store.liveID {
+                            showMeeting(live)
+                            noteFocused = true
+                            store.focusNote = false
+                        }
                     }
+                    .onSubmit {
+                        let value = store.note.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !value.isEmpty { store.mark(value); store.note = "" }
+                    }
+                if let meters = store.meters {
+                    LiveMeters(meters: meters, paused: store.paused, muted: store.muted)
                 }
-                .onSubmit {
-                    let value = store.note.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !value.isEmpty { store.mark(value); store.note = "" }
-                }
+            }
         }.padding().background(.bar)
     }
 }

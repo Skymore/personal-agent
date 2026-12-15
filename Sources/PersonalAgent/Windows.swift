@@ -155,6 +155,55 @@ final class Windows {
     }
 }
 
+struct InputGauge: View {
+    let track: Track
+    let level: InputLevel
+
+    var body: some View {
+        let title = (track == .mic ? "麦克风" : "系统声音") + " · " + level.label
+        HStack(spacing: 4) {
+            Image(systemName: track == .mic ? (level == .muted ? "mic.slash.fill" : "mic.fill") : "speaker.wave.2.fill")
+                .frame(width: 15)
+            Group {
+                switch level {
+                case .waiting: Image(systemName: "ellipsis")
+                case .paused: Image(systemName: "pause.fill")
+                case .muted: Image(systemName: "minus")
+                case .signal(let bars):
+                    HStack(spacing: 2) {
+                        ForEach(0..<6, id: \.self) { i in
+                            Capsule().fill(i < bars ? Color.mint : Color.secondary.opacity(0.35))
+                                .frame(width: 3, height: 10)
+                        }
+                    }
+                }
+            }.frame(width: 28)
+        }
+        .font(.caption)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .help(title)
+    }
+}
+
+struct LiveMeters: View {
+    let meters: AudioMeters
+    let paused: Bool
+    let muted: Bool
+
+    var body: some View {
+        // Only the small meters redraw at this rate, independent of the transcript and playback.
+        TimelineView(.animation(minimumInterval: 0.1, paused: paused)) { _ in
+            let now = CaptureClock.now
+            HStack(spacing: 10) {
+                ForEach(Track.allCases, id: \.self) { track in
+                    InputGauge(track: track, level: meters.reading(track, at: now, paused: paused, muted: muted))
+                }
+            }
+        }
+    }
+}
+
 struct CaptionPanel: View {
     @ObservedObject var store: Store
     @AppStorage("captionMode") var mode = "both"
@@ -167,7 +216,9 @@ struct CaptionPanel: View {
             HStack {
                 Circle().fill(store.paused ? .orange : .red).frame(width: 7, height: 7)
                 Text(store.paused ? "已暂停" : clock(store.elapsed)).monospacedDigit()
-                if store.muted { Image(systemName: "mic.slash.fill") }
+                if let meters = store.meters {
+                    LiveMeters(meters: meters, paused: store.paused, muted: store.muted)
+                }
                 Spacer()
                 Text("Personal Agent").foregroundStyle(.secondary)
             }.font(.caption)

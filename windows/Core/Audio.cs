@@ -70,6 +70,25 @@ public sealed class AudioSession(string directory, Action<SpeechChunk> caption)
         internal int Preview;
         internal long ActiveSince;
         internal Resampler? Converter;
+        internal long? LastInput;
+        internal double Peak;
+
+        internal double Decayed(long frame) =>
+            Math.Max(0, Peak - Math.Max(0, frame - LastInput.GetValueOrDefault()) * 12d / Rate);
+
+        internal void ResetInput()
+        {
+            Converter = null;
+            Peak = 0;
+            LastInput = null;
+        }
+    }
+
+    public int? Level(string track, long frame)
+    {
+        var segment = segments[track];
+        if (segment.LastInput is not long last || frame - last >= Rate * 1.5) return null;
+        return (int)Math.Ceiling(segment.Decayed(frame));
     }
 
     // A WASAPI callback can still contain samples from before resume or unmute.
@@ -84,6 +103,10 @@ public sealed class AudioSession(string directory, Action<SpeechChunk> caption)
         if (samples.Length == 0) return;
         long start = end - samples.Length;
         Append(track, samples, start);
+        int peak = 1;
+        foreach (short sample in samples) peak = Math.Max(peak, Math.Abs((int)sample));
+        segment.Peak = Math.Max(segment.Decayed(end), 6 + 2 * Math.Log10(peak / 32768d));
+        segment.LastInput = end;
         send?.Invoke(samples, Position(start));
     }
 
@@ -121,7 +144,7 @@ public sealed class AudioSession(string directory, Action<SpeechChunk> caption)
         else
         {
             pausedAt = frame;
-            foreach (var segment in segments.Values) segment.Converter = null;
+            foreach (var segment in segments.Values) segment.ResetInput();
             Finish();
         }
     }
@@ -130,7 +153,7 @@ public sealed class AudioSession(string directory, Action<SpeechChunk> caption)
     {
         Muted = !Muted;
         if (!Muted) segments["mic"].ActiveSince = frame;
-        segments["mic"].Converter = null;
+        segments["mic"].ResetInput();
         Flush("mic");
     }
 

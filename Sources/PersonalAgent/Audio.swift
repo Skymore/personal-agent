@@ -120,7 +120,53 @@ enum RecordingError: LocalizedError {
     }
 }
 
+enum InputLevel: Equatable {
+    case waiting, paused, muted, signal(Int)
+
+    var label: String {
+        switch self {
+        case .waiting: return "等待音频数据"
+        case .paused: return "已暂停"
+        case .muted: return "已关闭"
+        case .signal(0): return "静音"
+        case .signal(let value): return "音量 \(value) / 6"
+        }
+    }
+}
+
+final class AudioMeters {
+    private struct Peak {
+        let time: Double
+        let level: Double
+
+        func decayed(at now: Double) -> Double { max(0, level - max(0, now - time) * 12) }
+    }
+
+    private let peaks = OSAllocatedUnfairLock(initialState: [Track: Peak]())
+
+    func record(_ samples: [Int16], track: Track, at time: Double) {
+        guard !samples.isEmpty else { return }
+        let peak = samples.reduce(UInt16(0)) { max($0, $1.magnitude) }
+        // Six 10 dB steps above -60 dBFS. Neither the UI nor the meter retains PCM.
+        let level = max(0, 6 + 2 * log10(Double(max(1, peak)) / 32768))
+        peaks.withLock { peaks in
+            let previous = peaks[track]?.decayed(at: time) ?? 0
+            peaks[track] = Peak(time: time, level: max(previous, level))
+        }
+    }
+
+    func reset(_ track: Track) { peaks.withLock { $0[track] = nil } }
+
+    func reading(_ track: Track, at now: Double, paused: Bool, muted: Bool) -> InputLevel {
+        if paused { return .paused }
+        if muted && track == .mic { return .muted }
+        guard let peak = peaks.withLock({ $0[track] }), now - peak.time < 1.5 else { return .waiting }
+        return .signal(Int(ceil(peak.decayed(at: now))))
+    }
+}
+
 final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
+    let meters = AudioMeters()
     private let queue = DispatchQueue(label: "agent.capture", qos: .userInitiated)
     private let writer: SegmentWriter
     private let streams: [Track: SpeechStream]
@@ -183,6 +229,7 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         queue.async { [self] in
             do {
                 for track in tracks {
+                    meters.reset(track)
                     streams[track]?.close()
                     converters[track] = nil
                     try writer.flush(track)
@@ -217,6 +264,7 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         do {
             let audio = try convert(sample, for: track)
             try writer.append(audio, to: track, at: time)
+            meters.record(audio, track: track, at: CaptureClock.now)
             if !audio.isEmpty { streams[track]?.append(audio, at: time) }
         } catch {
             accepting = false

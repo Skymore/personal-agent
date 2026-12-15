@@ -44,6 +44,7 @@ final class Store: ObservableObject {
     private var scanning = false
     private var video: ScreenRecorder?
     private var recorder: AudioCapture?
+    var meters: AudioMeters? { recorder?.meters }
     private var captions: CaptionQueue?
     private var streams: [Track: SpeechStream] = [:]
     private var configuration = CloudOptions()

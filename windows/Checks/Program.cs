@@ -147,18 +147,24 @@ try
         boundary.Capture(track, deviceFormat, bytes, bytes.Length, end, (pcm, at) => accepted.Add((at, pcm)));
     }
     Packet("mic", 1600, .25f);
+    Check(boundary.Level("mic", 1600) == 5 && boundary.Level("system", 1600) == null, "independent levels");
     boundary.ToggleMic(1600);
+    Check(boundary.Level("mic", 1600) == null, "mute clears level");
     Packet("mic", 3200, -.5f);
     Packet("system", 3200, .25f);
     boundary.ToggleMic(4800);
     Packet("mic", 5600, -.5f);
     Packet("mic", 6400, .25f);
     boundary.TogglePause(6400);
+    Check(boundary.Level("mic", 6400) == null && boundary.Level("system", 6400) == null, "pause clears both levels");
     Packet("system", 8000, -.5f);
     boundary.TogglePause(9600);
     Packet("system", 10400, -.5f);
     Packet("mic", 10400, -.5f);
     Packet("system", 11200, .25f);
+    Check(boundary.Level("system", 11200) == 5 && boundary.Level("system", 15200) == 2 &&
+        boundary.Level("system", 19200) == 0 && boundary.Level("system", 35200) == null, "meter decay and timeout");
+    Console.WriteLine("PASS dual-track peak levels, silence, expiry and reset");
     boundary.Finish();
     Check(accepted.Count == 4 && segments.Count == 4, "exclude buffered mute and pause packets");
     foreach (var chunk in segments)

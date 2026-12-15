@@ -80,6 +80,20 @@ sealed class Capture : IDisposable
         };
     }
 
+    public bool TryLevels(out int? microphone, out int? system)
+    {
+        microphone = system = null;
+        if (!Monitor.TryEnter(gate)) return false;
+        try
+        {
+            long now = Frame;
+            microphone = session.Level("mic", now);
+            system = session.Level("system", now);
+            return true;
+        }
+        finally { Monitor.Exit(gate); }
+    }
+
     public void Start()
     {
         clock.Start();

@@ -45,3 +45,47 @@ func captionLayoutChecks() {
     }
     print("PASS caption placement after display changes and compact bilingual rendering")
 }
+
+@MainActor
+func inputMeterChecks() {
+    let meters = AudioMeters()
+    func check(_ track: Track, _ now: Double, _ expected: InputLevel, muted: Bool = false, paused: Bool = false) {
+        let actual = meters.reading(track, at: now, paused: paused, muted: muted)
+        precondition(actual == expected, "meter \(track) \(now): \(actual)")
+    }
+    check(.system, 0, .waiting)
+    meters.record([0, 0], track: .system, at: 1)
+    meters.record([0, 512, Int16.min], track: .mic, at: 1)
+    check(.system, 1, .signal(0))
+    check(.mic, 1, .signal(6))
+    check(.mic, 1, .muted, muted: true)
+    check(.system, 1, .signal(0), muted: true)
+    check(.mic, 1, .paused, paused: true)
+    check(.system, 1, .paused, paused: true)
+    meters.record([0], track: .mic, at: 1.25)
+    check(.mic, 1.25, .signal(3))
+    check(.mic, 1.5, .signal(0))
+    meters.record([], track: .system, at: 2)
+    check(.system, 2.5, .waiting)
+    meters.record([-2048], track: .system, at: 3)
+    check(.system, 3, .signal(4))
+    meters.reset(.mic)
+    check(.mic, 3, .waiting)
+    check(.system, 3, .signal(4))
+    for level in [InputLevel.waiting, .paused, .muted, .signal(0), .signal(3), .signal(6)] {
+        let view = InputGauge(track: .mic, level: level).foregroundStyle(.white).background(.black)
+        guard let image = ImageRenderer(content: view).cgImage else { preconditionFailure("input gauge") }
+        precondition(image.width <= 48 && image.height <= 18, "meter layout \(image.width) × \(image.height)")
+        let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
+        let mint = (0..<image.width * image.height).filter { pixel in
+            Int(bytes[pixel * 4 + 1]) - Int(bytes[pixel * 4]) > 50
+        }.count
+        if case .signal(let bars) = level { precondition((bars * 20...bars * 30).contains(mint), "lit pixels \(mint)") }
+        else { precondition(mint == 0) }
+    }
+    print("PASS independent mic and system levels, silence, expiry, reset and native gauge rendering")
+}

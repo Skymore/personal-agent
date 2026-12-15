@@ -81,7 +81,7 @@ sealed partial class MainWindow : Window
         context.Children.Add(matches);
         var actions = new ScrollViewer { Content = controls, HorizontalScrollMode = ScrollMode.Enabled,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        FrameworkElement[] layout = [MeetingHeader(), actions, status, context, transcript, note];
+        FrameworkElement[] layout = [MeetingHeader(), actions, StatusRow(), context, transcript, note];
         for (int i = 0; i < layout.Length; i++)
         {
             Grid.SetRow(layout[i], i);
@@ -181,6 +181,7 @@ sealed partial class MainWindow : Window
     void Refresh()
     {
         UpdateOverlay();
+        UpdateMeters();
         bool running = capture != null;
         backToLive.Visibility = running && active?.Id != Selected?.Id ? Visibility.Visible : Visibility.Collapsed;
         record.IsEnabled = !stopping && !quitting;
@@ -239,6 +240,7 @@ sealed partial class MainWindow : Window
                 capture.Start();
                 OpenMeeting(meeting.Id);
                 timer.Start();
+                meterClock.Start();
                 Refresh();
             }
             catch (Exception ex)
@@ -257,6 +259,7 @@ sealed partial class MainWindow : Window
         var ended = CalendarLink.Timestamp(DateTimeOffset.Now);
         stopping = true;
         timer.Stop();
+        meterClock.Stop();
         Refresh();
         var finishVideo = CloseScreen(false);
         status.Text = "保存中…";
