@@ -8,13 +8,13 @@ enum Playback {
             let files = try library.mediaFiles(id)
             return (files.compactMap(Clip.init(url:)), files.compactMap(VideoPart.init(url:)))
         }.value
-        let mix = try await mix(clips, videos: videos)
-        let item = AVPlayerItem(asset: mix)
-        if !videos.isEmpty { item.videoComposition = try await videoLayout(mix) }
+        let (asset, layout) = try await mix(clips, videos: videos)
+        let item = AVPlayerItem(asset: asset)
+        item.videoComposition = layout
         return item
     }
 
-    static func mix(_ clips: [Clip], videos: [VideoPart] = []) async throws -> AVMutableComposition {
+    static func mix(_ clips: [Clip], videos: [VideoPart] = []) async throws -> (AVMutableComposition, AVVideoComposition?) {
         guard !clips.isEmpty else { throw RecordingError.empty }
         let result = AVMutableComposition()
         for source in Track.allCases {
@@ -34,38 +34,46 @@ enum Playback {
                 end = at + range.duration
             }
         }
-        if !videos.isEmpty, let video = result.addMutableTrack(withMediaType: .video,
-            preferredTrackID: kCMPersistentTrackID_Invalid) {
-            var end = CMTime.zero
-            for part in videos.sorted(by: { $0.time < $1.time }) {
-                try Task.checkCancellation()
-                let file = AVURLAsset(url: part.url)
-                guard let source = try await file.loadTracks(withMediaType: .video).first else {
-                    throw RecordingError.format
-                }
-                let range = try await source.load(.timeRange)
-                let at = max(end, CMTime(seconds: part.time, preferredTimescale: 1000))
-                try video.insertTimeRange(range, of: source, at: at)
-                end = at + range.duration
+        guard !videos.isEmpty else { return (result, nil) }
+        guard let video = result.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
+        else { throw RecordingError.video }
+        var frames: [(time: CMTime, size: CGSize)] = []
+        var canvas = CGSize.zero
+        var end = CMTime.zero
+        for part in videos.sorted(by: { $0.time < $1.time }) {
+            try Task.checkCancellation()
+            let file = AVURLAsset(url: part.url)
+            guard let source = try await file.loadTracks(withMediaType: .video).first else {
+                throw RecordingError.format
             }
-            // AVFoundation otherwise stops rendering when the final screen clip ends.
-            let total = try await result.load(.duration)
-            if total > end { video.insertEmptyTimeRange(CMTimeRange(start: end, end: total)) }
+            let range = try await source.load(.timeRange)
+            let at = max(end, CMTime(seconds: part.time, preferredTimescale: 1000))
+            try video.insertTimeRange(range, of: source, at: at)
+            let size = try await source.load(.naturalSize)
+            canvas.width = max(canvas.width, size.width)
+            canvas.height = max(canvas.height, size.height)
+            frames.append((at, size))
+            end = at + range.duration
         }
-        return result
-    }
-
-    static func videoLayout(_ asset: AVComposition) async throws -> AVVideoComposition {
-        guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw RecordingError.noVideo }
+        // AVFoundation otherwise stops rendering when the final screen clip ends.
+        let total = try await result.load(.duration)
+        if total > end { video.insertEmptyTimeRange(CMTimeRange(start: end, end: total)) }
         let layout = AVMutableVideoComposition()
-        layout.renderSize = try await track.load(.naturalSize)
+        layout.renderSize = canvas
         layout.frameDuration = CMTime(value: 1, timescale: 15)
         let instruction = AVMutableVideoCompositionInstruction()
-        instruction.timeRange = CMTimeRange(start: .zero, duration: try await asset.load(.duration))
+        instruction.timeRange = CMTimeRange(start: .zero, duration: total)
         instruction.backgroundColor = CGColor(gray: 0, alpha: 1)
-        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
+        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: video)
+        for (time, size) in frames {
+            let scale = min(canvas.width / size.width, canvas.height / size.height)
+            let transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale,
+                                              tx: (canvas.width - size.width * scale) / 2,
+                                              ty: (canvas.height - size.height * scale) / 2)
+            layer.setTransform(transform, at: time)
+        }
         // An empty range can hold the previous frame, including after screen capture stops.
-        let segments = try await track.load(.segments)
+        let segments = try await video.load(.segments)
         for segment in segments {
             layer.setOpacity(segment.isEmpty ? 0 : 1, at: segment.timeMapping.target.start)
         }
@@ -74,13 +82,13 @@ enum Playback {
         }
         instruction.layerInstructions = [layer]
         layout.instructions = [instruction]
-        return layout
+        return (result, layout)
     }
 
     static func export(_ clips: [Clip], to url: URL, videos: [VideoPart] = [], encoder: URL = MP3.executable) async throws {
         let movie = url.pathExtension == "mp4"
         if movie && videos.isEmpty { throw RecordingError.noVideo }
-        let asset = try await mix(clips, videos: videos)
+        let (asset, layout) = try await mix(clips, videos: videos)
         let fm = FileManager.default
         let temporary = url.deletingLastPathComponent().appending(path: "." + UUID().uuidString + "." + url.pathExtension)
         defer { try? fm.removeItem(at: temporary) }
@@ -90,7 +98,7 @@ enum Playback {
             let preset = movie ? AVAssetExportPreset1920x1080 : AVAssetExportPresetAppleM4A
             guard let session = AVAssetExportSession(asset: asset, presetName: preset)
             else { throw RecordingError.format }
-            if movie { session.videoComposition = try await videoLayout(asset) }
+            if movie { session.videoComposition = layout }
             try await session.export(to: temporary, as: movie ? .mp4 : .m4a)
         }
         if fm.fileExists(atPath: url.path) {

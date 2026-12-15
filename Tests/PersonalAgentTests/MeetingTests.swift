@@ -88,7 +88,7 @@ func interruptionAndMix() async throws {
     precondition(clips.count == 4)
     precondition(clips.filter { $0.track == .mic }.map(\.time) == [0, 5])
     precondition(chunks.filter { !$0.final && $0.clip.track == .system }.count == 7)
-    let mix = try await Playback.mix(clips)
+    let (mix, _) = try await Playback.mix(clips)
     let duration = try await mix.load(.duration)
     let tracks = try await mix.loadTracks(withMediaType: .audio)
     precondition(tracks.count == 2)
@@ -196,7 +196,7 @@ struct Checks {
             let history = try library.catalog.answers()
             let evidence = try history[0].resolve(in: library.catalog, meetings: [record])
             precondition(history[0].text == "来自 C# [1]" && evidence.first?.cue.id == "mic-0.wav")
-            let mix = try await Playback.mix(library.clips(record.id))
+            let (mix, _) = try await Playback.mix(library.clips(record.id))
             let duration = try await mix.load(.duration)
             precondition(duration.seconds == 1)
             let writer = SegmentWriter(folder: library.folder(record.id)) { _ in }
@@ -272,14 +272,11 @@ func convertCaptureBuffers() throws {
     print("PASS capture format changes and fractional 44.1/48 kHz resampling over 500 buffers")
 }
 
-func movieCheck(_ db: Library, _ id: UUID, _ clips: [Clip]) async throws {
-    precondition(ScreenRecorder.dimensions(CGSize(width: 3840, height: 2160)) == (1920, 1080))
-    precondition(ScreenRecorder.dimensions(CGSize(width: 1000, height: 1000)) == (1080, 1080))
-    let first = db.folder(id).appending(path: "screen-1000.mp4")
-    let writer = try AVAssetWriter(outputURL: first, fileType: .mp4)
+private func syntheticMovie(_ file: URL, width: Int, height: Int) async throws {
+    let writer = try AVAssetWriter(outputURL: file, fileType: .mp4)
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
         AVVideoCodecKey: AVVideoCodecType.h264,
-        AVVideoWidthKey: 320, AVVideoHeightKey: 180
+        AVVideoWidthKey: width, AVVideoHeightKey: height
     ])
     let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input,
         sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
@@ -290,7 +287,7 @@ func movieCheck(_ db: Library, _ id: UUID, _ clips: [Clip]) async throws {
         var pixel: CVPixelBuffer?
         precondition(CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &pixel) == kCVReturnSuccess)
         CVPixelBufferLockBaseAddress(pixel!, [])
-        memset(CVPixelBufferGetBaseAddress(pixel!), 180, CVPixelBufferGetBytesPerRow(pixel!) * 180)
+        memset(CVPixelBufferGetBaseAddress(pixel!), 180, CVPixelBufferGetBytesPerRow(pixel!) * height)
         CVPixelBufferUnlockBaseAddress(pixel!, [])
         while !input.isReadyForMoreMediaData {
             if let error = writer.error { throw error }
@@ -302,13 +299,20 @@ func movieCheck(_ db: Library, _ id: UUID, _ clips: [Clip]) async throws {
     input.markAsFinished()
     await writer.finishWriting()
     if let error = writer.error { throw error }
-    try FileManager.default.copyItem(at: first, to: db.folder(id).appending(path: "screen-5000.mp4"))
+}
+
+func movieCheck(_ db: Library, _ id: UUID, _ clips: [Clip]) async throws {
+    precondition(ScreenRecorder.dimensions(CGSize(width: 3840, height: 2160)) == (1920, 1080))
+    precondition(ScreenRecorder.dimensions(CGSize(width: 1000, height: 1000)) == (1080, 1080))
+    try await syntheticMovie(db.folder(id).appending(path: "screen-1000.mp4"), width: 320, height: 180)
+    try await syntheticMovie(db.folder(id).appending(path: "screen-5000.mp4"), width: 60, height: 120)
+    try await syntheticMovie(db.folder(id).appending(path: "screen-6200.mp4"), width: 160, height: 90)
     let parts = try db.videos(id)
-    precondition(parts.map(\.time) == [1, 5])
-    let composition = try await Playback.mix(clips, videos: parts.reversed())
+    precondition(parts.map(\.time) == [1, 5, 6.2])
+    let (composition, _) = try await Playback.mix(clips, videos: parts.reversed())
     let video = try await composition.loadTracks(withMediaType: .video)[0]
     let segments = try await video.load(.segments).filter { !$0.isEmpty }
-    precondition(segments.map { $0.timeMapping.target.start.seconds } == [1, 5])
+    precondition(segments.map { $0.timeMapping.target.start.seconds } == [1, 5, 6.2])
     let movie = db.root.appending(path: "export.mp4")
     try await Playback.export(clips, to: movie, videos: parts)
     let output = AVURLAsset(url: movie)
@@ -319,17 +323,20 @@ func movieCheck(_ db: Library, _ id: UUID, _ clips: [Clip]) async throws {
     let generator = AVAssetImageGenerator(asset: output)
     generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 10)
     generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 10)
-    for time in [0.5, 1.5, 3.5, 5.5, 7.5] {
+    for time in [0.5, 1.5, 3.5, 5.5, 6.7, 7.5] {
         let frame = try await generator.image(at: CMTime(seconds: time, preferredTimescale: 600))
         precondition(abs(frame.actualTime.seconds - time) <= 0.1)
-        let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+        let context = CGContext(data: nil, width: 100, height: 10, bitsPerComponent: 8, bytesPerRow: 400,
                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
-        context.draw(frame.image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        let brightness = context.data!.load(as: UInt8.self)
-        let visible = time == 1.5 || time == 5.5
-        precondition(visible ? brightness > 150 : brightness < 10, "frame at \(time) brightness \(brightness)")
+        context.draw(frame.image, in: CGRect(x: 0, y: 0, width: 100, height: 10))
+        let levels = [12, 39, 50, 61, 88].map { x in Int(context.data!.load(fromByteOffset: 2000 + x * 4, as: UInt8.self)) }
+        let lit = levels.map { $0 > 150 }
+        let expected = time == 1.5 || time == 6.7 ? Array(repeating: true, count: 5)
+            : [false, time == 5.5, time == 5.5, time == 5.5, false]
+        precondition(lit == expected && levels.allSatisfy { $0 > 150 || $0 < 10 },
+                     "frame at \(time) brightness \(levels), expected \(expected)")
     }
-    print("PASS MP4 black frames before, between and after video clips with 8s of audio")
+    print("PASS MP4 centered portrait and landscape clips, black gaps and 8s of audio")
 }
 
 // Accelerated media workload, independent of real-time device capture.
@@ -352,7 +359,7 @@ func hourOfAudio() async throws {
     let recovered = try db.load()
     precondition(recovered.first?.duration == 3600)
     let loadStart = Date()
-    let mix = try await Playback.mix(clips)
+    let (mix, _) = try await Playback.mix(clips)
     let duration = try await mix.load(.duration)
     precondition(abs(duration.seconds - 3600) < 0.001)
     let tracks = try await mix.loadTracks(withMediaType: .audio)
