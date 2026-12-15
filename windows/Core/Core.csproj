@@ -6,6 +6,6 @@
   <ItemGroup>
     <EmbeddedResource Include="../../shared/catalog.sql" LogicalName="catalog.sql" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.34" />
-    <PackageReference Include="NAudio.Core" Version="2.2.1" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
   </ItemGroup>
 </Project>

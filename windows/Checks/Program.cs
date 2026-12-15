@@ -94,6 +94,30 @@ try
     Check(library.Meetings("draft").Count == 0 && library.Meetings("sqlite").Count == 1 &&
           library.Meetings("讨论").Count == 1, "search");
     Console.WriteLine("PASS dual tracks, pause, mute, recovery, mixed seek and SQLite transcript");
+    Cue[] rows = [
+        new("b", 5, 5, null, "重点"),
+        new("c", 3601.456, 3601.9996, "system", "讨论 Swift", Translation: "Discuss Swift", SpeakerName: "Taylor")
+    ];
+    var markdown = Path.Combine(root, "meeting.md");
+    Export.Save(meeting, rows, folder, markdown);
+    Check(File.ReadAllText(markdown).Contains("[00:00:05] **笔记** 重点"), "Markdown note");
+    Check(Export.Subtitles(rows, false) == "1\n01:00:01,456 --> 01:00:02,000\nTaylor · 讨论 Swift\nDiscuss Swift\n", "SRT");
+    Check(Export.Subtitles(rows, true).StartsWith("WEBVTT\n\n1\n01:00:01.456"), "VTT");
+    var mp3 = Path.Combine(root, "mix.mp3");
+    File.WriteAllText(mp3, "previous");
+    try { Export.Save(meeting, rows, root, mp3); throw new Exception("expected empty audio"); }
+    catch (InvalidOperationException) { Check(File.ReadAllText(mp3) == "previous", "failed export preserves original"); }
+    Console.WriteLine("PASS Markdown, bilingual SRT/VTT and export replacement");
+    if (OperatingSystem.IsWindows())
+    {
+        foreach (var file in new[] { mp3, Path.Combine(root, "mix.m4a") })
+        {
+            Export.Save(meeting, rows, folder, file);
+            using var reader = new NAudio.Wave.MediaFoundationReader(file);
+            Check(Math.Abs(reader.TotalTime.TotalSeconds - 10) < 0.2, $"audio export {reader.TotalTime}");
+        }
+        Console.WriteLine("PASS Windows Media Foundation MP3 and M4A");
+    }
 }
 finally { Directory.Delete(root, true); }
 

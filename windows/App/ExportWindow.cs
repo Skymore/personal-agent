@@ -1,0 +1,49 @@
+using Microsoft.UI.Xaml.Controls;
+using PersonalAgent.Core;
+using Windows.Storage.Pickers;
+
+namespace PersonalAgent;
+
+sealed partial class MainWindow
+{
+    readonly Button export = new() { Content = "导出" };
+    bool exporting;
+
+    async Task ExportMeeting()
+    {
+        if (dialogOpen || exporting || Selected is not { } meeting || meeting.Id == active?.Id) return;
+        dialogOpen = true;
+        try
+        {
+            var picker = new FileSavePicker
+            {
+                SuggestedFileName = string.Join("-", meeting.Title.Split(Path.GetInvalidFileNameChars())),
+                SuggestedStartLocation = PickerLocationId.DocumentsLibrary
+            };
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            picker.FileTypeChoices.Add("Markdown 纪要与逐字稿", new[] { ".md" });
+            picker.FileTypeChoices.Add("SRT 字幕", new[] { ".srt" });
+            picker.FileTypeChoices.Add("WebVTT 字幕", new[] { ".vtt" });
+            picker.FileTypeChoices.Add("MP3 混合音频", new[] { ".mp3" });
+            picker.FileTypeChoices.Add("M4A 混合音频", new[] { ".m4a" });
+            var destination = await picker.PickSaveFileAsync();
+            dialogOpen = false;
+            if (destination == null || closed) return;
+            var path = destination.Path;
+            var folder = library.Folder(meeting.Id);
+            var cues = library.Transcript(meeting.Id);
+            exporting = true;
+            export.IsEnabled = false;
+            export.Content = "导出中…";
+            await Task.Run(() => Export.Save(meeting, cues, folder, path));
+            if (!closed && capture == null) status.Text = "已导出 " + Path.GetFileName(path);
+        }
+        catch (Exception ex) { if (!closed) status.Text = "导出失败 · " + ex.Message; }
+        finally
+        {
+            if (!exporting) dialogOpen = false;
+            exporting = false;
+            if (!closed) { export.Content = "导出"; Refresh(); }
+        }
+    }
+}

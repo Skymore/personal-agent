@@ -73,7 +73,8 @@ sealed partial class MainWindow : Window
         var settings = new Button { Content = "设置" };
         settings.Click += async (_, _) => await Settings();
         minutes.Click += async (_, _) => await ShowMinutes();
-        foreach (var button in new[] { record, pause, mute, mark, play, minutes, settings }) controls.Children.Add(button);
+        export.Click += async (_, _) => await ExportMeeting();
+        foreach (var button in new[] { record, pause, mute, mark, play, minutes, export, settings }) controls.Children.Add(button);
         FrameworkElement[] layout = [title, controls, status, preview, transcript, note];
         for (int i = 0; i < layout.Length; i++)
         {
@@ -138,7 +139,12 @@ sealed partial class MainWindow : Window
         pause.IsEnabled = mute.IsEnabled = mark.IsEnabled = note.IsEnabled = running && !stopping;
         pause.Content = capture?.Paused == true ? "继续" : "暂停";
         mute.Content = capture?.Muted == true ? "开启麦克风" : "关闭麦克风";
+        pause.Visibility = mute.Visibility = mark.Visibility = note.Visibility =
+            running ? Visibility.Visible : Visibility.Collapsed;
+        minutes.Visibility = play.Visibility = export.Visibility =
+            running ? Visibility.Collapsed : Visibility.Visible;
         minutes.IsEnabled = play.IsEnabled = Selected != null && Selected.Id != active?.Id;
+        export.IsEnabled = !exporting && minutes.IsEnabled;
         if (capture != null)
             status.Text = (capture.Paused ? "已暂停 · " : "正在录音 · ") + TimeSpan.FromSeconds(capture.Seconds).ToString(@"hh\:mm\:ss");
     }
@@ -238,7 +244,7 @@ sealed partial class MainWindow : Window
 
     void Play(double time)
     {
-        if (Selected == null || Selected.Id == active?.Id) return;
+        if (Selected == null || active != null) return;
         StopPlayback();
         try
         {
