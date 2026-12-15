@@ -328,6 +328,7 @@ struct Checks {
         try await interruptionAndMix()
         try await quietTimeline()
         try await dualTrackPlayback()
+        try await exactMediaOffsets()
         try await cancelStalledEncoder()
         try await screenOnlyPlayback()
         try await damagedPlayback()
@@ -418,8 +419,11 @@ func syntheticMovie(_ file: URL, width: Int, height: Int) async throws {
 }
 
 func movieCheck(_ db: Library, _ id: UUID, _ clips: [Clip]) async throws {
-    precondition(ScreenRecorder.dimensions(CGSize(width: 3840, height: 2160)) == (1920, 1080))
-    precondition(ScreenRecorder.dimensions(CGSize(width: 1000, height: 1000)) == (1080, 1080))
+    precondition(ScreenRecorder.dimensions(CGSize(width: 3840, height: 2160), pixelsPerPoint: 1) == (1920, 1080))
+    precondition(ScreenRecorder.dimensions(CGSize(width: 1000, height: 1000), pixelsPerPoint: 2) == (1080, 1080))
+    let small = CGSize(width: 321, height: 181)
+    precondition(ScreenRecorder.dimensions(small, pixelsPerPoint: 1) == (320, 180))
+    precondition(ScreenRecorder.dimensions(small, pixelsPerPoint: 2) == (642, 362))
     try await syntheticMovie(db.folder(id).appending(path: "screen-1000.mp4"), width: 320, height: 180)
     try await syntheticMovie(db.folder(id).appending(path: "screen-5000.mp4"), width: 60, height: 120)
     try await syntheticMovie(db.folder(id).appending(path: "screen-6200.mp4"), width: 160, height: 90)
@@ -525,6 +529,7 @@ func hourOfAudio() async throws {
     print("PASS 1h synthetic audio: write + recover \(loadStart.timeIntervalSince(start))s, compose \(composeTime)s")
 
     try await hourPlayback(db)
+    try await hourOfScreen(db, meeting.id, clips)
 
     let destination = db.root.appending(path: "hour.m4a")
     try Data("original".utf8).write(to: destination)

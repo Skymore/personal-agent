@@ -111,7 +111,7 @@ struct Playback {
                     playback.skipped += 1
                     continue
                 }
-                let at = max(end, CMTime(seconds: clip.time, preferredTimescale: 16000))
+                let at = max(end, CMTime(value: clip.frame, timescale: 16000))
                 try track.insertTimeRange(range, of: audio, at: at)
                 end = at + range.duration
             }
@@ -122,7 +122,7 @@ struct Playback {
         guard longest != nil || !videos.isEmpty else { throw RecordingError.unreadableMedia }
 
         // AVFoundation drops a trailing empty time range. Anchor it with one silent sample.
-        let target = CMTime(seconds: duration, preferredTimescale: 16000)
+        let target = CMTime(value: Int64((duration * 16000).rounded()), timescale: 16000)
         if target > audioEnd {
             // A screen recording can survive an interruption before either WAV was closed.
             guard let destination = longest ?? result.addMutableTrack(withMediaType: .audio,
@@ -152,7 +152,10 @@ struct Playback {
                 playback.skipped += 1
                 continue
             }
-            let at = max(end, CMTime(seconds: part.time, preferredTimescale: 1000))
+            // Container time rounding can make a clip run past the next capture timestamp.
+            // Trim that tail instead of pushing every following frame later.
+            let at = CMTime(value: part.milliseconds, timescale: 1000)
+            if at < end { video.removeTimeRange(CMTimeRange(start: at, end: end)) }
             try video.insertTimeRange(range, of: source, at: at)
             canvas.width = max(canvas.width, size.width)
             canvas.height = max(canvas.height, size.height)

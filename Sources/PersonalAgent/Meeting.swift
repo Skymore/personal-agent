@@ -88,7 +88,8 @@ struct TranscriptMatches: Equatable {
 struct Clip: Identifiable, Equatable {
     let url: URL
     let track: Track
-    let time: Double
+    let frame: Int64
+    var time: Double { Double(frame) / 16000 }
     var id: String { url.lastPathComponent }
 
     func storedEnd() throws -> Double {
@@ -98,17 +99,17 @@ struct Clip: Identifiable, Equatable {
 
     init(folder: URL, track: Track, time: Double) {
         self.track = track
-        self.time = time
-        url = folder.appendingPathComponent("\(track.rawValue)-\(Int((time * 16000).rounded())).wav")
+        frame = Int64((time * 16000).rounded())
+        url = folder.appendingPathComponent("\(track.rawValue)-\(frame).wav")
     }
 
     init?(url: URL) {
         let parts = url.deletingPathExtension().lastPathComponent.split(separator: "-")
         guard url.pathExtension == "wav", parts.count == 2,
-              let source = Track(rawValue: String(parts[0])), let frame = Int(parts[1]) else { return nil }
+              let source = Track(rawValue: String(parts[0])), let frame = Int64(parts[1]) else { return nil }
         self.url = url
         track = source
-        time = Double(frame) / 16000
+        self.frame = frame
     }
 }
 

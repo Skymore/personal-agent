@@ -1,13 +1,13 @@
 import AVFoundation
 import ScreenCaptureKit
 
-private func syntheticFrame() -> CVPixelBuffer {
+private func syntheticFrame(_ level: Int32 = 160) -> CVPixelBuffer {
     var image: CVPixelBuffer?
     let status = CVPixelBufferCreate(nil, 320, 180, kCVPixelFormatType_32BGRA,
                                      [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &image)
     precondition(status == kCVReturnSuccess)
     CVPixelBufferLockBaseAddress(image!, [])
-    memset(CVPixelBufferGetBaseAddress(image!), 160, CVPixelBufferGetBytesPerRow(image!) * 180)
+    memset(CVPixelBufferGetBaseAddress(image!), level, CVPixelBufferGetBytesPerRow(image!) * 180)
     CVPixelBufferUnlockBaseAddress(image!, [])
     return image!
 }
@@ -273,4 +273,63 @@ func screenFailureChecks() async throws {
     for _ in 0..<100 where store.video != nil || store.videoBusy { try await Task.sleep(for: .milliseconds(5)) }
     precondition(store.video == nil && !store.videoBusy && store.liveID == id && store.error == RecordingError.video.localizedDescription)
     print("PASS early screen failure, stale callback after restart and audio session retained")
+}
+
+func exactMediaOffsets() async throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let meeting = Meeting()
+    try db.save(meeting)
+    let folder = db.folder(meeting.id)
+    // Converting 1001 ticks to seconds and truncating back to ticks produces 1000.
+    let clip = Clip(folder: folder, track: .mic, time: 1001.0 / 16000)
+    try AudioChunk.wav(Array(repeating: 12000, count: 1600)).write(to: clip.url)
+    try await syntheticMovie(folder.appending(path: "screen-1001.mp4"), width: 320, height: 180)
+    let playback = try await Playback.mix(db.clips(meeting.id), videos: db.videos(meeting.id))
+    for (type, scale) in [(AVMediaType.audio, CMTimeScale(16000)), (.video, 1000)] {
+        let track = try await playback.asset.loadTracks(withMediaType: type).first!
+        let segment = try await track.load(.segments).first { !$0.isEmpty }!
+        precondition(segment.timeMapping.target.start == CMTime(value: 1001, timescale: scale))
+    }
+    print("PASS WAV and MP4 retain exact integer start positions after filename round trip")
+}
+
+func hourOfScreen(_ db: Library, _ id: UUID, _ clips: [Clip]) async throws {
+    let folder = db.folder(id)
+    let images = [syntheticFrame(40), syntheticFrame(210)]
+    let interval = 30.0008
+    for index in 0..<120 {
+        let screen = ScreenSegments(folder: folder) { error in preconditionFailure(error.localizedDescription) }
+        try screen.append(images[index % 2], at: Double(index) * interval)
+        // The first half simulates older containers whose rounded duration overruns the next start.
+        let tail = index < 60 ? 0.001 : 0
+        let end = min(3600, Double(index + 1) * interval + tail)
+        await withCheckedContinuation { done in screen.finish(at: end) { done.resume() } }
+    }
+    let videos = try db.videos(id)
+    let playback = try await Playback.mix(clips, videos: videos, duration: 3600)
+    let video = try await playback.asset.loadTracks(withMediaType: .video).first!
+    let spans = try await video.load(.segments)
+    precondition(spans.count == 120 && !spans.contains(where: \.isEmpty))
+    for (index, span) in spans.enumerated() {
+        let delta = abs(span.timeMapping.target.start.seconds - Double(index) * interval)
+        precondition(delta <= 0.000501, "segment \(index) drifted by \(delta)s")
+    }
+    let duration = try await playback.asset.load(.duration)
+    precondition(duration.seconds == 3600)
+    let generator = AVAssetImageGenerator(asset: playback.asset)
+    generator.videoComposition = playback.layout
+    generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 15)
+    generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 15)
+    for tick in [2, 26997, 27004, 53998] {
+        let time = CMTime(value: Int64(tick), timescale: 15)
+        let frame = try await generator.image(at: time)
+        let pixel = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        pixel.draw(frame.image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let level = Int(pixel.data!.load(as: UInt8.self))
+        let expected = Int(time.seconds / interval) % 2 == 0 ? 40 : 210
+        precondition(abs(level - expected) < 20, "tick \(tick) expected \(expected) got \(level)")
+    }
+    print("PASS 1h dual audio and 120 fractional H.264 clips, no gaps, frame placement within 0.5 ms")
 }

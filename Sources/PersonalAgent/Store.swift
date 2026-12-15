@@ -624,7 +624,7 @@ final class Store: ObservableObject {
                 // A long meeting may still be assembling when a different sentence is clicked.
                 while let target = pendingSeek {
                     pendingSeek = nil
-                    let at = CMTime(seconds: target, preferredTimescale: 16000)
+                    let at = CMTime(value: Int64((target * 16000).rounded()), timescale: 16000)
                     await player.seek(to: at, toleranceBefore: .zero, toleranceAfter: .zero)
                     try Task.checkCancellation()
                 }

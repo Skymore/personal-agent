@@ -4,14 +4,15 @@ import SwiftUI
 
 struct VideoPart: Identifiable {
     let url: URL
-    let time: Double
+    let milliseconds: Int64
+    var time: Double { Double(milliseconds) / 1000 }
     var id: String { url.lastPathComponent }
     init?(url: URL) {
         let name = url.deletingPathExtension().lastPathComponent
         guard url.pathExtension == "mp4", name.hasPrefix("screen-"),
-              let ms = Int(name.dropFirst(7)) else { return nil }
+              let ms = Int64(name.dropFirst(7)) else { return nil }
         self.url = url
-        time = Double(ms) / 1000
+        milliseconds = ms
     }
 }
 
@@ -156,6 +157,9 @@ private final class ScreenSegment {
                 AVVideoAllowFrameReorderingKey: false
             ]
         ])
+        // Preserve millisecond segment boundaries on both the media and movie clocks.
+        writer.movieTimeScale = 60000
+        input.mediaTimeScale = 60000
         input.expectsMediaDataInRealTime = true
         adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
         writer.add(input)
@@ -182,7 +186,8 @@ private final class ScreenSegment {
             return
         }
         // Static desktops may have no new frames for several seconds.
-        let duration = max(lastFrame + CMTime(value: 1, timescale: 600), CMTime(seconds: end - start, preferredTimescale: 60000))
+        let ms = Int64((end * 1000).rounded()) - Int64((start * 1000).rounded())
+        let duration = max(lastFrame + CMTime(value: 1, timescale: 600), CMTime(value: ms, timescale: 1000))
         writer.endSession(atSourceTime: duration)
         adaptor.assetWriterInput.markAsFinished()
         writer.finishWriting { [self] in
@@ -213,15 +218,16 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
-    static func dimensions(_ size: CGSize) -> (Int, Int) {
-        let scale = min(1920 / max(1, size.width), 1080 / max(1, size.height))
+    static func dimensions(_ size: CGSize, pixelsPerPoint: CGFloat) -> (Int, Int) {
+        let scale = min(pixelsPerPoint, 1920 / max(1, size.width), 1080 / max(1, size.height))
         return (max(2, Int(size.width * scale / 2) * 2), max(2, Int(size.height * scale / 2) * 2))
     }
 
     func start(_ source: SourceChoice, folder: URL, origin: Double) async throws {
         self.origin = origin
         let settings = SCStreamConfiguration()
-        (settings.width, settings.height) = Self.dimensions(source.filter.contentRect.size)
+        (settings.width, settings.height) = Self.dimensions(source.filter.contentRect.size,
+                                                            pixelsPerPoint: CGFloat(source.filter.pointPixelScale))
         settings.minimumFrameInterval = CMTime(value: 1, timescale: 15)
         settings.pixelFormat = kCVPixelFormatType_32BGRA
         settings.capturesAudio = false
