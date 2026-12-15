@@ -136,7 +136,7 @@ func recoverKilledRecording() async throws {
     for track in Track.allCases {
         precondition(clips.filter { $0.track == track }.map(\.time) == [0, 6, 12, 18, 24])
     }
-    let (mix, _) = try await Playback.mix(clips)
+    let mix = try await Playback.mix(clips).asset
     let duration = try await mix.load(.duration)
     precondition(duration.seconds == 30)
     let videos = try db.videos(meeting.id)
@@ -188,4 +188,60 @@ func screenOnlyPlayback() async throws {
     let original = try db.clips(meeting.id)
     precondition(original.isEmpty)
     print("PASS screen-only recovery, muted seek and MP4 with black head and tail without source WAVs")
+}
+
+@MainActor
+func damagedPlayback() async throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let meeting = Meeting()
+    try db.save(meeting)
+    let folder = db.folder(meeting.id)
+    let writer = SegmentWriter(folder: folder) { _ in }
+    for second in 0..<3 {
+        for track in Track.allCases {
+            try writer.append(Array(repeating: 512, count: 16000), to: track, at: Double(second))
+        }
+        try writer.flushAll()
+    }
+    let damaged = Data("truncated".utf8)
+    try damaged.write(to: Clip(folder: folder, track: .system, time: 1).url)
+    try damaged.write(to: folder.appending(path: "screen-1000.mp4"))
+    let movie = folder.appending(path: "screen-4000.mp4")
+    try await syntheticMovie(movie, width: 320, height: 180)
+    try damaged.write(to: folder.appending(path: "screen-5000.mp4"))
+
+    let store = Store(library: db)
+    store.player.isMuted = true
+    store.scrub(to: 4.5)
+    for _ in 0..<300 where store.loading { try await Task.sleep(for: .milliseconds(20)) }
+    precondition(store.error.contains("跳过 3 个") && store.hasVideo, store.error)
+    precondition(store.current?.duration == 5 && abs(store.player.currentTime().seconds - 4.5) < 0.01)
+    let asset = store.player.currentItem!.asset
+    let tracks = try await asset.loadTracks(withMediaType: .audio)
+    var starts = [[Double]]()
+    for track in tracks {
+        let segments = try await track.load(.segments)
+        starts.append(segments.filter { !$0.isEmpty && $0.timeMapping.target.duration.seconds > 0.01 }
+            .map { $0.timeMapping.target.start.seconds })
+    }
+    precondition(starts.contains([0, 1, 2]) && starts.contains([0, 2]), "unexpected audio timeline: \(starts)")
+    let destination = db.root.appending(path: "saved.mp4")
+    try Data("original".utf8).write(to: destination)
+    do {
+        try await db.export(store.current!, to: destination)
+        preconditionFailure("partial export replaced an existing file")
+    } catch RecordingError.incompleteExport {}
+    let saved = try String(contentsOf: destination, encoding: .utf8)
+    precondition(saved == "original")
+
+    let clips = try db.clips(meeting.id)
+    let badVideo = VideoPart(url: folder.appending(path: "screen-1000.mp4"))!
+    let audio = try await Playback.mix(clips, videos: [badVideo], duration: 5)
+    precondition(audio.layout == nil && audio.skipped == 2)
+    do {
+        _ = try await Playback.mix([Clip(folder: folder, track: .system, time: 1)], videos: [badVideo], duration: 5)
+        preconditionFailure("silence alone must not count as recovered media")
+    } catch RecordingError.unreadableMedia {}
+    print("PASS partial playback keeps intact tracks, timestamps and prior export after damaged WAV and MP4")
 }

@@ -30,6 +30,15 @@ struct PlaybackFiles {
                              videos: files.compactMap(VideoPart.init(url:)).sorted { $0.time < $1.time })
     }
 
+    func recoveredVideoEnd() async throws -> Double? {
+        for part in videos.reversed() {
+            try Task.checkCancellation()
+            if let duration = try? await AVURLAsset(url: part.url).load(.duration),
+               duration.isNumeric, duration > .zero { return part.time + duration.seconds }
+        }
+        return nil
+    }
+
     static let textFormats = ["md", "srt", "vtt"]
     var playable: Bool { !clips.isEmpty || !videos.isEmpty }
 
@@ -52,17 +61,19 @@ extension VideoPart {
 
 enum Playback {
     @MainActor
-    static func item(for files: PlaybackFiles, duration: Double) async throws -> AVPlayerItem {
+    static func item(for files: PlaybackFiles, duration: Double) async throws -> (AVPlayerItem, Int) {
         try Task.checkCancellation()
-        let (asset, layout) = try await mix(files.clips, videos: files.videos, duration: duration)
+        let (asset, layout, skipped) = try await mix(files.clips, videos: files.videos, duration: duration)
         let item = AVPlayerItem(asset: asset)
         item.videoComposition = layout
-        return item
+        return (item, skipped)
     }
 
-    static func mix(_ clips: [Clip], videos: [VideoPart] = [], duration: Double = 0) async throws -> (AVMutableComposition, AVVideoComposition?) {
+    static func mix(_ clips: [Clip], videos: [VideoPart] = [], duration: Double = 0) async throws
+        -> (asset: AVMutableComposition, layout: AVVideoComposition?, skipped: Int) {
         guard !clips.isEmpty || !videos.isEmpty else { throw RecordingError.empty }
         let result = AVMutableComposition()
+        var skipped = 0
         var longest: AVMutableCompositionTrack?
         var audioEnd = CMTime.zero
         for source in Track.allCases {
@@ -73,16 +84,21 @@ enum Playback {
             for clip in parts {
                 try Task.checkCancellation()
                 let file = AVURLAsset(url: clip.url)
-                guard let audio = try await file.loadTracks(withMediaType: .audio).first else {
-                    throw RecordingError.format
+                // Place each readable segment by its capture time, leaving gaps on this track only.
+                guard let audio = try? await file.loadTracks(withMediaType: .audio).first,
+                      let range = try? await audio.load(.timeRange), range.duration > .zero else {
+                    try Task.checkCancellation()
+                    skipped += 1
+                    continue
                 }
-                let range = try await audio.load(.timeRange)
                 let at = max(end, CMTime(seconds: clip.time, preferredTimescale: 16000))
                 try track.insertTimeRange(range, of: audio, at: at)
                 end = at + range.duration
             }
+            if end == .zero { result.removeTrack(track) }
             if end > audioEnd { longest = track; audioEnd = end }
         }
+        guard longest != nil || !videos.isEmpty else { throw RecordingError.unreadableMedia }
 
         // AVFoundation drops a trailing empty time range. Anchor it with one silent sample.
         let target = CMTime(seconds: duration, preferredTimescale: 16000)
@@ -99,7 +115,7 @@ enum Playback {
             let frame = CMTime(value: 1, timescale: 16000)
             try destination.insertTimeRange(CMTimeRange(start: .zero, duration: frame), of: track, at: target - frame)
         }
-        guard !videos.isEmpty else { return (result, nil) }
+        guard !videos.isEmpty else { return (result, nil, skipped) }
         guard let video = result.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
         else { throw RecordingError.video }
         var frames: [(time: CMTime, size: CGSize)] = []
@@ -108,17 +124,24 @@ enum Playback {
         for part in videos.sorted(by: { $0.time < $1.time }) {
             try Task.checkCancellation()
             let file = AVURLAsset(url: part.url)
-            guard let source = try await file.loadTracks(withMediaType: .video).first else {
-                throw RecordingError.format
+            guard let source = try? await file.loadTracks(withMediaType: .video).first,
+                  let range = try? await source.load(.timeRange), range.duration > .zero,
+                  let size = try? await source.load(.naturalSize), size.width > 0, size.height > 0 else {
+                try Task.checkCancellation()
+                skipped += 1
+                continue
             }
-            let range = try await source.load(.timeRange)
             let at = max(end, CMTime(seconds: part.time, preferredTimescale: 1000))
             try video.insertTimeRange(range, of: source, at: at)
-            let size = try await source.load(.naturalSize)
             canvas.width = max(canvas.width, size.width)
             canvas.height = max(canvas.height, size.height)
             frames.append((at, size))
             end = at + range.duration
+        }
+        if frames.isEmpty {
+            guard longest != nil else { throw RecordingError.unreadableMedia }
+            result.removeTrack(video)
+            return (result, nil, skipped)
         }
         // AVFoundation otherwise stops rendering when the final screen clip ends.
         let total = try await result.load(.duration)
@@ -147,14 +170,15 @@ enum Playback {
         }
         instruction.layerInstructions = [layer]
         layout.instructions = [instruction]
-        return (result, layout)
+        return (result, layout, skipped)
     }
 
     static func export(_ clips: [Clip], to url: URL, videos: [VideoPart] = [],
                        duration: Double = 0, encoder: URL = MP3.executable) async throws {
         let movie = url.pathExtension.lowercased() == "mp4"
         if movie && videos.isEmpty { throw RecordingError.noVideo }
-        let (asset, layout) = try await mix(clips, videos: videos, duration: duration)
+        let (asset, layout, skipped) = try await mix(clips, videos: videos, duration: duration)
+        guard skipped == 0 else { throw RecordingError.incompleteExport }
         let fm = FileManager.default
         let temporary = url.deletingLastPathComponent().appending(path: "." + UUID().uuidString + "." + url.pathExtension)
         defer { try? fm.removeItem(at: temporary) }

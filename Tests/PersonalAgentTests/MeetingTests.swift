@@ -116,7 +116,7 @@ func interruptionAndMix() async throws {
     precondition(clips.count == 4)
     precondition(clips.filter { $0.track == .mic }.map(\.time) == [0, 5])
     precondition(chunks.filter { !$0.final && $0.clip.track == .system }.count == 7)
-    let (mix, _) = try await Playback.mix(clips)
+    let mix = try await Playback.mix(clips).asset
     let duration = try await mix.load(.duration)
     let tracks = try await mix.loadTracks(withMediaType: .audio)
     precondition(tracks.count == 2)
@@ -276,7 +276,7 @@ struct Checks {
             let history = try library.catalog.answers()
             let evidence = try history[0].resolve(in: library.catalog, meetings: [record])
             precondition(history[0].text == "来自 C# [1]" && evidence.first?.cue.id == "mic-0.wav")
-            let (mix, _) = try await Playback.mix(library.clips(record.id))
+            let mix = try await Playback.mix(library.clips(record.id)).asset
             let duration = try await mix.load(.duration)
             precondition(duration.seconds == 1)
             let writer = SegmentWriter(folder: library.folder(record.id)) { _ in }
@@ -314,6 +314,7 @@ struct Checks {
         try await interruptionAndMix()
         try await quietTimeline()
         try await screenOnlyPlayback()
+        try await damagedPlayback()
         try await playbackRequests()
         try await exportRequests()
         try await screenSegmentChecks()
@@ -404,7 +405,7 @@ func movieCheck(_ db: Library, _ id: UUID, _ clips: [Clip]) async throws {
     try await syntheticMovie(db.folder(id).appending(path: "screen-6200.mp4"), width: 160, height: 90)
     let parts = try db.videos(id)
     precondition(parts.map(\.time) == [1, 5, 6.2])
-    let (composition, _) = try await Playback.mix(clips, videos: parts.reversed())
+    let composition = try await Playback.mix(clips, videos: parts.reversed()).asset
     let video = try await composition.loadTracks(withMediaType: .video)[0]
     let segments = try await video.load(.segments).filter { !$0.isEmpty }
     precondition(segments.map { $0.timeMapping.target.start.seconds } == [1, 5, 6.2])
@@ -468,7 +469,7 @@ func hourOfAudio() async throws {
     let recovered = try db.load()
     precondition(recovered.first?.duration == 3600)
     let loadStart = Date()
-    let (mix, _) = try await Playback.mix(clips)
+    let mix = try await Playback.mix(clips).asset
     let duration = try await mix.load(.duration)
     precondition(abs(duration.seconds - 3600) < 0.001)
     let tracks = try await mix.loadTracks(withMediaType: .audio)
@@ -714,7 +715,7 @@ func quietTimeline() async throws {
     }
     try writer.flushAll()
     let clips = try db.clips(meeting.id)
-    let (timeline, _) = try await Playback.mix(clips, duration: meeting.duration)
+    let timeline = try await Playback.mix(clips, duration: meeting.duration).asset
     let length = try await timeline.load(.duration)
     precondition(length.seconds == 9)
     let tracks = try await timeline.loadTracks(withMediaType: .audio)

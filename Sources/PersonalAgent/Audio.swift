@@ -135,7 +135,7 @@ final class SegmentWriter {
 }
 
 enum RecordingError: LocalizedError {
-    case microphone, disconnected, display, format, empty, noVideo, video
+    case microphone, disconnected, display, format, empty, noVideo, video, unreadableMedia, incompleteExport
     static func startMessage(_ error: Error) -> String {
         if (error as? SCStreamError)?.code == .userDeclined {
             return "无法记录系统声音。请在「设置 → 通用 → 录制权限」中检查屏幕与系统音频录制权限。"
@@ -151,6 +151,8 @@ enum RecordingError: LocalizedError {
         case .format: return "无法转换音频格式。"
         case .video: return "视频编码失败，音轨继续单独保存。"
         case .noVideo: return "这条记录没有录屏。"
+        case .unreadableMedia: return "这条记录的音视频分段均无法读取。"
+        case .incompleteExport: return "部分音视频分段无法读取，已停止导出。原有文件未改动。"
         case .empty: return "这条记录没有可播放的音频。"
         }
     }

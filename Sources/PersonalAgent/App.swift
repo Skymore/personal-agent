@@ -381,7 +381,7 @@ struct LibraryView: View {
                 header(meeting)
                 if store.hasVideo {
                     VideoPlayer(player: store.player).frame(minHeight: 140, maxHeight: 260)
-                } else if let first = store.media?.videos.first,
+                } else if store.player.currentItem == nil, let first = store.media?.videos.first,
                           meeting.mediaRemovedAt == nil && meeting.id != store.pruning {
                     VideoPoster(part: first) { store.play(at: first.time) }.id(first.url)
                 }
