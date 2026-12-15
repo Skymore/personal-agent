@@ -208,35 +208,39 @@ struct Checks {
 func convertCaptureBuffers() throws {
     let device = AudioCapture(folder: FileManager.default.temporaryDirectory, emit: { _ in },
                               failure: { _ in preconditionFailure() })
-    for channels: UInt32 in [1, 2] {
-        let source = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: channels)!
-        let input = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 4800)!
-        input.frameLength = 4800
+    let formats: [(rate: Int, channels: UInt32, frames: Int, blocks: Int)] = [
+        (48000, 1, 4800, 10), (48000, 2, 4800, 10),
+        (44100, 1, 512, 500), (48000, 2, 512, 500), (16000, 1, 320, 50)
+    ]
+    for (rate, channels, frames, blocks) in formats {
+        let source = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: channels)!
+        let input = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: AVAudioFrameCount(frames))!
+        input.frameLength = input.frameCapacity
         for channel in 0..<Int(channels) {
-            for index in 0..<4800 {
+            for index in 0..<frames {
                 input.floatChannelData![channel][index] = Float(sin(Double(index) * 0.1)) * 0.4
             }
         }
         var sample: CMSampleBuffer?
-        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 48000),
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: CMTimeScale(rate)),
                                         presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
         let status = CMSampleBufferCreate(allocator: kCFAllocatorDefault, dataBuffer: nil, dataReady: false,
             makeDataReadyCallback: nil, refcon: nil, formatDescription: source.formatDescription,
-            sampleCount: 4800, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
+            sampleCount: frames, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
             sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &sample)
         precondition(status == noErr)
         let attached = CMSampleBufferSetDataBufferFromAudioBufferList(sample!, blockBufferAllocator: nil,
             blockBufferMemoryAllocator: nil, flags: 0, bufferList: input.audioBufferList)
         precondition(attached == noErr)
         var converted: [Int16] = []
-        for _ in 0..<10 {
+        for _ in 0..<blocks {
             converted += try device.convert(sample!, for: channels == 1 ? .mic : .system)
         }
-        FileHandle.standardError.write(Data("Converted \(channels) channels, \(converted.count) samples, peak \(converted.max() ?? 0)\n".utf8))
-        precondition(abs(converted.count - 16000) < 100)
+        FileHandle.standardError.write(Data("Converted \(rate) Hz \(channels) channels, \(converted.count) samples, peak \(converted.max() ?? 0)\n".utf8))
+        precondition(abs(converted.count - frames * blocks * 16000 / rate) <= 2)
         precondition(converted.max()! > 5000)
     }
-    print("PASS stereo and mono 48 kHz to 16 kHz capture conversion")
+    print("PASS capture format changes and fractional 44.1/48 kHz resampling over 500 buffers")
 }
 
 func movieCheck(_ db: Library, _ id: UUID, _ clips: [Clip]) async throws {
