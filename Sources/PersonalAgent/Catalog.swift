@@ -13,6 +13,11 @@ struct SearchHit {
     let cue: Cue
 }
 
+struct MeetingHits {
+    let first: Cue
+    var ids: [String] = []
+}
+
 // Metadata stays small. Each final caption, translation or note updates just one row.
 final class Catalog {
     private let db: OpaquePointer
@@ -169,10 +174,18 @@ final class Catalog {
         return try Catalog(reading: root).cues(id)
     }
 
-    static func matches(_ query: String, root: URL) async throws -> [UUID: [Cue]] {
+    static func matches(_ query: String, root: URL) async throws -> [UUID: MeetingHits] {
         try Task.checkCancellation()
-        let hits = try Catalog(reading: root).search(query)
-        return Dictionary(grouping: hits, by: \.meeting).mapValues { $0.map(\.cue) }
+        let catalog = try Catalog(reading: root)
+        var hits: [UUID: MeetingHits] = [:]
+        // The list needs one excerpt per meeting. Navigation only uses ordered cue IDs.
+        try catalog.visitMatches(query) { id, row in
+            if hits[id] == nil {
+                hits[id] = MeetingHits(first: try catalog.decoder.decode(Cue.self, from: row.data(2)))
+            }
+            hits[id]!.ids.append(row.string(1))
+        }
+        return hits
     }
 
     func cues(_ id: UUID) throws -> [Cue] {
@@ -183,18 +196,25 @@ final class Catalog {
     }
 
     func search(_ text: String) throws -> [SearchHit] {
+        var hits = [SearchHit]()
+        try visitMatches(text) { id, row in
+            hits.append(SearchHit(meeting: id, cue: try decoder.decode(Cue.self, from: row.data(2))))
+        }
+        return hits
+    }
+
+    private func visitMatches(_ text: String, _ visit: (UUID, OpaquePointer) throws -> Void) throws {
         let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty else { return [] }
+        guard !term.isEmpty else { return }
         // Trigrams require at least three characters. Short Chinese searches use literal matching.
         let indexed = term.unicodeScalars.count >= 3
         let sql = indexed
-            ? "SELECT meeting,payload FROM transcripts JOIN cues ON cues.rowid=transcripts.rowid WHERE transcripts MATCH ?"
-            : "SELECT meeting,payload FROM cues WHERE instr(lower(body),lower(?))>0"
+            ? "SELECT meeting,id,payload FROM transcripts JOIN cues ON cues.rowid=transcripts.rowid WHERE transcripts MATCH ?"
+            : "SELECT meeting,id,payload FROM cues WHERE instr(lower(body),lower(?))>0"
         let literal = indexed ? "\"" + term.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : term
-        return try query(sql + " ORDER BY meeting,start", [literal]) {
+        _ = try query(sql + " ORDER BY meeting,start,cues.rowid", [literal]) {
             try Task.checkCancellation()
-            let cue = try decoder.decode(Cue.self, from: $0.data(1))
-            return SearchHit(meeting: UUID(uuidString: $0.string(0))!, cue: cue)
+            try visit(UUID(uuidString: $0.string(0))!, $0)
         }
     }
 

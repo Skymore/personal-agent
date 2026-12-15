@@ -220,7 +220,7 @@ struct LibraryView: View {
     @AppStorage("textProvider") private var provider = TextProvider.bedrock
     @State private var category: String? = "all"
     @State private var query = ""
-    @State private var hits: [UUID: [Cue]] = [:]
+    @State private var hits: [UUID: MeetingHits] = [:]
     @State private var term = ""
     @FocusState private var noteFocused: Bool
     @State private var editing: Meeting?
@@ -389,7 +389,7 @@ struct LibraryView: View {
                 if store.readingTranscript {
                     ProgressView("正在读取逐字稿…").frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    Transcript(store: store, meeting: meeting, results: TranscriptMatches(term: term, cues: hits[meeting.id] ?? []))
+                    Transcript(store: store, meeting: meeting, results: TranscriptMatches(term: term, ids: hits[meeting.id]?.ids ?? []))
                         .id(meeting.id)
                 }
             } else {
@@ -537,19 +537,19 @@ struct Transcript: View {
     var live: Bool { store.liveID == meeting.id }
     var body: some View {
         let rows = meeting.cues.withPreviews(live ? Array(store.previews.values) : [])
-        let matches = results.cues
+        let matches = results.ids
         let current = live ? rows.last : meeting.cues.active(at: store.position)
         let active = current?.id
         ScrollViewReader { proxy in
             if !matches.isEmpty {
-                let hitIndex = matches.firstIndex { $0.id == focused } ?? 0
+                let hitIndex = matches.firstIndex { $0 == focused } ?? 0
                 HStack {
                     Text("匹配 \(hitIndex + 1) / \(matches.count)").monospacedDigit()
                     Spacer()
-                    Button { focused = matches[(hitIndex + matches.count - 1) % matches.count].id } label: {
+                    Button { focused = matches[(hitIndex + matches.count - 1) % matches.count] } label: {
                         Image(systemName: "chevron.up")
                     }.help("上一个匹配")
-                    Button { focused = matches[(hitIndex + 1) % matches.count].id } label: {
+                    Button { focused = matches[(hitIndex + 1) % matches.count] } label: {
                         Image(systemName: "chevron.down")
                     }.help("下一个匹配")
                 }.padding(.horizontal).padding(.vertical, 6).background(.bar)

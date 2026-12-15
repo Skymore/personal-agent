@@ -162,7 +162,7 @@ final class Store: ObservableObject {
         }
     }
 
-    func search(_ query: String) async throws -> [UUID: [Cue]] {
+    func search(_ query: String) async throws -> [UUID: MeetingHits] {
         try await Catalog.matches(query, root: library.root)
     }
 

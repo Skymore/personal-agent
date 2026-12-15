@@ -253,6 +253,24 @@ func transcriptSelectionChecks() async throws {
     } catch is CancellationError {}
     let fresh = try read.search("音")
     precondition(fresh.count == 2000)
+    for keyword in ["音", "测试语音"] {
+        let hits = try await Catalog.matches(keyword, root: root)
+        precondition(hits.count == 1 && hits[big.id]?.first == fresh[0].cue)
+        precondition(hits[big.id]?.ids == fresh.map { $0.cue.id })
+    }
+    let searchRecord = Meeting(created: .distantPast, title: "search", finished: true)
+    try library.save(searchRecord)
+    try library.catalog.save(original, in: searchRecord.id)
+    let sameTime = Cue(id: "another", time: 0, end: 4, track: .system, text: "short reply")
+    try library.catalog.save(sameTime, in: searchRecord.id)
+    let compact = try await Catalog.matches("SHORT", root: root)
+    precondition(compact[small.id]?.first == original && compact[searchRecord.id]?.ids == [original.id, sameTime.id])
+    var changed = sameTime
+    changed.text = "reply"
+    try library.catalog.save(changed, in: searchRecord.id)
+    let updated = try await Catalog.matches("short", root: root)
+    precondition(updated[searchRecord.id]?.ids == [original.id])
+    print("PASS compact short and FTS search navigation, tied timestamps and corrections")
     print("PASS SQLite cancels a no-match scan and reuses the reader")
     let store = Store(library: library)
     precondition(store.readingTranscript && store.selected == big.id && store.current?.cues.isEmpty == true)
