@@ -28,11 +28,7 @@ sealed partial class MainWindow
 
     async Task JumpToCue(string meetingId, string cueId)
     {
-        if (Selected?.Id != meetingId)
-        {
-            search.Text = "";
-            Load(meetingId);
-        }
+        if (Selected?.Id != meetingId || displayedQuery.Length > 0) OpenMeeting(meetingId);
         await transcriptTask;
         if (closed || Selected?.Id != meetingId) return;
         var cue = rows.FirstOrDefault(c => c.Id == cueId);

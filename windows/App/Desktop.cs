@@ -26,6 +26,7 @@ sealed class Desktop : IDisposable
     string text = "";
     bool visible;
 
+    public double Scale => GetDpiForWindow(main) / 96d;
     public Tray Tray { get; }
     public bool CanRestore => registered.Contains('H');
     public bool ExclusionRequested { get; }
@@ -37,7 +38,7 @@ sealed class Desktop : IDisposable
         main = window;
         Tray = new Tray(window, invoke);
         callback = WindowProc;
-        double scale = GetDpiForWindow(main) / 96d;
+        double scale = Scale;
         int width = Math.Min((int)(760 * scale), GetSystemMetrics(0) - 40);
         int height = (int)(156 * scale);
         panel = CreateWindowExW(Layered | Tool | NoActivate, "STATIC", "", Popup,

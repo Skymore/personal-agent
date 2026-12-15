@@ -76,7 +76,7 @@ sealed partial class MainWindow
                 case 'B': AddNote("重点"); break;
                 case 'N':
                     Restore();
-                    if (Selected?.Id != active?.Id) { search.Text = ""; Load(active?.Id); }
+                    if (active != null && Selected?.Id != active.Id) OpenMeeting(active.Id);
                     follow.IsChecked = true;
                     note.Focus(FocusState.Programmatic);
                     break;

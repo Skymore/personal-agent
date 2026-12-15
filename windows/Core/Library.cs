@@ -8,6 +8,9 @@ public sealed partial record Meeting(string Id, double Created, string Title, st
     double Duration = 0, bool Finished = false, string Summary = "")
 {
     public Cue[] Cues { get; init; } = [];
+    [JsonIgnore] public bool HasNotes { get; init; }
+    [JsonIgnore] public string ListDetails => $"{LocalDate:g} · {(Project.Length == 0 ? "未分类" : Project)}" +
+        (HasNotes ? " · 笔记" : "");
     [JsonExtensionData] public Dictionary<string, JsonElement>? Other { get; init; }
     public static Meeting New(DateTimeOffset now) =>
         new(Guid.NewGuid().ToString().ToUpperInvariant(), CalendarLink.Timestamp(now),
@@ -32,6 +35,14 @@ public sealed record Cue(string Id, double Time, double End, string? Track, stri
     [JsonIgnore] public string Timestamp => Clock(Time);
     [JsonIgnore] public string Heading => $"{Timestamp}   {Label}";
     [JsonIgnore] public string Body => string.IsNullOrEmpty(Translation) ? Text : Text + "\n" + Translation;
+}
+
+public sealed record LibrarySection(string Title, string? Project = null, bool Notes = false)
+{
+    public static readonly LibrarySection All = new("全部会议");
+    public bool Includes(Meeting meeting) =>
+        (Project == null || meeting.Project == Project) && (!Notes || meeting.HasNotes);
+    public override string ToString() => Title;
 }
 
 public sealed partial class Library : IDisposable
@@ -120,11 +131,25 @@ public sealed partial class Library : IDisposable
         cmd.ExecuteNonQuery();
     }
 
+    public List<LibrarySection> Sections()
+    {
+        var sections = new List<LibrarySection> { LibrarySection.All, new("含重点和笔记", Notes: true) };
+        using var cmd = Command("SELECT DISTINCT json_extract(metadata, '$.project') AS name FROM meetings ORDER BY name COLLATE NOCASE");
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            var project = reader.GetString(0);
+            sections.Add(new LibrarySection(project.Length == 0 ? "未分类" : project, project));
+        }
+        return sections;
+    }
+
     public List<Meeting> Meetings(string query = "")
     {
         query = query.Trim();
         using var command = Command($"""
-            SELECT metadata FROM meetings WHERE $p0=''
+            SELECT metadata, EXISTS(SELECT 1 FROM cues WHERE meeting=meetings.id AND note=1)
+            FROM meetings WHERE $p0=''
                 OR instr(lower(json_extract(metadata, '$.title')),lower($p0))>0
                 OR instr(lower(json_extract(metadata, '$.project')),lower($p0))>0
                 OR instr(lower(json_extract(metadata, '$.summary')),lower($p0))>0
@@ -140,7 +165,7 @@ public sealed partial class Library : IDisposable
             var record = JsonSerializer.Deserialize<Meeting>(reader.GetString(0), Json)!;
             if (!record.Finished)
                 record = record with { Duration = AudioPart.Scan(Folder(record.Id)).Select(c => c.End / 16000d).DefaultIfEmpty().Max() };
-            records.Add(record);
+            records.Add(record with { HasNotes = reader.GetBoolean(1) });
         }
         return records;
     }

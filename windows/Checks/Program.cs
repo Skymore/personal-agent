@@ -198,6 +198,22 @@ try
     library.Save(other.Id, new Cue("a", 2, 3, "system", "使用 SQLite 数据库 100% \"Swift\""));
     using var read = new Library(root, readOnly: true);
     Check(read.Meetings("100%").Count == 1 && read.Meetings("\"Swift\"").Count == 1, "FTS literal");
+    var sections = read.Sections();
+    var results = read.Meetings("SQLite");
+    Check(sections.Count == 4 && results.All(sections[0].Includes), "all meetings");
+    Check(results.Single(sections.Single(s => s.Notes).Includes).Id == meeting.Id &&
+        results.Single(s => s.HasNotes).ListDetails.Contains("笔记"), "note index");
+    Check(results.Single(sections.Single(s => s.Project == "Alpha").Includes).Id == other.Id &&
+        results.Single(sections.Single(s => s.Project == "").Includes).Id == meeting.Id, "project scopes");
+    Check(read.Meetings("Alpha").All(s => !s.HasNotes), "title and project hits without notes");
+    var lookup = new TranscriptRows(read.Transcript(meeting.Id));
+    Check(lookup.Matches("  SQLitE ").Single().Id == "a" && lookup.Matches("重点").Single().Id == "b" &&
+        lookup.Matches("   ").Count == 0, "caption and note matches");
+    lookup.Upsert(new("remote", 6, 8, "system", "讨论", "NEXT", "3", "Taylor"));
+    Check(lookup.Matches("讨论").Select(c => c.Id).SequenceEqual(["a", "remote"]) &&
+        lookup.Matches("next").Single().Id == "remote" && lookup.Matches("Taylor").Count == 1 &&
+        lookup.Matches("3").Single().Id == "remote", "ordered bilingual and speaker matches");
+    Console.WriteLine("PASS library project and notes sections, ordered transcript matches and speaker fields");
     var found = read.FindEvidence(["SQLite", "Alpha"], read.Meetings());
     Check(found.Count == 2 && found[0].Record.Id == other.Id, "recall ranking with duplicate cue IDs");
     var entry = SavedAnswer.New("查询", "来源 [1][2]", found);

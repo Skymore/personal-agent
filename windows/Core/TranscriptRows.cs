@@ -38,6 +38,16 @@ public sealed class TranscriptRows : ObservableCollection<Cue>
         return true;
     }
 
+    public List<Cue> Matches(string query)
+    {
+        query = query.Trim();
+        if (query.Length == 0) return [];
+        return this.Where(c => c.Text.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            c.Translation?.Contains(query, StringComparison.OrdinalIgnoreCase) == true ||
+            c.SpeakerName?.Contains(query, StringComparison.OrdinalIgnoreCase) == true ||
+            c.Speaker?.Contains(query, StringComparison.OrdinalIgnoreCase) == true).ToList();
+    }
+
     public Cue? Playing(double time)
     {
         for (int i = After(time) - 1; i >= 0 && this[i].Time >= time - longest; i--)

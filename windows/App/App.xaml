@@ -7,6 +7,12 @@
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
+            <DataTemplate x:Key="MeetingTemplate">
+                <StackPanel Spacing="4" Padding="0,8">
+                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding ListDetails}" FontSize="12" Opacity="0.72" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </DataTemplate>
             <DataTemplate x:Key="CueTemplate">
                 <StackPanel Spacing="4" Padding="0,8">
                     <TextBlock Text="{Binding Heading}" FontSize="12" Opacity="0.72" />

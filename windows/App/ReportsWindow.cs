@@ -103,7 +103,7 @@ sealed partial class MainWindow
             };
             ShowDay();
             await dialog.ShowAsync();
-            if (jump != null && !closed) { search.Text = ""; Load(jump); }
+            if (jump != null && !closed) OpenMeeting(jump);
         }
         catch (Exception ex) { if (!closed) status.Text = ex.Message; }
         finally { stop.Cancel(); dialogOpen = false; }

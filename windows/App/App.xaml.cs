@@ -56,23 +56,14 @@ sealed partial class MainWindow : Window
             key => DispatcherQueue.TryEnqueue(() => Shortcut(key)));
         ApplyDesktop();
         if (desktop.MissingKeys.Length > 0) status.Text = "快捷键已被占用：" + desktop.MissingKeys;
-        AppWindow.Resize(new SizeInt32(1080, 700));
+        var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id,
+            Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
+        AppWindow.Resize(new SizeInt32(Math.Min((int)(1240 * desktop.Scale), area.Width),
+            Math.Min((int)(760 * desktop.Scale), area.Height)));
         var root = new Grid { Padding = new Thickness(20), ColumnSpacing = 22 };
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(280) });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         root.ColumnDefinitions.Add(new ColumnDefinition());
-        var sidebar = new Grid { RowSpacing = 12 };
-        sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        sidebar.RowDefinitions.Add(new RowDefinition());
-        var tools = new StackPanel { Spacing = 10 };
-        recall.Click += async (_, _) => await RecallWindow();
-        daily.Click += async (_, _) => await ReportsWindow();
-        tools.Children.Add(daily);
-        tools.Children.Add(recall);
-        tools.Children.Add(search);
-        sidebar.Children.Add(tools);
-        Grid.SetRow(meetings, 1);
-        sidebar.Children.Add(meetings);
-        root.Children.Add(sidebar);
+        root.Children.Add(LibraryPane(root));
         var detail = new Grid { RowSpacing = 14 };
         for (var i = 0; i < 6; i++) detail.RowDefinitions.Add(new RowDefinition
             { Height = i == 4 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
@@ -87,7 +78,10 @@ sealed partial class MainWindow : Window
         context.Children.Add(preview);
         context.Children.Add(picture);
         context.Children.Add(transport);
-        FrameworkElement[] layout = [MeetingHeader(), controls, status, context, transcript, note];
+        context.Children.Add(matches);
+        var actions = new ScrollViewer { Content = controls, HorizontalScrollMode = ScrollMode.Enabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        FrameworkElement[] layout = [MeetingHeader(), actions, status, context, transcript, note];
         for (int i = 0; i < layout.Length; i++)
         {
             Grid.SetRow(layout[i], i);
@@ -109,8 +103,6 @@ sealed partial class MainWindow : Window
                 note.Text = "";
             }
         };
-        search.TextChanged += async (_, _) => await Search();
-        meetings.SelectionChanged += (_, _) => transcriptTask = SelectMeeting();
         transcript.ItemTemplate = (DataTemplate)Application.Current.Resources["CueTemplate"];
         transcript.IsItemClickEnabled = true;
         transcript.RightTapped += async (_, e) =>
@@ -153,6 +145,7 @@ sealed partial class MainWindow : Window
         reading = null;
         UpdateHeader();
         rows = new TranscriptRows([]);
+        UpdateMatches();
         transcript.ItemsSource = rows;
         ResetPlayback();
         if (Selected is not { } meeting) { Refresh(); return; }
@@ -171,6 +164,7 @@ sealed partial class MainWindow : Window
             if (active?.Id == meeting.Id && follow.IsChecked == true && rows.Count > 0)
                 transcript.ScrollIntoView(rows[^1]);
             else DisplayPosition(seek.Value);
+            UpdateMatches();
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { if (!request.IsCancellationRequested) status.Text = ex.Message; }
@@ -184,43 +178,11 @@ sealed partial class MainWindow : Window
         }
     }
 
-    async Task Search()
-    {
-        int version = ++searchVersion;
-        await Task.Delay(180);
-        if (closed || version != searchVersion) return;
-        var query = search.Text;
-        if (query == displayedQuery) return;
-        var root = library.Root;
-        try
-        {
-            var items = await Task.Run(() =>
-            {
-                using var reader = new Library(root, readOnly: true);
-                return reader.Meetings(query);
-            });
-            if (!closed && version == searchVersion) ShowResults(items, Selected?.Id);
-        }
-        catch (Exception ex) { if (!closed && version == searchVersion) status.Text = ex.Message; }
-    }
-
-    void Load(string? id = null)
-    {
-        searchVersion++;
-        ShowResults(library.Meetings(search.Text), id ?? Selected?.Id);
-    }
-
-    void ShowResults(List<Meeting> items, string? id)
-    {
-        displayedQuery = search.Text;
-        meetings.ItemsSource = items;
-        meetings.SelectedItem = items.FirstOrDefault(m => m.Id == id) ?? items.FirstOrDefault();
-    }
-
     void Refresh()
     {
         UpdateOverlay();
         bool running = capture != null;
+        backToLive.Visibility = running && active?.Id != Selected?.Id ? Visibility.Visible : Visibility.Collapsed;
         record.IsEnabled = !stopping && !quitting;
         daily.IsEnabled = recall.IsEnabled = !running && !stopping && draining.Count == 0;
         record.Content = running ? "停止" : "开始录音";
@@ -275,8 +237,7 @@ sealed partial class MainWindow : Window
                         status.Text = error;
                     }), micStream, systemStream, preferences.Microphone);
                 capture.Start();
-                search.Text = "";
-                Load(meeting.Id);
+                OpenMeeting(meeting.Id);
                 timer.Start();
                 Refresh();
             }
@@ -315,7 +276,7 @@ sealed partial class MainWindow : Window
         active = null;
         stopping = false;
         preview.Text = "";
-        Load(finished.Id);
+        OpenMeeting(finished.Id);
         if (finished.Finished) status.Text = "录音已保存，正在写入剩余字幕…";
         Refresh();
         _ = CompleteRecording(finished, cloud, pending);
@@ -345,11 +306,17 @@ sealed partial class MainWindow : Window
         if (active == null || capture == null) return;
         double at = capture.Seconds;
         SaveCue(active, new Cue(Guid.NewGuid().ToString(), at, at, null, text));
+        if (!active.HasNotes)
+        {
+            active = active with { HasNotes = true };
+            Load();
+        }
     }
 
     void SaveCue(Meeting meeting, Cue cue)
     {
         library.Save(meeting.Id, cue);
+        if (search.Text.Trim().Length > 0) _ = Search(refresh: true);
         if (Selected?.Id != meeting.Id) return;
         if (rows.Upsert(cue) && active?.Id == meeting.Id && follow.IsChecked == true)
             transcript.ScrollIntoView(rows[^1]);

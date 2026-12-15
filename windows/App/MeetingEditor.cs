@@ -102,6 +102,7 @@ sealed partial class MainWindow
             if (Selected?.Id == record.Id)
                 for (int i = 0; i < rows.Count; i++)
                     if (changes.TryGetValue(rows[i].Id, out var cue)) rows[i] = cue;
+            if (search.Text.Length > 0) _ = Search(refresh: true);
             status.Text = $"已更新 {changes.Count} 条记录";
         }
         catch (Exception ex) { if (!closed) status.Text = ex.Message; }
@@ -160,7 +161,8 @@ sealed partial class MainWindow
                 Title = name.Text.Trim().Length > 0 ? name.Text.Trim() : linked?.Title ?? meeting.DefaultTitle,
                 Project = project.Text.Trim(), CalendarLink = linked
             });
-            Load(meeting.Id);
+            if (section.Project != null && section.Project != project.Text.Trim()) OpenMeeting(meeting.Id);
+            else Load(meeting.Id);
         }
         catch (Exception ex) { if (!closed) status.Text = ex.Message; }
         finally { dialogOpen = false; }
