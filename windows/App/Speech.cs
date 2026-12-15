@@ -188,8 +188,8 @@ sealed partial class MainWindow
         Refresh();
         try
         {
-            var cues = library.Transcript(record.Id);
-            if (cues.Count == 0) return;
+            var cues = await library.TranscriptAsync(record.Id);
+            if (closed || cues.Count == 0) return;
             if (active == null) status.Text = "Bedrock 正在整理会议…";
             var result = await service.Summarize(record, cues);
             if (closed || library.Get(record.Id) is not { } latest) return;
@@ -231,7 +231,7 @@ sealed partial class MainWindow
             }
             var action = await dialog.ShowAsync();
             if (closed) return;
-            if (jump != null) JumpToCue(meeting.Id, jump);
+            if (jump != null) await JumpToCue(meeting.Id, jump);
             else if (action == ContentDialogResult.Primary)
                 await Summarize(meeting, new Cloud(Path.Combine(AppContext.BaseDirectory, "agent-cloud.exe"), preferences.Cloud));
         }

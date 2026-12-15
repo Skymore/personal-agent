@@ -26,6 +26,8 @@ sealed partial class MainWindow : Window
     readonly ListView meetings = new();
     readonly ListView transcript = new();
     TranscriptRows rows = new([]);
+    CancellationTokenSource? reading;
+    Task transcriptTask = Task.CompletedTask;
     int searchVersion;
     string displayedQuery = "";
     readonly Dictionary<string, Cue> recent = [];
@@ -108,20 +110,13 @@ sealed partial class MainWindow : Window
             }
         };
         search.TextChanged += async (_, _) => await Search();
-        meetings.SelectionChanged += (_, _) =>
-        {
-            UpdateHeader();
-            rows = new TranscriptRows(Selected == null ? [] : library.Transcript(Selected.Id));
-            transcript.ItemsSource = rows;
-            ResetPlayback();
-            Refresh();
-        };
+        meetings.SelectionChanged += (_, _) => transcriptTask = SelectMeeting();
         transcript.ItemTemplate = (DataTemplate)Application.Current.Resources["CueTemplate"];
         transcript.IsItemClickEnabled = true;
         transcript.RightTapped += async (_, e) =>
         {
             if (e.OriginalSource is FrameworkElement { DataContext: Cue cue } && Selected != null &&
-                active == null && !draining.Contains(Selected.Id) && repairing != Selected.Id)
+                reading == null && active == null && !draining.Contains(Selected.Id) && repairing != Selected.Id)
             {
                 e.Handled = true;
                 await EditCue(Selected, cue);
@@ -140,6 +135,7 @@ sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             closed = true;
+            reading?.Cancel();
             cancelRepair?.Cancel();
             foreach (var pending in translations.Values) pending.Cancel();
             desktop.Dispose();
@@ -149,6 +145,43 @@ sealed partial class MainWindow : Window
         };
         Load();
         Refresh();
+    }
+
+    async Task SelectMeeting()
+    {
+        reading?.Cancel();
+        reading = null;
+        UpdateHeader();
+        rows = new TranscriptRows([]);
+        transcript.ItemsSource = rows;
+        ResetPlayback();
+        if (Selected is not { } meeting) { Refresh(); return; }
+        using var request = new CancellationTokenSource();
+        reading = request;
+        Refresh();
+        try
+        {
+            var saved = await library.TranscriptAsync(meeting.Id, request.Token);
+            if (request.IsCancellationRequested) return;
+            var loaded = new TranscriptRows(saved);
+            // Final captions and translations may arrive after the read snapshot.
+            foreach (var cue in rows) loaded.Upsert(cue);
+            rows = loaded;
+            transcript.ItemsSource = rows;
+            if (active?.Id == meeting.Id && follow.IsChecked == true && rows.Count > 0)
+                transcript.ScrollIntoView(rows[^1]);
+            else DisplayPosition(seek.Value);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { if (!request.IsCancellationRequested) status.Text = ex.Message; }
+        finally
+        {
+            if (reading == request)
+            {
+                reading = null;
+                if (!closed) Refresh();
+            }
+        }
     }
 
     async Task Search()
@@ -200,7 +233,7 @@ sealed partial class MainWindow : Window
             running ? Visibility.Collapsed : Visibility.Visible;
         play.IsEnabled = HasMedia && Selected!.Id != active?.Id;
         play.Visibility = !running && HasMedia ? Visibility.Visible : Visibility.Collapsed;
-        bool ready = Selected != null && Selected.Id != active?.Id && pruning != Selected.Id &&
+        bool ready = reading == null && Selected != null && Selected.Id != active?.Id && pruning != Selected.Id &&
             !draining.Contains(Selected.Id) && repairing != Selected.Id;
         minutes.IsEnabled = ready && !summarizing.Contains(Selected!.Id);
         bool translating = ready && translations.ContainsKey(Selected!.Id);

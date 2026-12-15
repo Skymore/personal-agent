@@ -26,13 +26,15 @@ sealed partial class MainWindow
         if (offset < text.Length) block.Inlines.Add(new Run { Text = text[offset..] });
     }
 
-    void JumpToCue(string meetingId, string cueId)
+    async Task JumpToCue(string meetingId, string cueId)
     {
         if (Selected?.Id != meetingId)
         {
             search.Text = "";
             Load(meetingId);
         }
+        await transcriptTask;
+        if (closed || Selected?.Id != meetingId) return;
         var cue = rows.FirstOrDefault(c => c.Id == cueId);
         if (cue == null) return;
         transcript.SelectedItem = cue;
@@ -199,7 +201,7 @@ sealed partial class MainWindow
             await dialog.ShowAsync();
             open = false;
             if (jump == null || closed) return;
-            JumpToCue(jump.Record.Id, jump.Cue.Id);
+            await JumpToCue(jump.Record.Id, jump.Cue.Id);
         }
         catch (Exception ex) { if (!closed) status.Text = ex.Message; }
         finally { open = false; dialogOpen = false; }

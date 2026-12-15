@@ -6,16 +6,10 @@ namespace PersonalAgent.Core;
 
 public static class Export
 {
-    static string Clock(double time)
-    {
-        int seconds = (int)time;
-        return $"{seconds / 3600:00}:{seconds / 60 % 60:00}:{seconds % 60:00}";
-    }
-
     static string Stamp(double seconds, bool vtt)
     {
         long ms = (long)Math.Round(seconds * 1000, MidpointRounding.AwayFromZero);
-        return Clock(ms / 1000) + (vtt ? "." : ",") + $"{ms % 1000:000}";
+        return Cue.Clock(ms / 1000) + (vtt ? "." : ",") + $"{ms % 1000:000}";
     }
 
     static string Line(string text) =>
@@ -31,7 +25,7 @@ public static class Export
 
     public static string Markdown(Meeting meeting, IEnumerable<Cue> rows)
     {
-        var lines = rows.Select(c => $"- [{Clock(c.Time)}] **{c.Label}** {c.Text}" +
+        var lines = rows.Select(c => $"- [{c.Timestamp}] **{c.Label}** {c.Text}" +
             (c.Translation == null ? "" : "  \n  " + c.Translation));
         return string.Join("\n\n", new[] { "# " + meeting.Title, meeting.Summary }.Concat(lines));
     }

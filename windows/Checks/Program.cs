@@ -297,6 +297,35 @@ try
           read.Meetings("保留笔记").Single().Id == oldest.Id && MediaBatch.Scan(root).Single().Id == meeting.Id,
           "keep notes and unrelated files");
     Console.WriteLine("PASS optional media limit, oldest first, skip interrupted sessions and retain notes");
+    var archive = Meeting.New(DateTimeOffset.Now) with { Finished = true };
+    library.Save(archive);
+    for (int i = 0; i < 2000; i++)
+        library.Save(archive.Id, new Cue("cue-" + i, i, i + 0.5, "mic", "原文"));
+    using (var readStop = new CancellationTokenSource())
+    {
+        var stale = library.TranscriptAsync(archive.Id, readStop.Token);
+        readStop.Cancel();
+        try { await stale; }
+        catch (OperationCanceledException) { }
+        Check((await library.TranscriptAsync(oldest.Id)).Single().Text == "保留笔记", "switch to shorter transcript");
+        try
+        {
+            await library.TranscriptAsync(archive.Id, readStop.Token);
+            throw new Exception("expected cancelled read");
+        }
+        catch (OperationCanceledException) { }
+    }
+    var pendingRows = library.TranscriptAsync(archive.Id);
+    var translation = new Cue("cue-1000", 1000, 1000.5, "mic", "原文", "translated");
+    var last = new Cue("late", 2001, 2002, "system", "定稿");
+    library.Save(archive.Id, translation);
+    library.Save(archive.Id, last);
+    var combined = new TranscriptRows(await pendingRows);
+    combined.Upsert(translation);
+    combined.Upsert(last);
+    Check(combined.Count == 2001 && combined[1000] == translation && combined[^1] == last,
+        "ordered snapshot with arrivals");
+    Console.WriteLine("PASS cancellable SQLite transcript, concurrent final and translation");
     Cue[] rows = [
         new("b", 5, 5, null, "重点"),
         new("c", 3601.456, 3601.9996, "system", "讨论 Swift", Translation: "Discuss Swift", SpeakerName: "Taylor")

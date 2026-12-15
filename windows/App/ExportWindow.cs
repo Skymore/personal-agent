@@ -39,13 +39,16 @@ sealed partial class MainWindow
             if (destination == null || closed) return;
             var path = destination.Path;
             var folder = library.Folder(meeting.Id);
-            var cues = library.Transcript(meeting.Id);
             exporting = true;
             export.IsEnabled = false;
             export.Content = "导出中…";
-            if (Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase))
-                await Task.Run(() => ScreenMovie.Export(folder, path));
-            else await Task.Run(() => Export.Save(meeting, cues, folder, path));
+            var extension = Path.GetExtension(path).ToLowerInvariant();
+            if (extension == ".mp4") await Task.Run(() => ScreenMovie.Export(folder, path));
+            else
+            {
+                List<Cue> cues = extension is ".md" or ".srt" or ".vtt" ? await library.TranscriptAsync(meeting.Id) : [];
+                await Task.Run(() => Export.Save(meeting, cues, folder, path));
+            }
             if (!closed && capture == null) status.Text = "已导出 " + Path.GetFileName(path);
         }
         catch (Exception ex) { if (!closed) status.Text = "导出失败 · " + ex.Message; }

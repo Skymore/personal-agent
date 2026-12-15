@@ -24,7 +24,12 @@ public sealed record Cue(string Id, double Time, double End, string? Track, stri
     };
     [JsonIgnore] public Guid? SpeakerSession =>
         Track == "system" && Speaker != null && Id.Length >= 36 && Guid.TryParse(Id.AsSpan(0, 36), out var id) ? id : null;
-    [JsonIgnore] public string Timestamp => $"{(int)Time / 3600:00}:{(int)Time / 60 % 60:00}:{(int)Time % 60:00}";
+    internal static string Clock(double time)
+    {
+        int seconds = (int)time;
+        return $"{seconds / 3600:00}:{seconds / 60 % 60:00}:{seconds % 60:00}";
+    }
+    [JsonIgnore] public string Timestamp => Clock(Time);
     [JsonIgnore] public string Heading => $"{Timestamp}   {Label}";
     [JsonIgnore] public string Body => string.IsNullOrEmpty(Translation) ? Text : Text + "\n" + Translation;
 }
@@ -140,12 +145,23 @@ public sealed partial class Library : IDisposable
         return records;
     }
 
-    public List<Cue> Transcript(string id)
+    public Task<List<Cue>> TranscriptAsync(string id, CancellationToken cancellation = default) =>
+        Task.Run(() =>
+        {
+            using var reader = new Library(Root, readOnly: true);
+            return reader.Transcript(id, cancellation);
+        }, cancellation);
+
+    public List<Cue> Transcript(string id, CancellationToken cancellation = default)
     {
         using var cmd = Command("SELECT payload FROM cues WHERE meeting=$p0 ORDER BY start,rowid", id);
         using var reader = cmd.ExecuteReader();
         var rows = new List<Cue>();
-        while (reader.Read()) rows.Add(JsonSerializer.Deserialize<Cue>(reader.GetString(0), Json)!);
+        while (reader.Read())
+        {
+            cancellation.ThrowIfCancellationRequested();
+            rows.Add(JsonSerializer.Deserialize<Cue>(reader.GetString(0), Json)!);
+        }
         return rows;
     }
 
