@@ -52,7 +52,7 @@ final class SegmentWriter {
     let emit: (AudioChunk) -> Void
     private var buffers: [Track: [Int16]] = [:]
     private var starts: [Track: Int] = [:]
-    private var lastPreview: [Track: Int] = [:]
+    private var nextPreview: [Track: Int] = [:]
     private var voiceEnd: [Track: Int] = [:]
 
     init(folder: URL, emit: @escaping (AudioChunk) -> Void) {
@@ -90,15 +90,21 @@ final class SegmentWriter {
         if starts[track] == nil { starts[track] = frame }
         buffers[track, default: []].append(contentsOf: samples)
         let count = buffers[track]!.count
-        if let last { voiceEnd[track] = count - samples.count + last + 1 }
+        if let last {
+            // Start after 400 ms of context, then refresh every 300 ms while speech continues.
+            if nextPreview[track] == nil {
+                nextPreview[track] = count - samples.count + (voiceEnd[track] == nil ? 6400 : 4800)
+            }
+            voiceEnd[track] = count - samples.count + last + 1
+        }
         // Prefer a 600 ms pause to cutting the next sentence in half.
         let pause = count >= 32000 && count - (voiceEnd[track] ?? count) >= 9600
         if count >= 96000 || pause {
             try flush(track)
             starts[track] = frame + samples.count
-        } else if count - lastPreview[track, default: 0] >= 16000 {
+        } else if let due = nextPreview[track], count >= due {
             emit(chunk(track, final: false))
-            lastPreview[track] = count
+            nextPreview[track] = nil
         }
         return (samples, Double(frame) / 16000)
     }
@@ -113,7 +119,7 @@ final class SegmentWriter {
             let part = chunk(track, final: true)
             try part.wav().write(to: part.clip.url, options: .atomic)
             buffers[track] = []
-            lastPreview[track] = 0
+            nextPreview[track] = nil
             voiceEnd[track] = nil
             emit(part)
         }

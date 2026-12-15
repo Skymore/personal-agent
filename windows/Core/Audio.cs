@@ -96,7 +96,7 @@ public sealed class AudioSession(string directory, Action<SpeechChunk> caption)
     {
         internal readonly List<short> Samples = new(Rate * 6);
         internal long Start;
-        internal int Preview;
+        internal int? NextPreview;
         internal int VoiceEnd;
         internal long ActiveSince;
         internal Resampler? Converter;
@@ -183,7 +183,12 @@ public sealed class AudioSession(string directory, Action<SpeechChunk> caption)
                 Flush(track);
                 continue;
             }
-            if (last >= 0) segment.VoiceEnd = segment.Samples.Count + last + 1;
+            if (last >= 0)
+            {
+                // Wait 400 ms for the first words, then refresh every 300 ms of speech.
+                segment.NextPreview ??= segment.Samples.Count + Rate * (segment.VoiceEnd == 0 ? 4 : 3) / 10;
+                segment.VoiceEnd = segment.Samples.Count + last + 1;
+            }
             segment.Samples.AddRange(samples[..take]);
             samples = samples[take..];
             at += take;
@@ -191,9 +196,9 @@ public sealed class AudioSession(string directory, Action<SpeechChunk> caption)
             bool pause = segment.Samples.Count >= 2 * Rate && segment.VoiceEnd > 0 &&
                 segment.Samples.Count - segment.VoiceEnd >= Rate * 6 / 10;
             if (segment.Samples.Count == Rate * 6 || pause) Flush(track);
-            else if (segment.Samples.Count - segment.Preview >= Rate)
+            else if (segment.NextPreview is int due && segment.Samples.Count >= due)
             {
-                segment.Preview = segment.Samples.Count;
+                segment.NextPreview = null;
                 caption(new($"{track}-{segment.Start}.wav", track, segment.Start, segment.Samples.ToArray()));
             }
         }
@@ -252,7 +257,7 @@ public sealed class AudioSession(string directory, Action<SpeechChunk> caption)
         caption(new(id, track, part.Start, [], path));
         part.Start += samples.Length;
         part.Samples.Clear();
-        part.Preview = 0;
+        part.NextPreview = null;
         part.VoiceEnd = 0;
     }
 }

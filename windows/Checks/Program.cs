@@ -138,10 +138,12 @@ if (args.Length > 0 && args[0] == "-region")
     Check(args[1] == "us-west-2" && args[2] == "-profile" && args[3] == "test profile", "cloud options");
     if (args.Last() == "transcribe")
     {
-        using var pcm = new MemoryStream();
-        await Console.OpenStandardInput().CopyToAsync(pcm);
-        Check(pcm.Length == 3200 && pcm.ToArray()[1] == 16 && args.Contains("-speakers"), "raw PCM");
+        using var input = Console.OpenStandardInput();
+        byte[] pcm = new byte[3200];
+        await input.ReadExactlyAsync(pcm);
+        Check(pcm[1] == 16 && args.Contains("-speakers"), "raw PCM");
         Console.WriteLine("""{"start":0,"end":0.1,"text":"draft","speaker":"0","final":false}""");
+        Check(input.ReadByte() == -1, "unexpected additional PCM");
         Console.WriteLine("""{"start":0,"end":0.05,"text":"远端","speaker":"0","final":true}""");
         Console.WriteLine("""{"start":0.05,"end":0.1,"text":"回复","speaker":"1","final":true}""");
         Console.WriteLine("""{"start":0.1,"end":0.1,"text":"abandoned","final":false}""");
@@ -450,7 +452,12 @@ try
     Console.WriteLine("PASS short loopback gaps, delayed callback and matching Transcribe PCM across WAV segments");
     var phraseFolder = Directory.CreateDirectory(Path.Combine(root, "phrases")).FullName;
     var phrases = new List<SpeechChunk>();
-    var phraseWriter = new AudioSession(phraseFolder, chunk => { if (chunk.Final) phrases.Add(chunk); });
+    var previews = new List<(string Track, long End)>();
+    var phraseWriter = new AudioSession(phraseFolder, chunk =>
+    {
+        if (chunk.Final) phrases.Add(chunk);
+        else previews.Add((chunk.Track, chunk.Frame + chunk.Samples.Length));
+    });
     var utterance = new List<short>();
     for (int i = 0; i < 130; i++)
     {
@@ -461,6 +468,13 @@ try
         phraseWriter.Append("mic", Enumerable.Repeat((short)1024, 1600).ToArray(), i * 1600);
     }
     phraseWriter.Finish();
+    var draftMic = previews.Where(p => p.Track == "mic").Select(p => p.End);
+    Check(draftMic.Take(4).SequenceEqual(new long[] { 6400, 11200, 16000, 20800 }) &&
+        draftMic.First(frame => frame > 96000) == 102400 &&
+        previews.Where(p => p.Track == "system").Select(p => p.End)
+            .SequenceEqual(new long[] { 54, 57, 60, 68, 71, 74, 77 }.Select(t => t * 1600)),
+        "partial cadence and silence");
+    Console.WriteLine("PASS 400 ms first partial, 300 ms updates, bounded by speech on each track");
     var turns = phrases.Where(c => c.Track == "system").ToArray();
     Check(turns.Select(c => c.Frame).SequenceEqual(new long[] { 0, 80000, 129600 }) &&
         turns.SelectMany(c => c.Read()).SequenceEqual(utterance) &&
@@ -510,6 +524,28 @@ try
     Check(localError == "" && captions.Count == 6 && captions.All(c => c.Text == "ok") && captions.Max(c => c.End) == 10,
         "queued finals and offsets " + localError);
     Console.WriteLine("PASS disk-backed final captions across pause and mute boundaries");
+    var displayed = new List<Cue>();
+    using (var started = new ManualResetEventSlim())
+    using (var resume = new ManualResetEventSlim())
+    {
+        var slow = new LocalSpeech(Environment.ProcessPath!, "--fake-model", (cue, _) =>
+        {
+            displayed.Add(cue);
+            if (displayed.Count != 1) return;
+            started.Set();
+            Check(resume.Wait(TimeSpan.FromSeconds(3)), "resume preview");
+        }, e => throw new Exception(e));
+        slow.Submit(new("mic", "mic", 0, mic[..160]));
+        Check(started.Wait(TimeSpan.FromSeconds(5)), "first preview");
+        for (int tick = 2; tick <= 12; tick++)
+            foreach (string track in new[] { "mic", "system" })
+                slow.Submit(new(track, track, 0, mic[..(tick * 160)]));
+        resume.Set();
+        await slow.Finish();
+    }
+    Check(displayed.Select(c => c.Track).SequenceEqual(new[] { "mic", "mic", "system" }) &&
+        displayed.Select(c => c.End).SequenceEqual(new[] { 0.01, 0.12, 0.12 }), "newest pending previews");
+    Console.WriteLine("PASS slow local worker receives the latest pending preview on both tracks");
     var timed = new List<Cue>();
     var timerSpeech = new LocalSpeech(Environment.ProcessPath!, "--fake-model", (cue, _) => timed.Add(cue),
         e => throw new Exception(e), "timing");
@@ -1042,14 +1078,22 @@ using (var stop = new CancellationTokenSource())
 Console.WriteLine("PASS cancelling an in-flight Bedrock request stops the helper");
 var events = new System.Collections.Concurrent.ConcurrentQueue<(Cue Cue, bool Final)>();
 var failures = new System.Collections.Concurrent.ConcurrentQueue<string>();
+var firstDraft = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 var stream = new StreamingTrack(cloud, "system", (cue, final, start) =>
 {
     Check(start is 16000 or 64000 && cue.Time >= start / 16000d && cue.Time < start / 16000d + 1, "AWS stream start");
     events.Enqueue((cue, final));
+    if (cue.Text == "draft" && !final) firstDraft.TrySetResult();
 }, (message, _) => failures.Enqueue(message));
 foreach (long frame in new[] { 16000, 64000 })
 {
     stream.Append(Enumerable.Repeat((short)4096, 1600).ToArray(), frame);
+    if (frame == 16000)
+    {
+        await firstDraft.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(events.Count == 1, "only the partial should be ready before the stream closes");
+        Console.WriteLine("PASS cloud preview delivered while audio input is still open");
+    }
     stream.Close();
 }
 await stream.Finish();

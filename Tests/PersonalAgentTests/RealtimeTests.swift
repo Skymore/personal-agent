@@ -12,21 +12,32 @@ func realtimeCaptions(seconds: Int) async throws {
     let meeting = Meeting()
     try db.save(meeting)
     var packets: [Track: [[Int16]]] = [:]
+    var onset: [Track: Double] = [:]
     for track in Track.allCases {
         let source = dir.appending(path: track == .mic ? "test-speech.wav" : "test-system.wav")
         var pcm = try speechSamples(source)
+        onset[track] = Double(pcm.firstIndex(where: AudioChunk.audible)!) / 16000
         pcm += Array(repeating: 0, count: 96000 - pcm.count)
         packets[track] = stride(from: 0, to: pcm.count, by: 1600).map { Array(pcm[$0..<($0 + 1600)]) }
     }
 
     var submitted: [String: Double] = [:]
     var latencies: [Int] = []
+    var firstPartial: [String: Int] = [:]
+    var origin = 0.0
     var previews = 0
     var requested = 0
     let queue = CaptionQueue(whisper: engine) { result, final in
         DispatchQueue.main.async {
             let cue = try! result.get()
-            guard final else { previews += 1; return }
+            guard final else {
+                previews += 1
+                if !cue.text.isEmpty, firstPartial[cue.id] == nil {
+                    let speechStart = origin + (cue.time / 6).rounded() * 6 + onset[cue.track!]!
+                    firstPartial[cue.id] = Int((CaptureClock.now - speechStart) * 1000)
+                }
+                return
+            }
             let sent = submitted.removeValue(forKey: cue.id)!
             guard !cue.text.isEmpty else { return }
             try! db.catalog.save(cue, in: meeting.id)
@@ -39,6 +50,7 @@ func realtimeCaptions(seconds: Int) async throws {
         queue.submit(chunk)
     }
     let clock = ContinuousClock()
+    origin = CaptureClock.now
     let start = clock.now
     var maxDelay: Duration = .zero
     for tick in 0..<(seconds * 10) {
@@ -71,6 +83,9 @@ func realtimeCaptions(seconds: Int) async throws {
         }
         precondition(frame == seconds * 16000)
     }
+    let first = firstPartial.values.sorted()
+    precondition(!first.isEmpty)
+    print("Speech onset to first nonempty preview in ms: \(first.count)/\(cues.count) utterances, median \(first[first.count / 2]), p95 \(first[(first.count * 95 - 1) / 100]), max \(first.last!)")
     latencies.sort()
     print("PASS \(seconds)s paced synthetic captions, \(clips.count) WAV files, \(previews)/\(requested) previews, \(cues.count) spoken finals")
     print("Final submission to SQLite in ms: median \(latencies[latencies.count / 2]), p95 \(latencies[(latencies.count * 95 - 1) / 100]), max \(latencies.last!), max tick delay \(maxDelay)")

@@ -8,11 +8,11 @@ namespace PersonalAgent.Core;
 
 public sealed class LocalSpeech
 {
-    readonly Channel<(SpeechChunk Chunk, long Queued)> channel =
-        Channel.CreateUnbounded<(SpeechChunk, long)>(new UnboundedChannelOptions { SingleReader = true });
+    readonly Channel<SpeechChunk> channel =
+        Channel.CreateUnbounded<SpeechChunk>(new UnboundedChannelOptions { SingleReader = true });
     readonly Task worker;
     readonly Dictionary<string, Cue> partials = [];
-    int queuedPreviews;
+    readonly Dictionary<string, (SpeechChunk Chunk, long Queued)> previews = [];
 
     public LocalSpeech(string executable, string model, Action<Cue, bool> deliver, Action<string> error, string language = "auto",
         CancellationToken cancellation = default)
@@ -32,14 +32,18 @@ public sealed class LocalSpeech
 
     public void Submit(SpeechChunk chunk)
     {
-        // Final chunks only reference files. Drop stale previews instead of retaining audio buffers.
-        if (!chunk.Final && Interlocked.Increment(ref queuedPreviews) > 2)
+        if (chunk.Final)
         {
-            Interlocked.Decrement(ref queuedPreviews);
+            channel.Writer.TryWrite(chunk);
             return;
         }
-        if (!channel.Writer.TryWrite((chunk, Stopwatch.GetTimestamp())) && !chunk.Final)
-            Interlocked.Decrement(ref queuedPreviews);
+        // Keep the newest pending preview per track. The queue only retains its ID.
+        lock (previews)
+        {
+            bool replaced = previews.TryGetValue(chunk.Track, out var previous) && previous.Chunk.Id == chunk.Id;
+            previews[chunk.Track] = (chunk, Stopwatch.GetTimestamp());
+            if (!replaced && !channel.Writer.TryWrite(chunk with { Samples = [] })) previews.Remove(chunk.Track);
+        }
     }
 
     public Task Finish()
@@ -73,13 +77,19 @@ public sealed class LocalSpeech
         using var input = process.StandardInput.BaseStream;
         var output = process.StandardOutput.BaseStream;
         var header = new byte[4];
-        await foreach (var (chunk, queued) in channel.Reader.ReadAllAsync(cancellation))
+        await foreach (var item in channel.Reader.ReadAllAsync(cancellation))
         {
             if (cancellation.IsCancellationRequested) break;
-            if (!chunk.Final)
+            var chunk = item;
+            if (!item.Final)
             {
-                Interlocked.Decrement(ref queuedPreviews);
-                if (Stopwatch.GetElapsedTime(queued).TotalSeconds > 1.5) continue;
+                lock (previews)
+                {
+                    if (!previews.TryGetValue(item.Track, out var latest) || latest.Chunk.Id != item.Id) continue;
+                    previews.Remove(item.Track);
+                    if (Stopwatch.GetElapsedTime(latest.Queued).TotalSeconds > 1.5) continue;
+                    chunk = latest.Chunk;
+                }
             }
             short[] samples;
             try { samples = chunk.Read(); }

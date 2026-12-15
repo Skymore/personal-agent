@@ -1,5 +1,6 @@
 import AVFoundation
 import QuartzCore
+import os
 
 struct Whisper {
     let binary: URL
@@ -119,7 +120,7 @@ extension Clip {
 // All mutable state and results are confined to the serial worker queue.
 final class CaptionQueue: @unchecked Sendable {
     private let queue = DispatchQueue(label: "agent.whisper", qos: .userInitiated)
-    private let previews = DispatchSemaphore(value: 2)
+    private let previews = OSAllocatedUnfairLock(initialState: [Track: (chunk: AudioChunk, queued: Double)]())
     private var session: WhisperSession?
     private var partials: [Track: Cue] = [:]
     private let deliver: (Result<Cue, Error>, Bool) -> Void
@@ -133,18 +134,31 @@ final class CaptionQueue: @unchecked Sendable {
     }
 
     func submit(_ chunk: AudioChunk) {
-        // Finals are already on disk. Retain only their file references if inference falls behind.
         let clip = chunk.clip
-        let preview = chunk.final ? nil : chunk
-        if preview != nil && previews.wait(timeout: .now()) != .success { return }
-        let submitted = CACurrentMediaTime()
+        let final = chunk.final
+        // Replace a waiting draft in place. The other track always has its own slot.
+        if !final {
+            let replaced = previews.withLock { pending in
+                let previous = pending.updateValue((chunk, CACurrentMediaTime()), forKey: clip.track)
+                return previous?.chunk.clip == clip
+            }
+            if replaced { return }
+        }
         queue.async { [self] in
-            defer { if preview != nil { previews.signal() } }
             guard let session else { return }
-            if preview != nil && CACurrentMediaTime() - submitted > 1.5 { return }
             let input: AudioChunk
-            do { input = try preview ?? clip.read() }
-            catch {
+            do {
+                if final {
+                    input = try clip.read()
+                } else {
+                    let latest: (AudioChunk, Double)? = previews.withLock { pending in
+                        guard pending[clip.track]?.chunk.clip == clip else { return nil }
+                        return pending.removeValue(forKey: clip.track)
+                    }
+                    guard let (draft, queued) = latest, CACurrentMediaTime() - queued <= 1.5 else { return }
+                    input = draft
+                }
+            } catch {
                 clearPreview(clip.track)
                 deliver(.failure(RecognitionError.unreadableClip), true)
                 return

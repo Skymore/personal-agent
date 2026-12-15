@@ -96,7 +96,11 @@ func speechBoundaryChecks() throws {
     let meeting = Meeting()
     try db.save(meeting)
     var finals: [AudioChunk] = []
-    let writer = SegmentWriter(folder: db.folder(meeting.id)) { if $0.final { finals.append($0) } }
+    var drafts: [Track: [Int]] = [:]
+    let writer = SegmentWriter(folder: db.folder(meeting.id)) { chunk in
+        if chunk.final { finals.append(chunk) }
+        else { drafts[chunk.clip.track, default: []].append(Int(chunk.clip.frame) + chunk.samples.count) }
+    }
     var sent: [Int16] = []
     for i in 0..<130 {
         let time = Double(i) / 10
@@ -113,6 +117,10 @@ func speechBoundaryChecks() throws {
     let mic = finals.filter { $0.clip.track == .mic }
     precondition(system.map { $0.clip.time } == [0, 5, 8.1] && system.map(\.voiced) == [false, true, false])
     precondition(mic.map { $0.clip.time } == [0, 6, 12])
+    precondition(drafts[.mic]?.prefix(4) == [6400, 11200, 16000, 20800])
+    precondition(drafts[.mic]?.filter { $0 > 96000 }.first == 102400)
+    precondition(drafts[.system] == [54, 57, 60, 68, 71, 74, 77].map { $0 * 1600 })
+    print("PASS 400 ms first partial, 300 ms updates, no repeated silent previews or cross-track drift")
     let saved = try system.flatMap { try $0.clip.read().samples }
     precondition(saved == sent)
     print("PASS quiet lead-in, 500 ms hesitation, 600 ms phrase boundary and exact PCM on independent tracks")

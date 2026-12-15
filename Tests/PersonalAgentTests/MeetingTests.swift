@@ -168,7 +168,7 @@ func speechSamples(_ url: URL) throws -> [Int16] {
     return Array(UnsafeBufferPointer(start: buffer.int16ChannelData![0], count: Int(buffer.frameLength)))
 }
 
-// Mirror the one-second preview cadence without sleeping between requests.
+// Sample growing inputs at one-second intervals without sleeping between requests.
 func dualTrackInference(_ dir: URL, _ engine: Whisper, _ mic: [Int16]) throws {
     let system = try speechSamples(dir.appending(path: "test-system.wav"))
     var config = engine
@@ -915,6 +915,27 @@ func interruptedWhisper() async throws {
     }
     print("PASS missing WAV isolated from next caption and worker exit clears both previews")
     let engine = Whisper(binary: Bundle.main.executableURL!, model: URL(filePath: "mock-speech"))
+    let started = DispatchSemaphore(value: 0)
+    let resume = DispatchSemaphore(value: 0)
+    var displayed: [Cue] = []
+    let slow = CaptionQueue(whisper: engine) { result, _ in
+        displayed.append(try! result.get())
+        if displayed.count == 1 {
+            started.signal()
+            precondition(resume.wait(timeout: .now() + 3) == .success)
+        }
+    }
+    slow.submit(AudioChunk(clip: mic, samples: samples, final: false))
+    precondition(started.wait(timeout: .now() + 3) == .success)
+    for tick in 2...12 {
+        let pcm = [Int16](repeating: 4096, count: tick * 160)
+        for clip in [mic, system] { slow.submit(AudioChunk(clip: clip, samples: pcm, final: false)) }
+    }
+    resume.signal()
+    await slow.drain()
+    precondition(displayed.map(\.track) == [.mic, .mic, .system] && displayed.map(\.end) == [0.01, 0.12, 0.12])
+    print("PASS slow local worker receives the latest pending preview on both tracks")
+
     let session = try WhisperSession(engine)
     defer { session.close() }
     let quiet = [Int16](repeating: 250, count: 3200)

@@ -45,6 +45,17 @@ func syntheticCloudWorker() {
         print(#"{"start":0,"end":0.05,"text":"已恢复","final":true}"#)
         return
     }
+    if args.last == "transcribe", args[3] == "test profile" {
+        var pcm = Data()
+        while pcm.count < 3200 {
+            let packet = FileHandle.standardInput.readData(ofLength: 3200 - pcm.count)
+            precondition(!packet.isEmpty)
+            pcm.append(packet)
+        }
+        precondition(pcm[0] == 0 && pcm[1] == 16)
+        print(#"{"start":0,"end":0.05,"text":"draft","final":false}"#)
+        fflush(stdout)
+    }
     let data = FileHandle.standardInput.readDataToEndOfFile()
     if args.first == "-region", let code = Int32(args[3]) { exit(code) }
     if args.last == "assemblyai" {
@@ -90,8 +101,7 @@ func syntheticCloudWorker() {
         return
     }
     precondition(args.suffix(4) == ["-language", "zh-CN", "-speakers", "transcribe"])
-    precondition(data.count == 3200 && data.first == 0 && data[1] == 16)
-    print(#"{"start":0,"end":0.05,"text":"draft","final":false}"#)
+    precondition(data.isEmpty)
     print(#"{"start":0,"end":0.05,"text":"系统声音","speaker":"0","final":true}"#)
     print(#"{"start":0.05,"end":0.1,"text":"回复","speaker":"1","final":true}"#)
     print(#"{"start":0.1,"end":0.1,"text":"abandoned","final":false}"#)
@@ -177,6 +187,14 @@ func cloudPipelineChecks() async throws {
         if time == 4.1 { stream.close() }
         stream.append(pcm, at: time)
         stream.append(pcm, at: time + 0.05)
+        if time == 1 {
+            for _ in 0..<500 {
+                if replies.withLock({ !$0.isEmpty }) { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            precondition(replies.withLock { $0.count == 1 && $0[0].0.text == "draft" && !$0[0].1 })
+            print("PASS cloud preview delivered while audio input is still open")
+        }
     }
     stream.close()
     await stream.drain()
