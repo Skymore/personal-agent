@@ -20,12 +20,20 @@ struct PersonalAgent: App {
         .commands { CommandGroup(replacing: .newItem) {} }
 
         MenuBarExtra(isInserted: Binding(get: { !noMenu }, set: { noMenu = !$0 })) {
+            if store.liveID != nil {
+                Text(store.recordingStatus)
+                Divider()
+            }
             Button("打开记录库") { Windows.shared.show() }
             Button(store.liveID == nil ? "开始录音" : "停止录音") { store.toggleRecording() }.disabled(store.busy || store.videoBusy)
             if store.liveID != nil {
                 Button(store.paused ? "继续" : "暂停") { store.pause() }
+                    .disabled(store.busy || store.videoBusy)
                 Button(store.muted ? "打开麦克风" : "关闭麦克风") { store.mic() }
-                Button("标记重点") { store.mark() }
+                    .disabled(store.busy)
+                Button(store.videoSource == nil ? "选择录屏范围…" : "停止录屏") { store.toggleVideo() }
+                    .disabled(store.busy || store.videoBusy || store.paused || store.picking)
+                Button("标记重点") { store.mark() }.disabled(store.busy)
                 Toggle("显示字幕", isOn: $store.captionVisible)
             }
             Divider()

@@ -57,6 +57,13 @@ final class Store: ObservableObject {
     private var repairTask: Task<Void, Never>?
     var current: Meeting? { meetings.first { $0.id == selected } }
     var live: Meeting? { meetings.first { $0.id == liveID } }
+    var recordingStatus: String {
+        var fields = [paused ? "已暂停" : "录音中", clock(elapsed)]
+        if muted { fields.append("麦克风已关闭") }
+        if videoSource != nil { fields.append(paused ? "录屏暂停" : "录屏中") }
+        return fields.joined(separator: " · ")
+    }
+
     var latest: [Cue] {
         live?.captions(previews: Array(previews.values)) ?? []
     }
@@ -188,9 +195,11 @@ final class Store: ObservableObject {
             muted = false
             note = ""
             focusNote = false
-            timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            let clockTimer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.elapsed = self?.recorder?.elapsed ?? 0 }
             }
+            RunLoop.main.add(clockTimer, forMode: .common)
+            timer = clockTimer
             if !options.speech && !Whisper.bundled.available { error = "未安装 Whisper，本次仅录音。" }
         } catch {
             self.error = error.localizedDescription

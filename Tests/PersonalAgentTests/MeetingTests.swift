@@ -415,6 +415,13 @@ func playbackRequests() async throws {
         try writer.flushAll()
     }
     let store = Store(library: db)
+    store.elapsed = 3691.9
+    precondition(store.recordingStatus == "录音中 · 01:01:31")
+    store.paused = true
+    store.muted = true
+    precondition(store.recordingStatus == "已暂停 · 01:01:31 · 麦克风已关闭")
+    store.paused = false
+    store.muted = false
     store.player.isMuted = true
     store.selected = first.id
     store.play(at: 19)
