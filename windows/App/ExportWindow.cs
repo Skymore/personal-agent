@@ -7,11 +7,13 @@ namespace PersonalAgent;
 sealed partial class MainWindow
 {
     readonly Button export = new() { Content = "导出" };
-    bool exporting;
+    CancellationTokenSource? cancelExport;
+    bool exporting => cancelExport != null;
 
     async Task ExportMeeting()
     {
-        if (dialogOpen || exporting || Selected == null || library.Get(Selected.Id) is not { } meeting || meeting.Id == active?.Id) return;
+        if (cancelExport != null) { cancelExport.Cancel(); Refresh(); return; }
+        if (dialogOpen || quitting || Selected == null || library.Get(Selected.Id) is not { } meeting || meeting.Id == active?.Id) return;
         dialogOpen = true;
         try
         {
@@ -40,27 +42,34 @@ sealed partial class MainWindow
             meeting = meeting with { Duration = media.Duration };
             var destination = await picker.PickSaveFileAsync();
             dialogOpen = false;
-            if (destination == null || closed) return;
+            if (destination == null || closed || quitting) return;
             var path = destination.Path;
             var folder = library.Folder(meeting.Id);
-            exporting = true;
-            export.IsEnabled = false;
-            export.Content = "导出中…";
+            cancelExport = new();
+            var token = cancelExport.Token;
+            export.Content = "取消导出";
+            Refresh();
             var extension = Path.GetExtension(path).ToLowerInvariant();
-            if (extension == ".mp4") await Task.Run(() => ScreenMovie.Export(folder, path, meeting.Duration));
+            if (extension == ".mp4") await Task.Run(() => ScreenMovie.Export(folder, path, meeting.Duration, token));
             else
             {
-                List<Cue> cues = extension is ".md" or ".srt" or ".vtt" ? await library.TranscriptAsync(meeting.Id) : [];
-                await Task.Run(() => Export.Save(meeting, cues, folder, path));
+                List<Cue> cues = extension is ".md" or ".srt" or ".vtt" ? await library.TranscriptAsync(meeting.Id, token) : [];
+                await Task.Run(() => Export.Save(meeting, cues, folder, path, token));
             }
             if (!closed && capture == null) status.Text = "已导出 " + Path.GetFileName(path);
+        }
+        catch (OperationCanceledException) when (cancelExport?.IsCancellationRequested == true)
+        {
+            if (!closed && capture == null) status.Text = "已取消导出";
         }
         catch (Exception ex) { if (!closed) status.Text = "导出失败 · " + ex.Message; }
         finally
         {
             if (!exporting) dialogOpen = false;
-            exporting = false;
+            cancelExport?.Dispose();
+            cancelExport = null;
             if (!closed) { export.Content = "导出"; Refresh(); }
+            if (quitting && active == null && !stopping && draining.Count == 0 && !closed) Close();
         }
     }
 }

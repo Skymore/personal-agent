@@ -57,7 +57,7 @@ readonly record struct MeetingMedia(int AudioTracks, bool Video, double Duration
 static class ScreenMovie
 {
     public static async Task<(MediaComposition Composition, uint Width, uint Height)> Timeline(
-        string folder, TimeSpan duration, Action? skipped = null)
+        string folder, TimeSpan duration, Action? skipped = null, CancellationToken cancellation = default)
     {
         var parts = ScreenPart.Scan(folder).OrderBy(p => p.Start).ToArray();
         var composition = new MediaComposition();
@@ -70,6 +70,7 @@ static class ScreenMovie
         uint width = 0, height = 0;
         foreach (var part in parts)
         {
+            cancellation.ThrowIfCancellationRequested();
             if (await part.Open() is not { } clip)
             {
                 if (skipped == null) throw new InvalidDataException("录屏分段无法读取，已停止导出。");
@@ -89,11 +90,13 @@ static class ScreenMovie
         return (composition, width, height);
     }
 
-    public static async Task Export(string folder, string destination, double seconds)
+    public static async Task Export(string folder, string destination, double seconds,
+        CancellationToken cancellation = default)
     {
-        var mix = new MeetingMix(folder, duration: seconds, hasVideo: true);
+        cancellation.ThrowIfCancellationRequested();
+        var mix = new MeetingMix(folder, duration: seconds, hasVideo: true) { Cancellation = cancellation };
         var duration = TimeSpan.FromSeconds(mix.Frames / (double)AudioSession.Rate);
-        var (composition, width, height) = await Timeline(folder, duration);
+        var (composition, width, height) = await Timeline(folder, duration, cancellation: cancellation);
         if (composition.Clips.Count == 0) throw new InvalidOperationException("这条记录没有录屏。");
         var temp = Guid.NewGuid().ToString();
         var audio = Path.Combine(Path.GetTempPath(), temp + ".wav");
@@ -101,6 +104,7 @@ static class ScreenMovie
         try
         {
             WaveFileWriter.CreateWaveFile16(audio, mix);
+            cancellation.ThrowIfCancellationRequested();
             var wav = await StorageFile.GetFileFromPathAsync(audio);
             composition.BackgroundAudioTracks.Add(await BackgroundAudioTrack.CreateFromFileAsync(wav));
             var directory = await StorageFolder.GetFolderFromPathAsync(Path.GetDirectoryName(movie)!);
@@ -110,7 +114,9 @@ static class ScreenMovie
             profile.Video.Height = height;
             profile.Video.FrameRate.Numerator = ScreenEncoder.Fps;
             profile.Video.FrameRate.Denominator = 1;
-            var result = await composition.RenderToFileAsync(output, MediaTrimmingPreference.Precise, profile);
+            var result = await composition.RenderToFileAsync(output, MediaTrimmingPreference.Precise, profile)
+                .AsTask(cancellation);
+            cancellation.ThrowIfCancellationRequested();
             if (result != TranscodeFailureReason.None) throw new InvalidOperationException($"视频导出失败 · {result}");
             File.Move(movie, destination, true);
         }

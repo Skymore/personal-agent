@@ -54,8 +54,9 @@ sealed partial class MainWindow
             {
                 if (pruning != null || deleting) return;
                 quitting = true;
+                cancelExport?.Cancel();
                 if (active != null) await Toggle();
-                else if (draining.Count == 0) Close();
+                else if (draining.Count == 0 && !exporting) Close();
                 else Refresh();
                 return;
             }

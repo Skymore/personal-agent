@@ -271,6 +271,7 @@ public sealed class MeetingMix : ISampleProvider
     readonly bool dualAudio;
     // The UI changes the selection while WASAPI reads the next block.
     public volatile string? Solo;
+    public CancellationToken Cancellation { get; init; }
     long position;
     int firstPart;
     public long Frames { get; }
@@ -296,6 +297,8 @@ public sealed class MeetingMix : ISampleProvider
 
     public int Read(float[] buffer, int offset, int count)
     {
+        // End the stream normally so Media Foundation can finish and release the temporary file.
+        if (Cancellation.IsCancellationRequested) return 0;
         count = (int)Math.Min(count, Frames - position);
         if (count == 0) return 0;
         Array.Clear(buffer, offset, count);

@@ -68,6 +68,18 @@ try
         Math.Abs(timeline.Clips[1].StartTimeInComposition.TotalSeconds - 2.5) > .01 ||
         Math.Abs(timeline.Clips[3].StartTimeInComposition.TotalSeconds - 6) > .01)
         throw new Exception("timeline placement");
+    var scratch = Directory.CreateDirectory(Path.Combine(root, "cancel-movie")).FullName;
+    var prior = Path.Combine(scratch, "prior.mp4");
+    File.WriteAllText(prior, "original");
+    using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+    var rendering = ScreenMovie.Export(root, prior, 90, stop.Token);
+    while (!rendering.IsCompleted && Directory.GetFiles(scratch).Length == 1) await Task.Delay(5);
+    stop.Cancel();
+    try { await rendering; throw new Exception("movie export not cancelled"); }
+    catch (OperationCanceledException) { }
+    if (File.ReadAllText(prior) != "original" || Directory.GetFiles(scratch).Length != 1)
+        throw new Exception("cancelled movie export left a partial file");
+    Console.WriteLine("PASS cancelled MP4 render preserves the existing file");
     var destination = Path.Combine(root, "result.mp4");
     await ScreenMovie.Export(root, destination, 9);
     var movie = await StorageFile.GetFileFromPathAsync(destination);

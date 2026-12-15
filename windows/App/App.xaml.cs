@@ -118,9 +118,10 @@ sealed partial class MainWindow : Window
         AppWindow.Closing += async (_, e) =>
         {
             if (deleting || pruning != null) { e.Cancel = true; return; }
-            if (active == null && !stopping && draining.Count == 0) return;
+            if (active == null && !stopping && draining.Count == 0 && !exporting) return;
             e.Cancel = true;
             quitting = true;
+            cancelExport?.Cancel();
             if (!stopping && active != null) await Toggle();
             else Refresh();
         };
@@ -202,8 +203,8 @@ sealed partial class MainWindow : Window
         mute.Content = capture?.Muted == true ? "开启麦克风" : "关闭麦克风";
         pause.Visibility = mute.Visibility = mark.Visibility = note.Visibility =
             running ? Visibility.Visible : Visibility.Collapsed;
-        minutes.Visibility = export.Visibility =
-            running ? Visibility.Collapsed : Visibility.Visible;
+        minutes.Visibility = running ? Visibility.Collapsed : Visibility.Visible;
+        export.Visibility = running && !exporting ? Visibility.Collapsed : Visibility.Visible;
         play.IsEnabled = HasMedia && Selected!.Id != active?.Id;
         play.Visibility = !running && HasMedia ? Visibility.Visible : Visibility.Collapsed;
         bool ready = reading == null && Selected != null && Selected.Id != active?.Id && pruning != Selected.Id &&
@@ -212,7 +213,8 @@ sealed partial class MainWindow : Window
         minutes.Content = generating ? "停止生成" : "纪要";
         minutes.IsEnabled = ready;
         bool translating = ready && translations.ContainsKey(Selected!.Id);
-        export.IsEnabled = !exporting && ready && (HasMedia || !translating);
+        export.IsEnabled = cancelExport != null ? !cancelExport.IsCancellationRequested :
+            !quitting && ready && (HasMedia || !translating);
         repair.Visibility = !running && Selected != null && ((HasMedia && media.Audio) || translating || repairing != null)
             ? Visibility.Visible : Visibility.Collapsed;
         discard.IsEnabled = !running && !stopping && ready && !generating && !exporting && !translating;
@@ -307,7 +309,7 @@ sealed partial class MainWindow : Window
         _ = FinishTranslations(finished.Id);
         if (quitting)
         {
-            if (draining.Count == 0 && active == null && !stopping) Close();
+            if (draining.Count == 0 && active == null && !stopping && !exporting) Close();
             return;
         }
         Refresh();

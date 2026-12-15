@@ -670,15 +670,35 @@ try
     try { Export.Save(meeting, rows, root, mp3); throw new Exception("expected empty audio"); }
     catch (InvalidOperationException) { Check(File.ReadAllText(mp3) == "previous", "failed export preserves original"); }
     Console.WriteLine("PASS Markdown, bilingual SRT/VTT and export replacement");
+    using var stopMix = new CancellationTokenSource();
+    var cancellingMix = new MeetingMix(folder) { Cancellation = stopMix.Token };
+    Check(cancellingMix.Read(sample, 0, 160) == 160, "initial export block");
+    stopMix.Cancel();
+    Check(cancellingMix.Read(sample, 0, 160) == 0, "stop encoder at next block");
+    try { Export.Save(meeting, rows, folder, mp3, stopMix.Token); throw new Exception("cancel ignored"); }
+    catch (OperationCanceledException) { Check(File.ReadAllText(mp3) == "previous", "cancel before encoding"); }
+    Console.WriteLine("PASS cancellation stops the audio stream and preserves the prior export");
     if (OperatingSystem.IsWindows())
     {
         foreach (var file in new[] { mp3, Path.Combine(root, "mix.m4a") })
         {
+            var scratch = Directory.CreateDirectory(Path.Combine(root, "cancel-audio")).FullName;
+            var prior = Path.Combine(scratch, Path.GetFileName(file));
+            File.WriteAllText(prior, "previous");
+            using var stopAudio = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var encoding = Task.Run(() => Export.Save(meeting with { Duration = 600 }, rows, folder, prior, stopAudio.Token));
+            while (!encoding.IsCompleted && Directory.GetFiles(scratch).Length == 1) await Task.Delay(5);
+            stopAudio.Cancel();
+            try { await encoding; throw new Exception("audio export not cancelled"); }
+            catch (OperationCanceledException) { }
+            Check(File.ReadAllText(prior) == "previous" && Directory.GetFiles(scratch).Length == 1,
+                "cancelled audio export left a partial file");
+            File.Delete(prior);
             Export.Save(meeting with { Duration = 12 }, rows, folder, file);
             using var reader = new NAudio.Wave.MediaFoundationReader(file);
             Check(Math.Abs(reader.TotalTime.TotalSeconds - 12) < 0.2, $"audio export {reader.TotalTime}");
         }
-        Console.WriteLine("PASS Windows Media Foundation MP3 and M4A");
+        Console.WriteLine("PASS Windows Media Foundation MP3 and M4A cancellation and re-export");
     }
 }
 finally { Directory.Delete(root, true); }
