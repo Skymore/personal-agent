@@ -12,6 +12,64 @@ sealed partial class MainWindow
 {
     readonly MenuFlyoutItem discard = new() { Text = "删除会议…" };
     bool deleting;
+    bool scanning;
+    string? pruning;
+    bool mediaRemoved;
+    bool HasMedia => Selected != null && !mediaRemoved && pruning != Selected.Id;
+
+    async Task ShowUsage(TextBlock text)
+    {
+        try
+        {
+            var root = library.Root;
+            var bytes = await Task.Run(() => MediaBatch.Scan(root).Sum(b => b.Bytes));
+            if (!closed) text.Text = $"已完成会议的音视频共 {bytes / 1_000_000_000d:0.###} GB";
+        }
+        catch (Exception ex) { if (!closed) text.Text = ex.Message; }
+    }
+
+    async Task EnforceMediaLimit()
+    {
+        int limit = preferences.MediaLimitGB;
+        if (limit <= 0 || scanning) return;
+        scanning = true;
+        try
+        {
+            var root = library.Root;
+            var batches = await Task.Run(() => MediaBatch.Scan(root));
+            foreach (var batch in MediaBatch.Excess(batches, limit * 1_000_000_000L))
+            {
+                if (closed || quitting || dialogOpen || exporting || preferences.MediaLimitGB != limit ||
+                    repairing == batch.Id || draining.Contains(batch.Id) || library.Get(batch.Id) == null ||
+                    (Selected?.Id == batch.Id && (output != null || moviePlayer != null))) break;
+                pruning = batch.Id;
+                Refresh();
+                await Task.Run(batch.RemoveFiles);
+                if (library.Get(batch.Id) is { } latest)
+                    library.Save(latest with { MediaRemovedAt = CalendarLink.Timestamp(DateTimeOffset.UtcNow) });
+                if (Selected?.Id == batch.Id) UpdateHeader();
+            }
+        }
+        catch (Exception ex) { if (!closed) status.Text = "清理媒体失败 · " + ex.Message; }
+        finally
+        {
+            scanning = false;
+            pruning = null;
+            if (!closed) Refresh();
+        }
+    }
+
+    async Task<bool> ConfirmLimit(int value)
+    {
+        if (value == 0 || value == preferences.MediaLimitGB) return true;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot, Title = "启用自动清理？",
+            Content = $"从下次录制结束起，如果媒体超过 {value} GB，将按时间从最旧的已完成会议开始永久删除音视频。文件不会进入回收站。文字、笔记和纪要会保留。",
+            PrimaryButtonText = "允许永久清理媒体", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close
+        };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+    }
 
     Button MeetingActions()
     {

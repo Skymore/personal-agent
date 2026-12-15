@@ -35,10 +35,12 @@ sealed partial class MainWindow
     void UpdateHeader()
     {
         title.Text = Selected?.Title ?? "个人会议助手";
+        mediaRemoved = Selected != null && library.Get(Selected.Id)?.MediaRemovedAt != null;
         more.IsEnabled = Selected != null;
         edit.IsEnabled = Selected != null && Selected.Id != active?.Id;
         details.Text = Selected is { } meeting
             ? $"{meeting.LocalDate:g} · {(meeting.Project.Length > 0 ? meeting.Project : "未分类")}" +
+                (mediaRemoved ? " · 媒体已清理" : "") +
                 (meeting.CalendarLink is { } item ? $"\n{item.Title}　{string.Join("、", item.Attendees)}" : "")
             : "";
     }

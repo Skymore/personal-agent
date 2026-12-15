@@ -130,7 +130,7 @@ sealed partial class MainWindow : Window
         timer.Tick += (_, _) => Refresh();
         AppWindow.Closing += async (_, e) =>
         {
-            if (deleting) { e.Cancel = true; return; }
+            if (deleting || pruning != null) { e.Cancel = true; return; }
             if (active == null && !stopping && draining.Count == 0) return;
             e.Cancel = true;
             quitting = true;
@@ -196,19 +196,22 @@ sealed partial class MainWindow : Window
         mute.Content = capture?.Muted == true ? "开启麦克风" : "关闭麦克风";
         pause.Visibility = mute.Visibility = mark.Visibility = note.Visibility =
             running ? Visibility.Visible : Visibility.Collapsed;
-        minutes.Visibility = play.Visibility = export.Visibility =
+        minutes.Visibility = export.Visibility =
             running ? Visibility.Collapsed : Visibility.Visible;
-        play.IsEnabled = Selected != null && Selected.Id != active?.Id;
-        bool ready = play.IsEnabled && !draining.Contains(Selected!.Id) && repairing != Selected.Id;
+        play.IsEnabled = HasMedia && Selected!.Id != active?.Id;
+        play.Visibility = !running && HasMedia ? Visibility.Visible : Visibility.Collapsed;
+        bool ready = Selected != null && Selected.Id != active?.Id && pruning != Selected.Id &&
+            !draining.Contains(Selected.Id) && repairing != Selected.Id;
         minutes.IsEnabled = ready && !summarizing.Contains(Selected!.Id);
-        export.IsEnabled = !exporting && ready;
-        repair.Visibility = running || Selected == null ? Visibility.Collapsed : Visibility.Visible;
         bool translating = ready && translations.ContainsKey(Selected!.Id);
+        export.IsEnabled = !exporting && ready && (HasMedia || !translating);
+        repair.Visibility = !running && Selected != null && (HasMedia || translating || repairing != null)
+            ? Visibility.Visible : Visibility.Collapsed;
         discard.IsEnabled = !running && !stopping && minutes.IsEnabled && !exporting && !translating;
         repair.Content = repairing != null ? "停止补全" : translating ? "停止翻译" : "本地补全字幕";
         repair.IsEnabled = repairing != null || translating || (minutes.IsEnabled && !exporting);
-        transport.Visibility = !running && Selected != null ? Visibility.Visible : Visibility.Collapsed;
-        follow.Visibility = Selected != null ? Visibility.Visible : Visibility.Collapsed;
+        transport.Visibility = !running && HasMedia ? Visibility.Visible : Visibility.Collapsed;
+        follow.Visibility = Selected != null && (running || HasMedia) ? Visibility.Visible : Visibility.Collapsed;
         follow.Content = running ? "跟随实时" : "跟随播放";
         if (capture != null)
             status.Text = (capture.Paused ? "已暂停 · " : "正在录音 · ") + TimeSpan.FromSeconds(capture.Seconds).ToString(@"hh\:mm\:ss");
@@ -300,6 +303,7 @@ sealed partial class MainWindow : Window
         Refresh();
         if (!finished.Finished) return;
         if (active == null && Selected?.Id == finished.Id) status.Text = error ?? "已保存";
+        _ = EnforceMediaLimit();
         await AfterRecording(finished, service);
     }
 

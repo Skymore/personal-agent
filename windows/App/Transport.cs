@@ -121,7 +121,7 @@ sealed partial class MainWindow
 
     void Play(double time)
     {
-        if (Selected == null || active != null) return;
+        if (Selected == null || active != null || !HasMedia) return;
         StopPlayback();
         try
         {

@@ -9,6 +9,7 @@ sealed class Preferences
 
     public PersonalAgent.Core.CloudSettings Cloud { get; set; } = new();
     public string Microphone { get; set; } = "";
+    public int MediaLimitGB { get; set; }
     public bool Calendar { get; set; }
     public string CaptionMode { get; set; } = "双语";
     public bool Captions { get; set; } = true;

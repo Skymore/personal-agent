@@ -104,6 +104,20 @@ sealed partial class MainWindow
             panel.Children.Add(calendar);
             panel.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
                 Text = "结束录制或编辑会议时，只读已打开的经典版 Outlook 默认日历。唯一匹配时关联标题和参会人，多个匹配可手动选择。" });
+            panel.Children.Add(new TextBlock { Text = "录音与录屏存储", FontSize = 18 });
+            var usage = new TextBlock { Text = "统计中…" };
+            panel.Children.Add(usage);
+            _ = ShowUsage(usage);
+            var limited = new CheckBox { Content = "限制本地媒体容量", IsChecked = preferences.MediaLimitGB > 0 };
+            var limit = new NumberBox { Header = "媒体上限（GB）", Minimum = 1, Maximum = 2000,
+                Value = preferences.MediaLimitGB > 0 ? preferences.MediaLimitGB : 20,
+                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact, IsEnabled = limited.IsChecked == true };
+            limited.Checked += (_, _) => limit.IsEnabled = true;
+            limited.Unchecked += (_, _) => limit.IsEnabled = false;
+            panel.Children.Add(limited);
+            panel.Children.Add(limit);
+            panel.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
+                Text = "默认永久保存。启用后，每次录制结束时按最旧优先永久清理已完成会议的音视频。文字、笔记和纪要保留。取消勾选可停止清理。" });
             var config = preferences.Cloud;
             var region = new TextBox { Header = "AWS 区域", Text = config.Region };
             var profile = new TextBox { Header = "本机 AWS Profile（留空使用默认值）", Text = config.Profile };
@@ -124,6 +138,14 @@ sealed partial class MainWindow
                 PrimaryButtonText = "保存", CloseButtonText = "取消"
             };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            if (limited.IsChecked == true && (!double.IsFinite(limit.Value) || limit.Value != Math.Truncate(limit.Value)))
+            {
+                status.Text = "媒体上限需填写 1 至 2000 的整数，设置未保存。";
+                return;
+            }
+            int requested = limited.IsChecked == true ? (int)limit.Value : 0;
+            if (!await ConfirmLimit(requested) || closed) return;
+            preferences.MediaLimitGB = requested;
             preferences.Microphone = devices[microphone.SelectedIndex].Id;
             preferences.Calendar = calendar.IsChecked == true;
             preferences.CaptionMode = (string)mode.SelectedItem;

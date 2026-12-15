@@ -269,6 +269,28 @@ try
     Check(read.Answers().Single().Id == separate.Id && read.Report(date) == null &&
           read.Report(date.AddDays(-1))?.Markdown == preservedReport.Markdown, "only dependent reports and answers removed");
     Console.WriteLine("PASS recycle rollback and scoped removal of transcripts, search hits, reports and answers");
+
+    var oldest = meeting with { Id = Guid.NewGuid().ToString(), Created = meeting.Created - 3600, Finished = true };
+    library.Save(oldest);
+    library.Save(oldest.Id, new Cue("note", 0, 0, null, "保留笔记"));
+    var oldFolder = library.Folder(oldest.Id);
+    File.WriteAllBytes(Path.Combine(oldFolder, "mic-0.wav"), new byte[100]);
+    File.WriteAllBytes(Path.Combine(oldFolder, "screen-2000.mp4"), new byte[200]);
+    File.WriteAllBytes(Path.Combine(oldFolder, "pending-5000.mp4"), new byte[300]);
+    File.WriteAllText(Path.Combine(oldFolder, "mic-note.wav"), "untouched");
+    library.Save(empty);
+    File.WriteAllBytes(Path.Combine(library.Folder(empty.Id), "system-0.wav"), new byte[400]);
+    var batches = MediaBatch.Scan(root);
+    Check(batches.Count == 2 && batches[0].Id == oldest.Id && batches[0].Bytes == 300, "oldest completed media first");
+    long total = batches.Sum(m => m.Bytes);
+    Check(!MediaBatch.Excess(batches, 0).Any() && !MediaBatch.Excess(batches, total).Any(), "keep by default");
+    var remove = MediaBatch.Excess(batches, total - 1).Single();
+    remove.RemoveFiles();
+    library.Save(oldest with { MediaRemovedAt = CalendarLink.Timestamp(DateTimeOffset.UtcNow) });
+    Check(Directory.GetFiles(oldFolder).Length == 2 && read.Get(oldest.Id)?.MediaRemovedAt != null &&
+          read.Meetings("保留笔记").Single().Id == oldest.Id && MediaBatch.Scan(root).Single().Id == meeting.Id,
+          "keep notes and unrelated files");
+    Console.WriteLine("PASS optional media limit, oldest first, skip interrupted sessions and retain notes");
     Cue[] rows = [
         new("b", 5, 5, null, "重点"),
         new("c", 3601.456, 3601.9996, "system", "讨论 Swift", Translation: "Discuss Swift", SpeakerName: "Taylor")
