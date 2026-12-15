@@ -91,7 +91,7 @@ Windows x64 使用 WinUI 3、WASAPI 和同一个本地 Whisper 进程。已接�
 
 点击逐字稿或拖动进度条可定位回放，播放时高亮当前句。滚轮回看历史时暂停自动跟随，点击「跟随实时」或「跟随播放」即可恢复。选择历史会议后，点击「导出」可保存 Markdown、SRT、WebVTT、MP3 或 M4A。音频合并两条原始轨道，使用系统 Media Foundation 编码。Windows 日历仍在开发。
 
-录音期间按 Ctrl + Alt + Shift + V，通过 Windows 系统选择器指定显示器或窗口。系统音轨仍然覆盖所有应用。关闭录屏不影响录音。画面通过 Windows Graphics Capture 和 Media Foundation 写入约 30 秒的无声 H.264 分段。暂停后继续使用同一目标，窗口关闭或尺寸变化时会停止录屏，请重新选择。
+录音期间按 Ctrl + Alt + Shift + V，通过 Windows 系统选择器指定显示器或窗口。系统音轨仍然覆盖所有应用。关闭录屏不影响录音。画面通过 Windows Graphics Capture 和 Media Foundation 写入约 30 秒的无声 H.264 分段。暂停后继续使用同一目标，窗口关闭或尺寸变化时会停止录屏，请重新选择。回放和 MP4 导出按同一时间轴拼接视频，录屏空白时段显示黑帧。导出期间会在系统临时目录生成混音 WAV，完成后删除。
 
 「设置」可分别启用 Amazon Transcribe 识别、Bedrock 翻译和自动纪要。默认关闭。选择历史会议，点击「纪要」可查看已保存结果或单次发送给 Bedrock 生成纪要。区域、Profile 和模型的配置方式同上。
 

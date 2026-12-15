@@ -76,6 +76,7 @@ sealed partial class MainWindow : Window
         InstallPlayback();
         var context = new StackPanel { Spacing = 6 };
         context.Children.Add(preview);
+        context.Children.Add(picture);
         context.Children.Add(transport);
         FrameworkElement[] layout = [title, controls, status, context, transcript, note];
         for (int i = 0; i < layout.Length; i++)
@@ -119,7 +120,7 @@ sealed partial class MainWindow : Window
             quitting = true;
             if (!stopping) await Toggle();
         };
-        Closed += (_, _) => { closed = true; desktop.Dispose(); StopPlayback(); library.Dispose(); };
+        Closed += (_, _) => { closed = true; desktop.Dispose(); StopPlayback(); ClosePicture(); library.Dispose(); };
         Load();
         Refresh();
     }
@@ -161,6 +162,7 @@ sealed partial class MainWindow : Window
         if (active == null)
         {
             StopPlayback();
+            ClosePicture();
             recent.Clear();
             videoError = "";
             preview.Text = "";

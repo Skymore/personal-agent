@@ -34,12 +34,14 @@ sealed partial class MainWindow
             else if (output.PlaybackState == PlaybackState.Playing)
             {
                 output.Pause();
+                moviePlayer?.Pause();
                 playClock.Stop();
                 play.Content = "继续播放";
             }
             else
             {
                 output.Play();
+                moviePlayer?.Play();
                 playClock.Start();
                 play.Content = "暂停播放";
             }
@@ -56,7 +58,7 @@ sealed partial class MainWindow
         {
             seekDelay.Stop();
             if (output?.PlaybackState == PlaybackState.Playing) Play(seek.Value);
-            else StopPlayback();
+            else { StopPlayback(); SyncPicture(true); }
         };
         playClock.Tick += (_, _) =>
         {
@@ -65,6 +67,7 @@ sealed partial class MainWindow
             {
                 var bytesPerSecond = output.OutputWaveFormat.AverageBytesPerSecond;
                 DisplayPosition(playbackStart + output.GetPosition() / (double)bytesPerSecond);
+                SyncPicture(false);
             }
             catch (Exception ex) { StopPlayback(); status.Text = ex.Message; }
         };
@@ -86,6 +89,7 @@ sealed partial class MainWindow
     void ResetPlayback()
     {
         StopPlayback();
+        ClosePicture();
         follow.IsChecked = true;
         movingSlider = true;
         seek.Maximum = Math.Max(0.1, Selected?.Duration ?? 0);
@@ -109,6 +113,7 @@ sealed partial class MainWindow
     {
         playClock.Stop();
         seekDelay.Stop();
+        moviePlayer?.Pause();
         output?.Dispose();
         output = null;
         play.Content = "回放";
@@ -130,11 +135,13 @@ sealed partial class MainWindow
                 if (output != player) return;
                 StopPlayback();
                 DisplayPosition(0);
+                SyncPicture(true);
                 if (e.Exception != null) status.Text = e.Exception.Message;
             });
             playbackStart = time;
             DisplayPosition(time);
             player.Play();
+            OpenPicture(Selected.Id, mix.Frames / (double)AudioSession.Rate);
             playClock.Start();
             play.Content = "暂停播放";
         }

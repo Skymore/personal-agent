@@ -32,7 +32,7 @@
 
 ## Windows 合成视频
 
-在 Windows 上运行 `dotnet run --project windows/VideoChecks -c Release`。使用内存中的 30 帧合成 BGRA 画面，通过正式编码器生成静音 MP4，验证起点文件名、尺寸、时长和临时文件封装。测试不打开桌面捕获，不涵盖显卡驱动、窗口缩放、跨屏或真实共享可见性。
+在 Windows 上运行 `dotnet run --project windows/VideoChecks -c Release`。使用内存中的 30 帧合成 BGRA 画面，通过正式编码器生成静音 MP4，验证起点文件名、尺寸、时长和临时文件封装。将两段视频加入一条 9 秒合成双轨录音，在 2.5 秒、6 秒位置放置画面，检查五段时间轴和 MP4 的混合音轨及总时长。测试不打开桌面捕获，不涵盖显卡驱动、窗口缩放、跨屏或真实共享可见性。
 
 ## 双端格式往返测试
 

@@ -31,6 +31,11 @@ try
     session.Append("system", Enumerable.Repeat((short)4096, 9 * 16000).ToArray(), 0);
     session.Finish();
     File.Copy(result.Path, Path.Combine(root, "screen-6000.mp4"));
+    var (timeline, width, height) = await ScreenMovie.Timeline(root, TimeSpan.FromSeconds(9));
+    if (width != 320 || height != 180 || timeline.Clips.Count != 5 ||
+        Math.Abs(timeline.Clips[1].StartTimeInComposition.TotalSeconds - 2.5) > .01 ||
+        Math.Abs(timeline.Clips[3].StartTimeInComposition.TotalSeconds - 6) > .01)
+        throw new Exception("timeline placement");
     var destination = Path.Combine(root, "result.mp4");
     await ScreenMovie.Export(root, destination);
     var movie = await StorageFile.GetFileFromPathAsync(destination);
