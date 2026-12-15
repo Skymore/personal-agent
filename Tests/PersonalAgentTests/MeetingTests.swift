@@ -309,6 +309,7 @@ struct Checks {
         pauseAndResume()
         try convertCaptureBuffers()
         try packetTimingChecks()
+        try await audioInterruptionChecks()
         try idlePacketChecks()
         try speechBoundaryChecks()
         searchAndSubtitles()

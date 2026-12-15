@@ -283,14 +283,7 @@ final class Store: ObservableObject {
             }
         }
         let device = AudioCapture(folder: library.folder(id), streams: streams, emit: { queue?.submit($0) }) { [weak self] reason in
-            DispatchQueue.main.async {
-                guard let self, self.liveID == id else { return }
-                self.error = reason.localizedDescription
-                Task {
-                    while self.videoBusy { try? await Task.sleep(for: .milliseconds(50)) }
-                    if self.liveID == id && !self.busy { self.toggleRecording() }
-                }
-            }
+            Task { @MainActor in await self?.audioInterrupted(reason, in: id) }
         }
         do {
             try library.save(meeting)
@@ -326,6 +319,16 @@ final class Store: ObservableObject {
             try? library.catalog.remove(id)
             try? FileManager.default.removeItem(at: library.folder(id))
         }
+    }
+
+    func audioInterrupted(_ reason: Error, in id: UUID) async {
+        // A stream can stop before startCapture resumes on the main actor.
+        while startingID == id || (liveID == id && videoBusy) {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard liveID == id, !busy else { return }
+        error = "录音中断 · " + reason.localizedDescription
+        toggleRecording()
     }
 
     func receive(_ result: Result<Cue, Error>, final: Bool, id: UUID, source: Track?, streamStart: Double = 0) {

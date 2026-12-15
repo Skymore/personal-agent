@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 
 func packetTimingChecks() throws {
     let db = try sandbox()
@@ -115,4 +116,40 @@ func speechBoundaryChecks() throws {
     let saved = try system.flatMap { try $0.clip.read().samples }
     precondition(saved == sent)
     print("PASS quiet lead-in, 500 ms hesitation, 600 ms phrase boundary and exact PCM on independent tracks")
+}
+
+@MainActor
+func audioInterruptionChecks() async throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let store = Store(library: db)
+    let first = UUID()
+    store.startingID = first
+    store.busy = true
+    var stops = 0
+    let observation = store.$busy.dropFirst().sink { if $0 { stops += 1 } }
+
+    let interrupted = Task { await store.audioInterrupted(RecordingError.disconnected, in: first) }
+    try await Task.sleep(for: .milliseconds(60))
+    precondition(stops == 0)
+    store.liveID = first
+    store.startingID = nil
+    store.busy = false
+    await interrupted.value
+    precondition(stops == 1 && store.error.contains(RecordingError.disconnected.localizedDescription))
+    while store.busy { await Task.yield() }
+
+    store.error = ""
+    store.videoBusy = true
+    let delayed = Task { await store.audioInterrupted(RecordingError.format, in: first) }
+    try await Task.sleep(for: .milliseconds(60))
+    store.liveID = UUID()
+    store.videoBusy = false
+    await delayed.value
+    precondition(stops == 1 && store.error.isEmpty)
+    observation.cancel()
+    store.busy = true
+    await store.audioInterrupted(RecordingError.format, in: store.liveID!)
+    precondition(store.busy && store.error.isEmpty)
+    print("PASS Mac audio interruption during startup stops once and late failures cannot stop the next meeting")
 }

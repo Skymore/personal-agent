@@ -111,7 +111,10 @@ Windows 自动检查浮窗在显示器断开、字幕变高、窗口超出可用
 
 `dotnet run --project windows/Checks` 可单独测试 C# 音轨、暂停与静音前后六个 WAV 分段的异步定稿、补全缺失字幕及取消、按识别流批量改名、异步译文和修订后的全文检索、1 万条字幕中的重叠与静音区间定位、SQLite、Markdown 和双语字幕导出。在 Windows 上还会用 Media Foundation 将同一段合成录音编码成 MP3 和 M4A，重新读取并检查时长。Mac 本地构建和合成语音测试完成后，可以使用 `dotnet run --project windows/Checks -- .build/speech/agent-speech .build/ggml-tiny.bin .build/test-speech.wav` 验证 C# 与原生识别进程的通信。
 
-## 录屏中断
+## 采集中断
+
+Mac 向录音启动中的临时会话注入设备断开错误，检查启动完成后只发出一次停止请求。在录屏切换期间注入旧会议的迟到报错，确认不会结束新会议。正常停止中收到的重复回调不会覆盖已有状态。
+
 
 Mac 测试在不访问设备的情况下向录屏对象提交启动中断、旧录屏流延迟报错和当前录屏流报错。检查启动失败后清除录屏状态，同一场会议重开录屏后忽略旧流错误，新流出错时仍保留音频会话标识。
 
