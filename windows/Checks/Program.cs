@@ -214,12 +214,22 @@ try
         }
         Console.WriteLine($"1h mix {stopwatch.ElapsedMilliseconds} ms, {(GC.GetAllocatedBytesForCurrentThread() - allocated) / 1024 / 1024} MiB allocated");
         Check(cursor == 3600 * 16000, "full mixed timeline");
-        foreach (int block in new[] { 1, 300, 599 })
+        var clips = AudioPart.Scan(folder).ToArray();
+        int[] boundaries = [1, 300, 599];
+        stopwatch.Restart();
+        allocated = GC.GetAllocatedBytesForCurrentThread();
+        for (int attempt = 0; attempt < 30; attempt++)
         {
-            var window = new MeetingMix(folder, block * 6d - .01);
+            int block = boundaries[attempt % boundaries.Length];
+            var window = new MeetingMix(clips, block * 6d - .01);
             Check(window.Read(buffer, 0, 320) == 320 && buffer[159] == (-3999 - block) / 65536f &&
                 buffer[160] == (12000 + block) / 65536f, "seek across segment boundary");
         }
+        Console.WriteLine($"30 seeks {stopwatch.ElapsedMilliseconds} ms, {(GC.GetAllocatedBytesForCurrentThread() - allocated) / 1024 / 1024} MiB allocated");
+        var exact = new MeetingMix(clips, 1001d / 16000);
+        var section = new float[voice.Length];
+        Check(exact.Read(section, 0, section.Length) == section.Length &&
+            section[voice.Length - 1001] == 12001 / 65536f, "seek from sample 1001");
         Console.WriteLine("PASS 1h C# dual-track mix, 1200 segments, full PCM markers and random seeks");
         return;
     }

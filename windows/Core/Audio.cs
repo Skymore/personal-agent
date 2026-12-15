@@ -278,9 +278,13 @@ public sealed class MeetingMix : ISampleProvider
     public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(AudioSession.Rate, 1);
 
     public MeetingMix(string folder, double start = 0, double duration = 0, bool hasVideo = false, Action? skipped = null)
+        : this(AudioPart.Scan(folder), start, duration, hasVideo, skipped) { }
+
+    public MeetingMix(IEnumerable<AudioPart> clips, double start = 0, double duration = 0, bool hasVideo = false,
+        Action? skipped = null)
     {
         this.skipped = skipped;
-        parts = AudioPart.Scan(folder).Where(part =>
+        parts = clips.Where(part =>
         {
             if (part.End > part.Frame) return true;
             if (skipped == null) throw new InvalidDataException("音频分段为空，已停止导出。");
@@ -292,7 +296,7 @@ public sealed class MeetingMix : ISampleProvider
         long audioEnd = parts.Length == 0 ? 0 : parts.Max(c => c.End);
         Frames = parts.Length == 0 && !hasVideo ? 0 :
             Math.Max(audioEnd, (long)Math.Round(duration * AudioSession.Rate));
-        position = Math.Clamp((long)(start * AudioSession.Rate), 0, Frames);
+        position = Math.Clamp((long)Math.Round(start * AudioSession.Rate), 0, Frames);
     }
 
     public int Read(float[] buffer, int offset, int count)

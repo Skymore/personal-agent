@@ -32,6 +32,8 @@ sealed class ScreenClock(double start)
 static class ScreenEncoder
 {
     public const int Fps = 15;
+    // Rounding up the last fraction of a tick keeps frame 449 ending at exactly 30 seconds.
+    public static readonly TimeSpan FrameDuration = TimeSpan.FromTicks((TimeSpan.TicksPerSecond + Fps - 1) / Fps);
 
     public static (uint Width, uint Height) Dimensions(int width, int height)
     {

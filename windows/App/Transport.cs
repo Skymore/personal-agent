@@ -139,7 +139,7 @@ sealed partial class MainWindow
         {
             var player = new WasapiOut();
             output = player;
-            var mix = new MeetingMix(library.Folder(Selected.Id), time, media.Duration, media.Video,
+            var mix = new MeetingMix(media.Clips, time, media.Duration, media.Video,
                 () => DispatcherQueue.TryEnqueue(() =>
                 {
                     if (output == player) status.Text = "回放已跳过无法读取的音频分段，保留原时间位置。";

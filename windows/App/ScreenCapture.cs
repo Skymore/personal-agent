@@ -46,7 +46,7 @@ static class ScreenCapture
         public MediaStreamSample Sample(TimeSpan at)
         {
             var sample = MediaStreamSample.CreateFromDirect3D11Surface(frame.Surface, at);
-            sample.Duration = TimeSpan.FromSeconds(1d / ScreenEncoder.Fps);
+            sample.Duration = ScreenEncoder.FrameDuration;
             Retain();
             sample.Processed += (_, _) => Release();
             return sample;

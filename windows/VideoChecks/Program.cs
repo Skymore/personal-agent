@@ -46,7 +46,7 @@ try
             using var data = new DataWriter();
             data.WriteBytes(pixels);
             var sample = MediaStreamSample.CreateFromBuffer(data.DetachBuffer(), at);
-            sample.Duration = TimeSpan.FromSeconds(1d / ScreenEncoder.Fps);
+            sample.Duration = ScreenEncoder.FrameDuration;
             return Task.FromResult<MediaStreamSample?>(sample);
         }
         await ScreenEncoder.Write(continuous, 96, 64, origin, TimedFrame);
@@ -56,7 +56,7 @@ try
     var (joined, _, _) = await ScreenMovie.Timeline(continuous, TimeSpan.FromSeconds(60));
     if (joined.Clips.Count != 2 || Math.Abs(joined.Duration.TotalSeconds - 60) > .001 ||
         Math.Abs(joined.Clips[1].StartTimeInComposition.TotalSeconds - 30) > .001)
-        throw new Exception($"rollover gap: {joined.Clips.Count} clips, {joined.Duration}");
+        throw new Exception("rollover durations: " + string.Join(", ", joined.Clips.Select(c => c.TrimmedDuration.Ticks)));
     Console.WriteLine("PASS contiguous 30s H.264 rollover with late frames and delayed encoder startup");
 
     int frame = 0;

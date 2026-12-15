@@ -35,13 +35,14 @@ sealed record ScreenPart(string File, TimeSpan Start)
     }
 }
 
-readonly record struct MeetingMedia(int AudioTracks, bool Video, double Duration)
+readonly record struct MeetingMedia(AudioPart[] Clips, bool Video, double Duration)
 {
+    public int AudioTracks { get; } = Clips.Where(p => p.End > p.Frame).Select(p => p.Track).Distinct().Count();
     public bool Audio => AudioTracks != 0;
 
     public static async Task<MeetingMedia> Inspect(string folder, Meeting meeting)
     {
-        int audio = AudioPart.Scan(folder).Where(p => p.End > p.Frame).Select(p => p.Track).Distinct().Take(2).Count();
+        var audio = AudioPart.Scan(folder).ToArray();
         var videos = ScreenPart.Scan(folder);
         if (meeting.Finished) return new(audio, videos.Any(), meeting.Duration);
         foreach (var part in videos.OrderByDescending(p => p.Start))
@@ -64,7 +65,8 @@ static class ScreenMovie
         void FillTo(TimeSpan start)
         {
             var gap = start - composition.Duration;
-            if (gap > TimeSpan.Zero)
+            // Segment filenames have millisecond precision. Do not insert black flashes for sub-ms rounding.
+            if (gap >= TimeSpan.FromMilliseconds(1))
                 composition.Clips.Add(MediaClip.CreateFromColor(Color.FromArgb(255, 0, 0, 0), gap));
         }
         uint width = 0, height = 0;
