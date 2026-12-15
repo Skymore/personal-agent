@@ -80,7 +80,9 @@ struct Meeting: Identifiable, Codable {
     }
 
     func markdown() -> String {
-        let lines = cues.map { "- [\(clock($0.time))] **\($0.label)** \($0.text)" }
+        let lines = cues.map { cue in
+            "- [\(clock(cue.time))] **\(cue.label)** \(cue.text)" + (cue.translation.map { "  \n  " + $0 } ?? "")
+        }
         return (["# " + title, summary] + lines).joined(separator: "\n\n")
     }
 
@@ -88,7 +90,10 @@ struct Meeting: Identifiable, Codable {
         let blocks = cues.filter { $0.track != nil }.enumerated().map { index, cue in
             let start = timestamp(cue.time, vtt: vtt)
             let end = timestamp(cue.end, vtt: vtt)
-            return "\(index + 1)\n\(start) --> \(end)\n\(cue.label) · \(cue.text)"
+            let lines = [cue.text, cue.translation].compactMap { $0 }.map { text in
+                text.split(whereSeparator: \.isNewline).joined(separator: " ")
+            }
+            return "\(index + 1)\n\(start) --> \(end)\n\(cue.label) · " + lines.joined(separator: "\n")
         }
         return (vtt ? "WEBVTT\n\n" : "") + blocks.joined(separator: "\n\n") + "\n"
     }

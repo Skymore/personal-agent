@@ -35,6 +35,7 @@ final class Store: ObservableObject {
     @Published var videoSource: SourceChoice?
     @Published var videoBusy = false
     @Published var hasVideo = false
+    @Published var exporting: UUID?
     private var video: ScreenRecorder?
     private var recorder: AudioCapture?
     private var captions: CaptionQueue?
@@ -363,16 +364,18 @@ final class Store: ObservableObject {
     }
 
     func export(_ ext: String) {
-        guard let meeting = current else { return }
+        guard let meeting = current, exporting == nil else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [UTType(filenameExtension: ext) ?? .data]
         panel.nameFieldStringValue = meeting.title.replacingOccurrences(of: "/", with: "-") + "." + ext
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        exporting = meeting.id
         Task {
+            defer { exporting = nil }
             do {
                 if ext == "mp4" {
                     try await Playback.export(library.clips(meeting.id), to: url, videos: library.videos(meeting.id))
-                } else if ext == "m4a" {
+                } else if ext == "m4a" || ext == "mp3" {
                     try await Playback.export(library.clips(meeting.id), to: url)
                 } else {
                     let content = ext == "md" ? meeting.markdown() : meeting.subtitles(vtt: ext == "vtt")

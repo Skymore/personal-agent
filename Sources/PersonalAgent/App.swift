@@ -199,8 +199,8 @@ struct LibraryView: View {
                                 if meeting.id != store.liveID {
                                     Button("用 Bedrock 生成纪要并发送逐字稿与笔记") { store.summarize(meeting.id) }
                                         .disabled(meeting.cues.isEmpty || store.summarizing.contains(meeting.id))
-                                    ForEach(["md", "srt", "vtt", "m4a", "mp4"], id: \.self) { ext in
-                                        Button("导出 " + ext.uppercased()) { store.export(ext) }
+                                    ForEach(["md", "srt", "vtt", "m4a", "mp3", "mp4"], id: \.self) { ext in
+                                        Button("导出 " + ext.uppercased()) { store.export(ext) }.disabled(store.exporting != nil)
                                     }
                                 }
                             } label: { Image(systemName: "ellipsis.circle") }.fixedSize()
@@ -261,6 +261,9 @@ struct LibraryView: View {
             if !results.contains(where: { $0.id == store.selected }) { store.selected = results.first?.id }
         }
         .toolbar {
+            if store.exporting != nil {
+                ToolbarItem { ProgressView("导出中").controlSize(.small) }
+            }
             ToolbarItem {
                 Button { store.toggleRecording() } label: {
                     Label(store.liveID == nil ? "开始录音" : "结束录音",

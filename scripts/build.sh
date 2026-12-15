@@ -2,6 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .build
+lame="$(brew --prefix lame)"
+test -x "$lame/bin/lame" || { echo "Install LAME with brew install lame" >&2; exit 1; }
 if [[ ! -d .build/whisper.cpp ]]; then
   git clone --depth 1 --branch v1.8.2 https://github.com/ggml-org/whisper.cpp .build/whisper.cpp
 fi
@@ -17,10 +19,14 @@ swift build -c release
 app=".build/Personal Agent.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 rm -f "$app/Contents/MacOS/whisper-cli"
+cp "$lame/bin/lame" "$app/Contents/MacOS/"
+cp "$lame/COPYING" "$app/Contents/Resources/LAME-COPYING"
+cp "$lame/LICENSE" "$app/Contents/Resources/LAME-LICENSE"
 cp .build/agent-cloud .build/release/PersonalAgent .build/speech/agent-speech "$app/Contents/MacOS/"
 cp .build/ggml-tiny.bin "$app/Contents/Resources/"
 cp .build/whisper.cpp/LICENSE "$app/Contents/Resources/whisper.cpp-LICENSE"
 cp scripts/Info.plist "$app/Contents/"
+codesign --force -s - "$app/Contents/MacOS/lame"
 codesign --force -s - "$app/Contents/MacOS/agent-cloud"
 codesign --force -s - "$app/Contents/MacOS/agent-speech"
 codesign --force -s - "$app"

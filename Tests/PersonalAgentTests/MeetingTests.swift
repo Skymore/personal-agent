@@ -30,6 +30,9 @@ func searchAndSubtitles() {
     precondition(m.subtitles(vtt: false) == "1\n01:00:01,456 --> 01:00:02,000\n系统 · 讨论 Swift\n")
     precondition(m.subtitles(vtt: true).hasPrefix("WEBVTT\n\n1\n01:00:01.456"))
     precondition(m.markdown().contains("笔记"))
+    m.cues[1].translation = "Discuss Swift"
+    precondition(m.markdown().contains("Discuss Swift"))
+    precondition(m.subtitles(vtt: true).contains("讨论 Swift\nDiscuss Swift"))
 }
 
 func interruptionAndMix() async throws {
@@ -62,6 +65,21 @@ func interruptionAndMix() async throws {
     try await Playback.export(clips, to: output)
     let length = try await AVURLAsset(url: output).load(.duration)
     precondition(abs(length.seconds - 8) < 0.1)
+    let mp3 = db.root.appending(path: "result.mp3")
+    try Data("previous".utf8).write(to: mp3)
+    let encoder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["LAME"]!)
+    try await Playback.export(clips, to: mp3, encoder: encoder)
+    let mp3Duration = try await AVURLAsset(url: mp3).load(.duration)
+    precondition(abs(mp3Duration.seconds - 8) < 0.2, "mp3 duration \(mp3Duration.seconds)")
+    let original = try Data(contentsOf: mp3)
+    do {
+        try await Playback.export(clips, to: mp3, encoder: db.root.appending(path: "missing-encoder"))
+        preconditionFailure("unexpected MP3 encoder")
+    } catch {
+        let existing = try Data(contentsOf: mp3)
+        precondition(existing == original)
+    }
+    print("PASS mixed MP3 and existing export preserved on failure")
     try await movieCheck(db, m.id, clips)
 }
 

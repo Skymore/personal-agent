@@ -6,7 +6,7 @@ Swift 6 工具链，macOS 15 及以上。请在获得与会者同意后录制。
 
 ## Mac 本地构建
 
-安装 Command Line Tools、CMake 和 Go 1.24+，在项目根目录执行以下命令。
+安装 Command Line Tools、CMake、Go 1.24+ 和 [LAME](https://lame.sourceforge.io/)（`brew install lame`），在项目根目录执行以下命令。
 
 ```sh
 ./scripts/build.sh
@@ -14,7 +14,7 @@ Swift 6 工具链，macOS 15 及以上。请在获得与会者同意后录制。
 open ".build/Personal Agent.app"
 ```
 
-构建会下载并编译 [whisper.cpp](https://github.com/ggml-org/whisper.cpp) 和多语言 Tiny 模型。本机临时签名，仅供开发测试。第一次开始录音需要允许麦克风和屏幕与系统音频录制权限。请使用打包后的 App 启动。
+MP3 编码使用独立的 LAME 程序，本地构建会将程序和许可证复制到 App。Markdown 和字幕导出包含已生成的翻译。构建会下载并编译 [whisper.cpp](https://github.com/ggml-org/whisper.cpp) 和多语言 Tiny 模型。本机临时签名，仅供开发测试。第一次开始录音需要允许麦克风和屏幕与系统音频录制权限。请使用打包后的 App 启动。
 
 ## 操作
 
@@ -31,7 +31,7 @@ open ".build/Personal Agent.app"
 | V | 录音期间选择显示器或窗口，或结束当前录屏 |
 | H | 隐藏或恢复窗口 |
 
-在记录库里点击逐字稿可跳转回放。点击标题旁的铅笔修改标题和项目，通过更多菜单导出 Markdown、SRT、WebVTT、混合 M4A 或 MP4。原始音频按麦克风和系统声音分别存放在 `~/Library/Application Support/PersonalAgent/Meetings`。每轨约 6 秒写入一个 WAV 文件，异常退出时未写入的尾段可能丢失。双轨约占 230 MB/小时。当前版本不会自动清理媒体。
+在记录库里点击逐字稿可跳转回放。点击标题旁的铅笔修改标题和项目，通过更多菜单导出 Markdown、SRT、WebVTT、混合 MP3、M4A 或 MP4。原始音频按麦克风和系统声音分别存放在 `~/Library/Application Support/PersonalAgent/Meetings`。每轨约 6 秒写入一个 WAV 文件，异常退出时未写入的尾段可能丢失。双轨约占 230 MB/小时。当前版本不会自动清理媒体。
 
 ## 录屏
 
