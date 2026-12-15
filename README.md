@@ -77,13 +77,15 @@ MP3 编码使用独立的 LAME 程序，本地构建会将程序和许可证复�
 
 ## Windows 开发版
 
-Windows x64 使用 WinUI 3、WASAPI 和同一个本地 Whisper 进程。已接入双轨音频、暂停和静音、重点和笔记、逐字稿、本地检索及混合回放。Windows 与 Mac 共用 SQLite 表结构和媒体命名规则。在「设置」里可以调节浮窗字号和不透明度、切换鼠标穿透及隐藏任务栏入口。Windows 使用 Ctrl + Alt + Shift 加 R、P、M、B、N、L、H，对应上方快捷键表。恢复键 H 被占用时不会隐藏任务栏入口。共享时请在接收端验证浮窗与主窗口是否可见。Windows 录屏、AWS 和日历仍在开发。
+Windows x64 使用 WinUI 3、WASAPI 和同一个本地 Whisper 进程。已接入双轨音频、暂停和静音、重点和笔记、逐字稿、本地检索及混合回放。Windows 与 Mac 共用 SQLite 表结构和媒体命名规则。在「设置」里可以调节浮窗字号和不透明度、切换鼠标穿透及隐藏任务栏入口。Windows 使用 Ctrl + Alt + Shift 加 R、P、M、B、N、L、H，对应上方快捷键表。恢复键 H 被占用时不会隐藏任务栏入口。共享时请在接收端验证浮窗与主窗口是否可见。Windows 录屏和日历仍在开发。
 
-在装有 .NET 8 SDK、Visual Studio 2022 C++ 桌面工具、Windows SDK、CMake、Git 和 PowerShell 7.3+ 的 Windows 主机运行以下命令。
+「设置」可分别启用 Amazon Transcribe 识别、Bedrock 翻译和自动纪要。默认关闭。选择历史会议，点击「纪要」可查看已保存结果或单次发送给 Bedrock 生成纪要。区域、Profile 和模型的配置方式同上。
+
+在装有 .NET 8 SDK、Visual Studio 2022 C++ 桌面工具、Windows SDK、CMake、Go 1.24+、Git 和 PowerShell 7.3+ 的 Windows 主机运行以下命令。
 
 ```powershell
 ./scripts/build-windows.ps1
 ./.build/win-x64/PersonalAgent.exe
 ```
 
-可在其他平台运行 `dotnet run --project windows/Checks` 检查音轨时间轴、静音、恢复、重采样及检索。该测试不访问录音设备。
+可在其他平台运行 `dotnet run --project windows/Checks` 检查音轨时间轴、静音、恢复、重采样、检索及云端进程协议。该测试使用合成音频及模拟响应，不访问录音设备或 AWS。

@@ -5,6 +5,29 @@ static void Check(bool pass, string name)
     if (!pass) throw new InvalidOperationException(name);
 }
 
+// Run this executable as a synthetic agent-cloud to exercise the actual pipes and arguments.
+if (args.Length > 0 && args[0] == "-region")
+{
+    Console.InputEncoding = Console.OutputEncoding = new System.Text.UTF8Encoding(false);
+    Check(args[1] == "us-west-2" && args[2] == "-profile" && args[3] == "test profile", "cloud options");
+    if (args.Last() == "transcribe")
+    {
+        using var pcm = new MemoryStream();
+        await Console.OpenStandardInput().CopyToAsync(pcm);
+        Check(pcm.Length == 3200 && pcm.ToArray()[1] == 16 && args.Contains("-speakers"), "raw PCM");
+        Console.WriteLine("""{"start":0,"end":0.1,"text":"draft","speaker":"0","final":false}""");
+        Console.WriteLine("""{"start":0,"end":0.1,"text":"远端","speaker":"0","final":true}""");
+    }
+    else
+    {
+        Check(args.Last() == "converse" && args.Contains("test-model"), "model arguments");
+        var prompt = await Console.In.ReadToEndAsync();
+        Check(prompt.Contains("远端"), "transcript");
+        Console.WriteLine(prompt.Contains("标题") ? "会议标题\n测试项目\n纪要" : "译文");
+    }
+    return;
+}
+
 if (args.Length == 2 && args[0] == "--exchange")
 {
     using var exchange = new Library(args[1]);
@@ -104,3 +127,26 @@ if (args.Length == 3)
         "Whisper " + error);
     Console.WriteLine("PASS C# client and native speech worker");
 }
+
+var cloud = new Cloud(Environment.ProcessPath!, new CloudSettings { Profile = "test profile", Model = "test-model" });
+var events = new System.Collections.Concurrent.ConcurrentQueue<(Cue Cue, bool Final)>();
+var failures = new System.Collections.Concurrent.ConcurrentQueue<string>();
+var stream = new StreamingTrack(cloud, "system", (cue, final) => events.Enqueue((cue, final)), failures.Enqueue);
+foreach (long frame in new[] { 16000, 64000 })
+{
+    stream.Append(Enumerable.Repeat((short)4096, 1600).ToArray(), frame);
+    stream.Close();
+}
+await stream.Finish();
+Check(failures.IsEmpty && events.Count == 4, "stream " + string.Join(", ", failures));
+var finals = events.Where(e => e.Final).Select(e => e.Cue).OrderBy(c => c.Time).ToList();
+Check(finals.Count == 2 && finals[0].Time == 1 && finals[1].Time == 4 && finals[0].Id != finals[1].Id, "stream offset");
+foreach (var cue in finals)
+{
+    Check(cue.Track == "system" && cue.Text == "远端" && cue.Speaker == "0", "speaker");
+    Check(events.Single(e => !e.Final && e.Cue.Id == cue.Id).Cue.Text == "draft", "partial");
+}
+Check(await cloud.Translate(finals[0].Text) == "译文", "translation");
+var summary = await cloud.Summarize(Meeting.New(DateTimeOffset.Now), finals);
+Check(summary.Title == "会议标题" && summary.Project == "测试项目" && summary.Summary == "纪要", "summary");
+Console.WriteLine("PASS offline Transcribe PCM, captions, pause, Bedrock translation and minutes");

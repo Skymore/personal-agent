@@ -1,6 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
+using PersonalAgent.Core;
 
 namespace PersonalAgent;
 
@@ -85,9 +85,23 @@ sealed partial class MainWindow
                     (desktop.ExclusionRequested ? "已请求系统排除捕获，请在共享接收端验证。" : "系统未能排除捕获，共享前请隐藏窗口。"),
                 TextWrapping = TextWrapping.Wrap
             });
+            var config = preferences.Cloud;
+            var region = new TextBox { Header = "AWS 区域", Text = config.Region };
+            var profile = new TextBox { Header = "本机 AWS Profile（留空使用默认值）", Text = config.Profile };
+            var language = new ComboBox { Header = "识别语言", ItemsSource = new[] { "auto", "zh-CN", "en-US" }, SelectedItem = config.Language };
+            var transcribe = new CheckBox { Content = "Amazon Transcribe 实时识别", IsChecked = config.Transcribe };
+            var model = new TextBox { Header = "Bedrock 模型 ID", Text = config.Model };
+            var target = new TextBox { Header = "翻译目标语言", Text = config.Target };
+            var translate = new CheckBox { Content = "翻译定稿字幕", IsChecked = config.Translate };
+            var summarize = new CheckBox { Content = "结束后自动整理会议纪要", IsChecked = config.Summarize };
+            panel.Children.Add(new TextBlock { Text = "语音与 AWS · 下次录音生效", FontSize = 18 });
+            foreach (var control in new Control[] { language, transcribe, region, profile, model, target, translate, summarize })
+                panel.Children.Add(control);
+            panel.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
+                Text = "默认在本机运行 Whisper。开启云识别将分两条流发送麦克风和系统声音。翻译发送定稿文字，纪要发送逐字稿和笔记。使用本机 AWS 配置，按用量计费。" });
             var dialog = new ContentDialog
             {
-                Title = "窗口与快捷键", XamlRoot = Content.XamlRoot, Content = panel,
+                Title = "设置", XamlRoot = Content.XamlRoot, Content = new ScrollViewer { Content = panel, MaxHeight = 480 },
                 PrimaryButtonText = "保存", CloseButtonText = "取消"
             };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
@@ -96,6 +110,13 @@ sealed partial class MainWindow
             preferences.HideTaskbar = hide.IsChecked == true;
             preferences.Opacity = (int)opacity.Value;
             preferences.Size = (int)size.Value;
+            preferences.Cloud = new CloudSettings
+            {
+                Region = region.Text.Trim(), Profile = profile.Text.Trim(), Model = model.Text.Trim(),
+                Language = (string)language.SelectedItem, Target = target.Text.Trim(),
+                Transcribe = transcribe.IsChecked == true, Translate = translate.IsChecked == true,
+                Summarize = summarize.IsChecked == true
+            };
             preferences.Save();
             ApplyDesktop();
         }

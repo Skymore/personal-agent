@@ -12,11 +12,11 @@ public sealed class LocalSpeech
         Channel.CreateUnbounded<(SpeechChunk, long)>(new UnboundedChannelOptions { SingleReader = true });
     readonly Task worker;
 
-    public LocalSpeech(string executable, string model, Action<Cue, bool> deliver, Action<string> error)
+    public LocalSpeech(string executable, string model, Action<Cue, bool> deliver, Action<string> error, string language = "auto")
     {
         worker = Task.Run(async () =>
         {
-            try { await ProcessAudio(executable, model, deliver); }
+            try { await ProcessAudio(executable, model, deliver, language); }
             catch (Exception ex) { error(ex.Message); }
             finally { channel.Writer.TryComplete(); }
         });
@@ -30,7 +30,7 @@ public sealed class LocalSpeech
         return worker;
     }
 
-    async Task ProcessAudio(string executable, string model, Action<Cue, bool> deliver)
+    async Task ProcessAudio(string executable, string model, Action<Cue, bool> deliver, string language)
     {
         using var process = new Process
         {
@@ -38,7 +38,7 @@ public sealed class LocalSpeech
             {
                 UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardInput = true, RedirectStandardOutput = true,
-                ArgumentList = { model, "auto" }
+                ArgumentList = { model, language }
             }
         };
         process.Start();

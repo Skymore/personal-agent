@@ -1,0 +1,121 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using PersonalAgent.Core;
+
+namespace PersonalAgent;
+
+sealed partial class MainWindow
+{
+    StreamingTrack? micStream, systemStream;
+    Cloud? cloud;
+    bool closed;
+    readonly Button minutes = new() { Content = "纪要" };
+
+    void PrepareSpeech(Meeting meeting)
+    {
+        var dir = AppContext.BaseDirectory;
+        var service = cloud = new Cloud(Path.Combine(dir, "agent-cloud.exe"), preferences.Cloud);
+        void Error(string text) => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (closed || active?.Id != meeting.Id) return;
+            preview.Text = "字幕不可用 · " + text;
+            UpdateOverlay();
+        });
+        void Deliver(Cue cue, bool final) => DispatcherQueue.TryEnqueue(async () =>
+        {
+            if (closed || cue.Track == null) return;
+            try
+            {
+                if (final && cue.Text.Length > 0) SaveCue(meeting, cue);
+                if (active?.Id == meeting.Id)
+                {
+                    if (cue.Text.Length > 0) recent[cue.Track] = cue;
+                    else recent.Remove(cue.Track);
+                    ShowRecent();
+                }
+                if (!final || !service.Settings.Translate || cue.Text.Length == 0) return;
+                var translated = cue with { Translation = await service.Translate(cue.Text) };
+                if (closed) return;
+                SaveCue(meeting, translated);
+                if (active?.Id == meeting.Id && recent.GetValueOrDefault(cue.Track)?.Id == cue.Id)
+                {
+                    recent[cue.Track] = translated;
+                    ShowRecent();
+                }
+            }
+            catch (Exception ex) { Error(ex.Message); }
+        });
+
+        if (service.Settings.Transcribe)
+        {
+            micStream = new StreamingTrack(service, "mic", Deliver, Error);
+            systemStream = new StreamingTrack(service, "system", Deliver, Error);
+        }
+        else
+        {
+            speech = new LocalSpeech(Path.Combine(dir, "agent-speech.exe"), Path.Combine(dir, "ggml-tiny.bin"),
+                Deliver, Error, service.Settings.Language switch { "en-US" => "en", "zh-CN" => "zh", _ => "auto" });
+        }
+    }
+
+    void ShowRecent()
+    {
+        preview.Text = string.Join("\n", recent.Values.OrderBy(x => x.Time).Select(c =>
+            $"{c.Label}　{c.Text}" + (c.Translation == null ? "" : "\n" + c.Translation)));
+        UpdateOverlay();
+    }
+
+    async Task FinishSpeech()
+    {
+        await Task.WhenAll(speech?.Finish() ?? Task.CompletedTask, micStream?.Finish() ?? Task.CompletedTask,
+            systemStream?.Finish() ?? Task.CompletedTask);
+        speech = null;
+        micStream = systemStream = null;
+        var drained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        DispatcherQueue.TryEnqueue(() => drained.SetResult());
+        await drained.Task;
+    }
+
+    async Task Summarize(Meeting record, Cloud service)
+    {
+        try
+        {
+            var cues = library.Transcript(record.Id);
+            if (cues.Count == 0) return;
+            status.Text = "Bedrock 正在整理会议…";
+            var result = await service.Summarize(record, cues);
+            if (closed) return;
+            library.Save(result);
+            if (active == null)
+            {
+                Load();
+                status.Text = "会议纪要已保存";
+            }
+        }
+        catch (Exception ex) { if (!closed) status.Text = ex.Message; }
+    }
+
+    async Task ShowMinutes()
+    {
+        if (dialogOpen || Selected is not { } meeting) return;
+        dialogOpen = true;
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Content.XamlRoot, Title = "会议纪要", CloseButtonText = "关闭",
+                Content = new ScrollViewer
+                {
+                    MaxHeight = 420,
+                    Content = new TextBlock { IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap,
+                        Text = (meeting.Summary.Length == 0 ? "尚未生成纪要。" : meeting.Summary) +
+                            "\n\n点击生成将向 Bedrock 发送逐字稿和笔记，并更新标题、项目和纪要。按 AWS 用量计费。" }
+                },
+                PrimaryButtonText = "发送并生成", IsPrimaryButtonEnabled = rows.Count > 0
+            };
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+                await Summarize(meeting, new Cloud(Path.Combine(AppContext.BaseDirectory, "agent-cloud.exe"), preferences.Cloud));
+        }
+        finally { dialogOpen = false; }
+    }
+}

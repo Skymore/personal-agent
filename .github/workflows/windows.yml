@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - 'windows/**'
+      - 'cloud/**'
       - 'shared/**'
       - 'speech/**'
       - 'scripts/build-windows.ps1'
@@ -19,10 +20,14 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-      - name: Check dual-track audio and SQLite
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cloud/go.mod
+          cache-dependency-path: cloud/go.sum
+      - name: Check dual-track audio, SQLite and offline cloud protocol
         run: dotnet run --project windows/Checks -c Release
       - name: Compile native WinUI app
         run: dotnet publish windows/App -c Release -p:Platform=x64 -r win-x64 --self-contained -o .build/win-x64
-      - name: Build local speech worker
+      - name: Build local speech and AWS workers
         shell: pwsh
-        run: ./scripts/build-windows.ps1 -SpeechOnly
+        run: ./scripts/build-windows.ps1 -WorkersOnly

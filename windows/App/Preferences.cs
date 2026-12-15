@@ -7,6 +7,7 @@ sealed class Preferences
     static readonly string FilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "PersonalAgent", "settings.json");
 
+    public PersonalAgent.Core.CloudSettings Cloud { get; set; } = new();
     public bool Captions { get; set; } = true;
     public bool ClickThrough { get; set; }
     public bool HideTaskbar { get; set; }

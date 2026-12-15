@@ -72,7 +72,8 @@ sealed partial class MainWindow : Window
         var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var settings = new Button { Content = "设置" };
         settings.Click += async (_, _) => await Settings();
-        foreach (var button in new[] { record, pause, mute, mark, play, settings }) controls.Children.Add(button);
+        minutes.Click += async (_, _) => await ShowMinutes();
+        foreach (var button in new[] { record, pause, mute, mark, play, minutes, settings }) controls.Children.Add(button);
         FrameworkElement[] layout = [title, controls, status, preview, transcript, note];
         for (int i = 0; i < layout.Length; i++)
         {
@@ -115,7 +116,7 @@ sealed partial class MainWindow : Window
             quitting = true;
             if (!stopping) await Toggle();
         };
-        Closed += (_, _) => { desktop.Dispose(); StopPlayback(); library.Dispose(); };
+        Closed += (_, _) => { closed = true; desktop.Dispose(); StopPlayback(); library.Dispose(); };
         Load();
         Refresh();
     }
@@ -137,7 +138,7 @@ sealed partial class MainWindow : Window
         pause.IsEnabled = mute.IsEnabled = mark.IsEnabled = note.IsEnabled = running && !stopping;
         pause.Content = capture?.Paused == true ? "继续" : "暂停";
         mute.Content = capture?.Muted == true ? "开启麦克风" : "关闭麦克风";
-        play.IsEnabled = Selected != null && Selected.Id != active?.Id;
+        minutes.IsEnabled = play.IsEnabled = Selected != null && Selected.Id != active?.Id;
         if (capture != null)
             status.Text = (capture.Paused ? "已暂停 · " : "正在录音 · ") + TimeSpan.FromSeconds(capture.Seconds).ToString(@"hh\:mm\:ss");
     }
@@ -155,23 +156,13 @@ sealed partial class MainWindow : Window
             try
             {
                 library.Save(meeting);
-                var dir = AppContext.BaseDirectory;
-                speech = new LocalSpeech(Path.Combine(dir, "agent-speech.exe"), Path.Combine(dir, "ggml-tiny.bin"),
-                    (cue, final) => DispatcherQueue.TryEnqueue(() =>
-                    {
-                        if (final && cue.Text.Length > 0) SaveCue(meeting, cue);
-                        if (active?.Id != meeting.Id || cue.Track == null) return;
-                        if (cue.Text.Length > 0) recent[cue.Track] = cue;
-                        else recent.Remove(cue.Track);
-                        preview.Text = string.Join("\n", recent.Values.OrderBy(x => x.Time).Select(x => $"{x.Label}　{x.Text}"));
-                        UpdateOverlay();
-                    }), error => DispatcherQueue.TryEnqueue(() => preview.Text = "字幕不可用 · " + error));
-                capture = new Capture(library.Folder(meeting.Id), speech.Submit,
+                PrepareSpeech(meeting);
+                capture = new Capture(library.Folder(meeting.Id), chunk => speech?.Submit(chunk),
                     error => DispatcherQueue.TryEnqueue(async () =>
                     {
                         if (active?.Id == meeting.Id && !stopping) await Toggle();
                         status.Text = error;
-                    }));
+                    }), micStream, systemStream);
                 capture.Start();
                 search.Text = "";
                 Load(meeting.Id);
@@ -182,7 +173,7 @@ sealed partial class MainWindow : Window
             {
                 capture?.Dispose();
                 capture = null;
-                if (speech != null) await speech.Finish();
+                await FinishSpeech();
                 if (Directory.Exists(library.Folder(meeting.Id)) && !AudioPart.Scan(library.Folder(meeting.Id)).Any()) library.RemoveEmpty(meeting.Id);
                 active = null;
                 status.Text = ex.Message;
@@ -196,12 +187,14 @@ sealed partial class MainWindow : Window
         status.Text = "保存中…";
         try
         {
-            capture?.Dispose();
-            if (speech != null) await speech.Finish();
-            library.Save(active with { Finished = true, Duration = capture?.Seconds ?? 0 });
+            try { capture?.Dispose(); }
+            finally { await FinishSpeech(); }
+            active = active with { Finished = true, Duration = capture?.Seconds ?? 0 };
+            library.Save(active);
             status.Text = "已保存";
         }
         catch (Exception ex) { status.Text = ex.Message; }
+        var finished = active;
         var id = active.Id;
         capture = null;
         speech = null;
@@ -211,6 +204,7 @@ sealed partial class MainWindow : Window
         Load(id);
         Refresh();
         if (quitting) Close();
+        else if (finished.Finished && cloud?.Settings.Summarize == true) _ = Summarize(finished, cloud);
     }
 
     void AddNote(string text)

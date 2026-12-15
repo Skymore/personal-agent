@@ -10,6 +10,8 @@ sealed class Capture : IDisposable
     readonly WasapiCapture mic = new();
     readonly WasapiLoopbackCapture system = new();
     readonly AudioSession session;
+    readonly StreamingTrack? microphoneStream;
+    readonly StreamingTrack? systemStream;
     readonly Stopwatch clock = new();
     readonly object gate = new();
     bool closed;
@@ -18,8 +20,11 @@ sealed class Capture : IDisposable
     public bool Muted => session.Muted;
     public bool Paused => session.Paused;
 
-    public Capture(string directory, Action<SpeechChunk> caption, Action<string> failure)
+    public Capture(string directory, Action<SpeechChunk> caption, Action<string> failure,
+        StreamingTrack? microphoneStream, StreamingTrack? systemStream)
     {
+        this.microphoneStream = microphoneStream;
+        this.systemStream = systemStream;
         session = new AudioSession(directory, caption);
         Connect(mic, "mic", failure);
         Connect(system, "system", failure);
@@ -37,7 +42,10 @@ sealed class Capture : IDisposable
                 {
                     if (closed || session.Paused || (track == "mic" && session.Muted)) return;
                     var samples = converter.Convert(data.Buffer, data.BytesRecorded);
-                    session.Append(track, samples, end - samples.Length);
+                    long start = end - samples.Length;
+                    session.Append(track, samples, start);
+                    var stream = track == "mic" ? microphoneStream : systemStream;
+                    stream?.Append(samples, Math.Max(0, session.Position(start)));
                 }
             }
             catch (Exception ex) { failure(ex.Message); }
@@ -55,8 +63,24 @@ sealed class Capture : IDisposable
         mic.StartRecording();
     }
 
-    public void Pause() { lock (gate) session.TogglePause(Frame); }
-    public void ToggleMic() { lock (gate) session.ToggleMic(); }
+    public void Pause()
+    {
+        lock (gate)
+        {
+            session.TogglePause(Frame);
+            microphoneStream?.Close();
+            systemStream?.Close();
+        }
+    }
+
+    public void ToggleMic()
+    {
+        lock (gate)
+        {
+            session.ToggleMic();
+            microphoneStream?.Close();
+        }
+    }
 
     public void Dispose()
     {
