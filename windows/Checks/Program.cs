@@ -16,7 +16,9 @@ if (args.Length > 0 && args[0] == "-region")
         await Console.OpenStandardInput().CopyToAsync(pcm);
         Check(pcm.Length == 3200 && pcm.ToArray()[1] == 16 && args.Contains("-speakers"), "raw PCM");
         Console.WriteLine("""{"start":0,"end":0.1,"text":"draft","speaker":"0","final":false}""");
-        Console.WriteLine("""{"start":0,"end":0.1,"text":"远端","speaker":"0","final":true}""");
+        Console.WriteLine("""{"start":0,"end":0.05,"text":"远端","speaker":"0","final":true}""");
+        Console.WriteLine("""{"start":0.05,"end":0.1,"text":"回复","speaker":"1","final":true}""");
+        Console.WriteLine("""{"start":0.1,"end":0.1,"text":"abandoned","final":false}""");
     }
     else
     {
@@ -281,11 +283,16 @@ foreach (long frame in new[] { 16000, 64000 })
     stream.Close();
 }
 await stream.Finish();
-Check(failures.IsEmpty && events.Count == 4, "stream " + string.Join(", ", failures));
-var finals = events.Where(e => e.Final).Select(e => e.Cue).OrderBy(c => c.Time).ToList();
+Check(failures.IsEmpty && events.Count == 10, "stream " + string.Join(", ", failures));
+var cleared = events.Where(e => e.Final && e.Cue.Text == "").ToList();
+Check(cleared.Count == 2 && cleared.All(e => events.Any(p => !p.Final && p.Cue.Id == e.Cue.Id &&
+    p.Cue.Text == "abandoned")), "clear interrupted previews");
+var finals = events.Where(e => e.Final && e.Cue.Speaker == "0").Select(e => e.Cue).OrderBy(c => c.Time).ToList();
 Check(finals.Count == 2 && finals[0].Time == 1 && finals[1].Time == 4 && finals[0].Id != finals[1].Id, "stream offset");
 foreach (var cue in finals)
 {
+    var reply = events.Single(e => e.Final && e.Cue.Speaker == "1" && e.Cue.SpeakerSession == cue.SpeakerSession).Cue;
+    Check(reply.Text == "回复" && reply.Time == cue.End && reply.Id != cue.Id, "second speaker");
     Check(cue.Track == "system" && cue.Text == "远端" && cue.Speaker == "0", "speaker");
     Check(events.Single(e => !e.Final && e.Cue.Id == cue.Id).Cue.Text == "draft", "partial");
 }

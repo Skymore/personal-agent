@@ -29,19 +29,70 @@ type Caption struct {
 	Final   bool    `json:"final"`
 }
 
-func caption(r tr.Result) (Caption, bool) {
+// Keep one replaceable preview. A final result can contain several speaker turns.
+func captions(r tr.Result) []Caption {
 	if len(r.Alternatives) == 0 {
-		return Caption{}, false
+		return nil
 	}
 	a := r.Alternatives[0]
-	c := Caption{Start: r.StartTime, End: r.EndTime, Text: aws.ToString(a.Transcript), Final: !r.IsPartial}
-	for _, item := range a.Items {
-		if item.Speaker != nil {
-			c.Speaker = aws.ToString(item.Speaker)
+	text := aws.ToString(a.Transcript)
+	if text == "" {
+		return nil
+	}
+	whole := Caption{Start: r.StartTime, End: r.EndTime, Text: text, Final: !r.IsPartial}
+	var first *tr.Item
+	mixed := false
+	for i := range a.Items {
+		item := &a.Items[i]
+		if item.Type == tr.ItemTypePunctuation {
+			continue
+		}
+		if first == nil {
+			first = item
+		} else if aws.ToString(first.Speaker) != aws.ToString(item.Speaker) {
+			mixed = true
 			break
 		}
 	}
-	return c, c.Text != ""
+	if !mixed {
+		if first != nil {
+			whole.Speaker = aws.ToString(first.Speaker)
+		}
+		return []Caption{whole}
+	}
+	if r.IsPartial {
+		return []Caption{whole}
+	}
+
+	// Slice the formatted transcript rather than adding spaces between individual words.
+	var turns []Caption
+	var current Caption
+	begin, offset := 0, 0
+	for _, item := range a.Items {
+		if item.Type == tr.ItemTypePunctuation {
+			continue
+		}
+		word := aws.ToString(item.Content)
+		index := strings.Index(text[offset:], word)
+		if word == "" || index < 0 || item.EndTime <= item.StartTime {
+			// Retain the complete sentence without attributing it to a single person.
+			return []Caption{whole}
+		}
+		index += offset
+		speaker := aws.ToString(item.Speaker)
+		if offset == 0 || current.Speaker != speaker {
+			if offset != 0 {
+				current.Text = strings.TrimSpace(text[begin:index])
+				turns = append(turns, current)
+				begin = index
+			}
+			current = Caption{Start: item.StartTime, Speaker: speaker, Final: true}
+		}
+		current.End = item.EndTime
+		offset = index + len(word)
+	}
+	current.Text = strings.TrimSpace(text[begin:])
+	return append(turns, current)
 }
 
 func sendAudio(input io.Reader, send func([]byte) error) error {
@@ -102,7 +153,7 @@ func transcribe(ctx context.Context, cfg aws.Config, language string, speakers b
 			continue
 		}
 		for _, r := range result.Value.Transcript.Results {
-			if c, ok := caption(r); ok {
+			for _, c := range captions(r) {
 				if err := enc.Encode(c); err != nil {
 					return err
 				}

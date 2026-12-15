@@ -15,7 +15,8 @@ func syntheticCloudWorker() {
     precondition(args.suffix(4) == ["-language", "zh-CN", "-speakers", "transcribe"])
     precondition(data.count == 3200 && data.first == 0 && data[1] == 16)
     print(#"{"start":0,"end":0.05,"text":"draft","final":false}"#)
-    print(#"{"start":0,"end":0.1,"text":"系统声音","speaker":"0","final":true}"#)
+    print(#"{"start":0,"end":0.05,"text":"系统声音","speaker":"0","final":true}"#)
+    print(#"{"start":0.05,"end":0.1,"text":"回复","speaker":"1","final":true}"#)
     print(#"{"start":0.1,"end":0.1,"text":"abandoned","final":false}"#)
 }
 
@@ -41,10 +42,12 @@ func cloudPipelineChecks() async throws {
     for id in cleared {
         precondition(results.contains { !$0.1 && $0.0.id == id && $0.0.text == "abandoned" })
     }
-    let finals = results.filter { $0.1 && !$0.0.text.isEmpty }.map { $0.0 }.sorted { $0.time < $1.time }
-    precondition(results.count == 12 && finals.map(\.time) == [1, 4, 4.1])
+    let finals = results.filter { $0.1 && $0.0.speaker == "0" }.map { $0.0 }.sorted { $0.time < $1.time }
+    precondition(results.count == 15 && finals.map(\.time) == [1, 4, 4.1])
     precondition(Set(finals.map(\.id)).count == 3)
     for cue in finals {
+        precondition(results.contains { $0.1 && $0.0.speakerSession == cue.speakerSession && $0.0.speaker == "1"
+            && $0.0.id != cue.id && $0.0.text == "回复" && $0.0.time == cue.end })
         precondition(cue.text == "系统声音" && cue.speaker == "0" && cue.track == .system)
         precondition(results.contains { !$0.1 && $0.0.id == cue.id && $0.0.text == "draft" })
     }

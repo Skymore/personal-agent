@@ -85,8 +85,13 @@ sealed partial class MainWindow
                 if (final && cue.Text.Length > 0) SaveCue(meeting, cue);
                 if (active?.Id == meeting.Id)
                 {
-                    if (cue.Text.Length > 0) recent[cue.Track] = cue;
-                    else recent.Remove(cue.Track);
+                    var current = recent.GetValueOrDefault(cue.Track);
+                    if (cue.Text.Length == 0)
+                    {
+                        if (current?.Id == cue.Id) recent.Remove(cue.Track);
+                    }
+                    else if (current == null || current.Time <= cue.Time || current.Id == cue.Id)
+                        recent[cue.Track] = cue;
                     ShowRecent();
                 }
                 if (!final || !service.Settings.Translate || cue.Text.Length == 0) return;

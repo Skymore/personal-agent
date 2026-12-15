@@ -80,13 +80,22 @@ public sealed class Cloud(string executable, CloudSettings settings)
         int index = 0;
         async Task Receive()
         {
-            while (await child.StandardOutput.ReadLineAsync() is string line)
+            Cue? preview = null;
+            try
             {
-                var row = JsonSerializer.Deserialize<Caption>(line, Json)!;
-                var cue = new Cue($"{id}-{index}", start / 16000d + row.Start, start / 16000d + row.End,
-                    track, row.Text, Speaker: row.Speaker);
-                deliver(cue, row.Final);
-                if (row.Final) index++;
+                while (await child.StandardOutput.ReadLineAsync() is string line)
+                {
+                    var row = JsonSerializer.Deserialize<Caption>(line, Json)!;
+                    var cue = new Cue($"{id}-{index}", start / 16000d + row.Start, start / 16000d + row.End,
+                        track, row.Text, Speaker: row.Speaker);
+                    preview = row.Final ? null : cue;
+                    deliver(cue, row.Final);
+                    if (row.Final) index++;
+                }
+            }
+            finally
+            {
+                if (preview != null) deliver(preview with { Text = "" }, true);
             }
         }
         var read = Receive();

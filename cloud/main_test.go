@@ -20,12 +20,48 @@ func TestAudio(t *testing.T) {
 
 func TestTranscript(t *testing.T) {
 	r := tr.Result{StartTime: 1, EndTime: 2, IsPartial: true, Alternatives: []tr.Alternative{{Transcript: aws.String("hello"), Items: []tr.Item{{Speaker: aws.String("0")}}}}}
-	c, ok := caption(r)
-	if !ok || c.Final || c.Speaker != "0" || c.Text != "hello" {
+	c := captions(r)[0]
+	if c.Final || c.Speaker != "0" || c.Text != "hello" {
 		t.Fatal(c)
 	}
 	r.IsPartial = false
-	if final, _ := caption(r); !final.Final {
+	if final := captions(r)[0]; !final.Final {
 		t.Fatal(final)
+	}
+}
+
+func TestSpeakerTurns(t *testing.T) {
+	word := func(value, speaker string, at float64) tr.Item {
+		return tr.Item{Type: tr.ItemTypePronunciation, Content: aws.String(value), Speaker: aws.String(speaker), StartTime: at, EndTime: at + .25}
+	}
+	text := "Hello there! 你好，世界。 Hello?"
+	items := []tr.Item{
+		word("Hello", "0", 1), word("there", "0", 1.5),
+		{Type: tr.ItemTypePunctuation, Content: aws.String("!")},
+		word("你好", "1", 2), word("世界", "1", 2.5), word("Hello", "0", 3),
+	}
+	r := tr.Result{StartTime: 1, EndTime: 3.25, Alternatives: []tr.Alternative{{Transcript: &text, Items: items}}}
+	want := []Caption{
+		{Start: 1, End: 1.75, Text: "Hello there!", Speaker: "0", Final: true},
+		{Start: 2, End: 2.75, Text: "你好，世界。", Speaker: "1", Final: true},
+		{Start: 3, End: 3.25, Text: "Hello?", Speaker: "0", Final: true},
+	}
+	got := captions(r)
+	if len(got) != len(want) {
+		t.Fatal(got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatal(got[i])
+		}
+	}
+	r.IsPartial = true
+	if preview := captions(r); len(preview) != 1 || preview[0].Speaker != "" || preview[0].Final || preview[0].Text != text {
+		t.Fatal(preview)
+	}
+	r.IsPartial = false
+	items[3].Content = aws.String("different")
+	if raw := captions(r); len(raw) != 1 || raw[0].Text != text || raw[0].Speaker != "" || !raw[0].Final {
+		t.Fatal(raw)
 	}
 }
