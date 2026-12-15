@@ -10,10 +10,9 @@ final class Windows {
     private var visibility: AnyCancellable?
     private var panel: NSPanel?
     private var keys: [EventHotKeyRef] = []
-    private var hidden = false
-    private var restoreMain = false
     private weak var store: Store?
-    private var registered = false
+    private(set) var registered = false
+    private(set) var unavailable: [String] = []
 
     func install(_ store: Store) {
         guard panel == nil else { return }
@@ -44,7 +43,7 @@ final class Windows {
     func update() {
         let settings = UserDefaults.standard
         panel?.ignoresMouseEvents = settings.bool(forKey: "clickThrough")
-        if !hidden, store?.liveID != nil, store?.captionVisible == true {
+        if !NSApp.isHidden, store?.liveID != nil, store?.captionVisible == true {
             panel?.orderFrontRegardless()
         } else { panel?.orderOut(nil) }
         let policy: NSApplication.ActivationPolicy = registered && settings.bool(forKey: "noDock") ? .accessory : .regular
@@ -52,8 +51,8 @@ final class Windows {
     }
 
     func show() {
-        hidden = false
-        NSApp.activate(ignoringOtherApps: true)
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+        NSApp.activate()
         if let main, NSApp.windows.contains(main) {
             main.deminiaturize(nil)
             main.makeKeyAndOrderFront(nil)
@@ -64,16 +63,19 @@ final class Windows {
     }
 
     func toggle() {
-        if hidden {
-            hidden = false
-            if restoreMain || store?.liveID == nil || store?.captionVisible != true { show() } else { update() }
-        } else if !NSApp.windows.contains(where: { $0.isVisible && !$0.isMiniaturized && $0.canBecomeKey }) && panel?.isVisible != true {
-            show()
-        } else {
-            restoreMain = main?.isVisible == true
-            hidden = true
-            NSApp.windows.filter(\.isVisible).forEach { $0.orderOut(nil) }
+        if NSApp.isHidden {
+            // AppKit restores settings windows, sheets and their ordering as one group.
+            NSApp.unhideWithoutActivation()
             update()
+            if !NSApp.windows.contains(where: { $0.isVisible && !$0.isMiniaturized && $0.canBecomeKey }),
+               panel?.isVisible != true { show() }
+        } else if panel?.isVisible == true || NSApp.windows.contains(where: {
+            $0.isVisible && !$0.isMiniaturized && $0.canBecomeKey
+        }) {
+            panel?.orderOut(nil)
+            NSApp.hide(nil)
+        } else {
+            show()
         }
     }
 
@@ -87,16 +89,23 @@ final class Windows {
             Task { @MainActor in Windows.shared.press(id) }
             return noErr
         }, 1, &event, nil, nil)
-        guard status == noErr else { store?.error = "快捷键注册失败"; return }
-        for (index, code) in [kVK_ANSI_H, kVK_ANSI_R, kVK_ANSI_P, kVK_ANSI_M, kVK_ANSI_B, kVK_ANSI_L, kVK_ANSI_V, kVK_ANSI_N].enumerated() {
+        let shortcuts = [("H", kVK_ANSI_H), ("R", kVK_ANSI_R), ("P", kVK_ANSI_P), ("M", kVK_ANSI_M),
+                         ("B", kVK_ANSI_B), ("L", kVK_ANSI_L), ("V", kVK_ANSI_V), ("N", kVK_ANSI_N)]
+        guard status == noErr else {
+            unavailable = shortcuts.map { $0.0 }
+            store?.error = "快捷键注册失败"
+            return
+        }
+        for (index, shortcut) in shortcuts.enumerated() {
             var ref: EventHotKeyRef?
             let id = EventHotKeyID(signature: 0x50414754, id: UInt32(index))
-            if RegisterEventHotKey(UInt32(code), UInt32(cmdKey | optionKey | controlKey), id,
+            if RegisterEventHotKey(UInt32(shortcut.1), UInt32(cmdKey | optionKey | controlKey), id,
                                    GetApplicationEventTarget(), 0, &ref) == noErr, let ref {
                 keys.append(ref)
                 if index == 0 { registered = true }
-            } else { store?.error = "部分快捷键已被占用，请使用菜单控制录制。" }
+            } else { unavailable.append(shortcut.0) }
         }
+        if !unavailable.isEmpty { store?.error = "无法注册 ⌃⌥⌘ 加 " + unavailable.joined(separator: "、") }
     }
 
     private func press(_ id: UInt32) {

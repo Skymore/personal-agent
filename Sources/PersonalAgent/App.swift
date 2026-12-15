@@ -110,10 +110,17 @@ struct Preferences: View {
                 Toggle("鼠标穿透", isOn: $clickThrough)
             }
             Section("窗口") {
-                Toggle("隐藏 Dock 图标", isOn: $noDock)
+                Toggle("隐藏 Dock 图标", isOn: Binding(
+                    get: { Windows.shared.registered && noDock }, set: { noDock = $0 }))
+                    .disabled(!Windows.shared.registered)
                 Toggle("隐藏菜单栏图标", isOn: $noMenu)
-                Text("屏幕共享可能显示浮窗。共享敏感内容前请用 ⌃⌥⌘H 隐藏窗口。")
-                    .font(.callout).foregroundStyle(.secondary)
+                if Windows.shared.registered {
+                    Text("屏幕共享可能显示浮窗。共享敏感内容前请用 ⌃⌥⌘H 隐藏窗口。")
+                        .font(.callout).foregroundStyle(.secondary)
+                } else {
+                    Text("隐藏与恢复快捷键不可用，已保留 Dock 入口。共享前请手动关闭浮窗。")
+                        .font(.callout).foregroundStyle(.orange)
+                }
             }
             Section("系统日历") {
                 Toggle("结束录音时关联唯一重叠的日程", isOn: Binding(
@@ -131,6 +138,9 @@ struct Preferences: View {
                 if !calendarError.isEmpty { Text(calendarError).foregroundStyle(.orange) }
             }
             Section("全局快捷键 · ⌃⌥⌘") {
+                if !Windows.shared.unavailable.isEmpty {
+                    Text("无法注册 " + Windows.shared.unavailable.joined(separator: "、")).foregroundStyle(.orange)
+                }
                 Text("R 录音／停止　P 暂停／继续　M 麦克风\nV 录屏　B 标记　N 笔记　L 字幕　H 隐藏／恢复")
             }
         }.formStyle(.grouped).frame(width: 460, height: 540)
@@ -547,6 +557,13 @@ struct CloudPreferences: View {
 @MainActor
 final class Lifecycle: NSObject, NSApplicationDelegate {
     weak var store: Store?
+
+    func applicationDidUnhide(_ notification: Notification) { Windows.shared.update() }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        Windows.shared.show()
+        return false
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let store, store.liveID != nil || store.busy || !store.finalizing.isEmpty else {
