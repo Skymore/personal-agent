@@ -6,6 +6,18 @@ func syntheticCloudWorker() {
     let args = Array(CommandLine.arguments.dropFirst())
     let data = FileHandle.standardInput.readDataToEndOfFile()
     if args.first == "-region", let code = Int32(args[3]) { exit(code) }
+    if args.last == "assemblyai" {
+        precondition(args == ["-language", "zh-CN", "-speakers", "assemblyai"] ||
+                     args == ["-language", "zh-CN", "assemblyai"])
+        let prefix = Data("synthetic-assembly\n".utf8)
+        precondition(data.starts(with: prefix))
+        let samples = data.dropFirst(prefix.count)
+        precondition(samples.count == 1600 && samples[samples.startIndex + 1] == 16)
+        if !args.contains("-speakers") { exit(5) }
+        print(#"{"start":0,"end":0.04,"text":"临时","final":false}"#)
+        print(#"{"start":0,"end":0.05,"text":"定稿","speaker":"A","final":true}"#)
+        return
+    }
     if args.last == "openai" {
         precondition(args == ["-model", "mock-openai", "openai"])
         let input = try! JSONDecoder().decode([String: String].self, from: data)
@@ -46,7 +58,7 @@ func syntheticCloudWorker() {
 
 func cloudPipelineChecks() async throws {
     let options = CloudOptions(executable: Bundle.main.executableURL!, region: "unit", profile: "test profile",
-                               model: "mock", language: "zh", provider: .bedrock)
+                               model: "mock", language: "zh", speechProvider: .transcribe, provider: .bedrock)
     let replies = OSAllocatedUnfairLock(initialState: [(Cue, Bool)]())
     let stream = SpeechStream(.system, config: options) { result, final in
         if case .failure(let error) = result { preconditionFailure(error.localizedDescription) }
@@ -83,8 +95,8 @@ func cloudPipelineChecks() async throws {
     }
     print("PASS offline AWS worker pipes, PCM, gaps, resume, partial IDs and Converse")
     for (profile, modelError, speechError) in [("5", CloudError.awsAuth, CloudError.awsAuth),
-                                               ("6", .bedrockLimit, .speechLimit),
-                                               ("7", .bedrockTimeout, .speechTimeout)] {
+                                               ("6", .bedrockLimit, .speechLimit(.transcribe)),
+                                               ("7", .bedrockTimeout, .speechTimeout(.transcribe))] {
         var rejected = options
         rejected.profile = profile
         do {
@@ -101,15 +113,40 @@ func cloudPipelineChecks() async throws {
         precondition(failures.withLock { $0 } == [speechError.localizedDescription])
     }
     print("PASS AWS authentication, service limits and timeouts on speech and text pipes")
+    var assembly = options
+    assembly.speechProvider = .assemblyAI
+    assembly.readKey = { precondition($0 == .assemblyAI); return "synthetic-assembly" }
+    let received = OSAllocatedUnfairLock(initialState: [(Cue, Bool)]())
+    let system = SpeechStream(.system, config: assembly) { result, final in
+        received.withLock { $0.append((try! result.get(), final)) }
+    }
+    system.append(pcm, at: 4.25)
+    system.close()
+    await system.drain()
+    let rows = received.withLock { $0 }
+    precondition(rows.count == 2 && !rows[0].1 && rows[1].1 && rows[0].0.id == rows[1].0.id)
+    precondition(rows[1].0.speaker == "A" && rows[1].0.time == 4.25 && rows[1].0.text == "定稿")
+    for expected in [CloudError.assemblyAuth, .missingKey(.assemblyAI)] {
+        let failures = OSAllocatedUnfairLock(initialState: [String]())
+        let mic = SpeechStream(.mic, config: assembly) { result, _ in
+            if case .failure(let error) = result { failures.withLock { $0.append(error.localizedDescription) } }
+        }
+        mic.append(pcm, at: 0)
+        mic.close()
+        await mic.drain()
+        precondition(failures.withLock { $0 } == [expected.localizedDescription])
+        assembly.readKey = { throw CloudError.missingKey($0) }
+    }
+    print("PASS AssemblyAI dual-track arguments, key isolation, PCM alignment, captions and authorization errors")
     var alternate = options
     alternate.provider = .openAI
     alternate.openAIModel = "mock-openai"
-    alternate.readOpenAIKey = { throw CloudError.missingKey }
+    alternate.readKey = { throw CloudError.missingKey($0) }
     do {
         _ = try await alternate.converse("项目 A\n会议原文")
         preconditionFailure("missing OpenAI key was ignored")
-    } catch CloudError.missingKey {}
-    alternate.readOpenAIKey = { "synthetic-token" }
+    } catch CloudError.missingKey(.openAI) {}
+    alternate.readKey = { precondition($0 == .openAI); return "synthetic-token" }
     let reply = try await alternate.converse("项目 A\n会议原文")
     precondition(reply == "模拟回复")
     for (prompt, expected) in [("auth", CloudError.openAIAuth), ("limit", .openAILimit)] {

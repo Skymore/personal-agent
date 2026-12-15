@@ -20,18 +20,20 @@ struct CloudOptions {
     var model = UserDefaults.standard.string(forKey: "model") ?? ""
     var language = UserDefaults.standard.string(forKey: "language") ?? "auto"
     var speech = UserDefaults.standard.bool(forKey: "awsSpeech")
+    var speechProvider = SpeechProvider.selected
     var translate = UserDefaults.standard.bool(forKey: "translate")
     var summarize = UserDefaults.standard.bool(forKey: "summarize")
     var target = UserDefaults.standard.string(forKey: "target") ?? "简体中文"
 
     var provider = TextProvider.selected
     var openAIModel = UserDefaults.standard.string(forKey: "openAIModel") ?? ""
-    var readOpenAIKey: () throws -> String = OpenAIKey.read
+    var readKey: (ServiceKey) throws -> String = { try $0.read() }
 
     func process(_ args: [String]) -> Process {
         let process = Process()
         process.executableURL = executable
-        process.arguments = args.last == "openai" ? args : ["-region", region, "-profile", profile] + args
+        let aws = args.last == "transcribe" || args.last == "converse"
+        process.arguments = aws ? ["-region", region, "-profile", profile] + args : args
         process.standardError = FileHandle.nullDevice
         return process
     }
@@ -44,7 +46,7 @@ struct CloudOptions {
         switch provider {
         case .bedrock: payload = Data(prompt.utf8)
         case .openAI:
-            payload = try JSONEncoder().encode(["key": readOpenAIKey(), "prompt": prompt])
+            payload = try JSONEncoder().encode(["key": readKey(.openAI), "prompt": prompt])
         }
         try Task.checkCancellation()
         let tool = process(["-model", id, provider == .openAI ? "openai" : "converse"])
@@ -81,24 +83,25 @@ struct CloudOptions {
 }
 
 enum CloudError: LocalizedError {
-    case speech, bedrock, model(TextProvider), backlog, truncated, noAnswer
-    case awsAuth, bedrockLimit, bedrockTimeout, speechLimit, speechTimeout
-    case missingKey, keychain, openAI, openAIAuth, openAILimit
+    case speech(SpeechProvider), bedrock, model(TextProvider), backlog, truncated, noAnswer
+    case awsAuth, bedrockLimit, bedrockTimeout, speechLimit(SpeechProvider), speechTimeout(SpeechProvider)
+    case missingKey(ServiceKey), keychain(ServiceKey), assemblyAuth, openAI, openAIAuth, openAILimit
     var errorDescription: String? {
         switch self {
         case .backlog: return "云端识别积压，已停止发送此音轨。录音继续保存，可在会后用本地模型补全。"
-        case .speech: return "Amazon Transcribe 连接失败，请检查 AWS 配置。已采集的录音仍保存在本机。"
+        case .speech(let service): return "\(service.rawValue) 连接失败，请检查配置和网络。已采集的录音仍保存在本机。"
         case .awsAuth: return "AWS 拒绝访问，请检查所选配置的凭证是否过期，以及服务权限。"
         case .bedrockLimit: return "已达到 Amazon Bedrock 用量或请求速率限制。"
         case .bedrockTimeout: return "Amazon Bedrock 请求超时，请检查网络。"
-        case .speechLimit: return "已达到 Amazon Transcribe 并发或用量限制。录音继续保存，可在会后用本地模型补全。"
-        case .speechTimeout: return "Amazon Transcribe 连接超时。录音继续保存，可在会后用本地模型补全。"
+        case .speechLimit(let service): return "已达到 \(service.rawValue) 并发或用量限制。录音继续保存，可在会后用本地模型补全。"
+        case .speechTimeout(let service): return "\(service.rawValue) 连接超时。录音继续保存，可在会后用本地模型补全。"
         case .bedrock: return "Bedrock 请求失败，请检查 AWS 配置及模型权限。"
         case .truncated: return "已达到模型的上下文或输出上限。本次结果未保存，请选择支持更长内容的模型。"
         case .noAnswer: return "模型未返回可用的完整文字。本次结果未保存。"
         case .model(let provider): return "请先设置 \(provider.rawValue) 模型 ID。"
-        case .missingKey: return "请先在「设置 → 云服务」中保存 OpenAI API 密钥。"
-        case .keychain: return "无法访问钥匙串中的 OpenAI 密钥，请检查钥匙串权限。"
+        case .missingKey(let key): return "请先在「设置 → 云服务」中保存 \(key.rawValue) API 密钥。"
+        case .keychain(let key): return "无法访问钥匙串中的 \(key.rawValue) 密钥，请检查钥匙串权限。"
+        case .assemblyAuth: return "AssemblyAI 拒绝访问，请检查 API 密钥及账户状态。"
         case .openAI: return "OpenAI 请求失败，请检查模型 ID 和网络。"
         case .openAIAuth: return "OpenAI 拒绝访问，请检查 API 密钥和模型权限。"
         case .openAILimit: return "已达到 OpenAI 用量或请求速率限制。"
@@ -155,14 +158,17 @@ final class SpeechStream {
                 failed = true
                 // A broken pipe has a reader that will report the worker's specific error.
                 if let handle { try? handle.close() }
-                else { deliver(.failure(CloudError.speech), true) }
+                else { deliver(.failure(error as? CloudError ?? .speech(config.speechProvider)), true) }
             }
         }
     }
 
     private func open(offset: Double) throws {
         let language = ["en": "en-US", "zh": "zh-CN"][config.language] ?? "auto"
-        let tool = config.process(["-language", language] + (track == .system ? ["-speakers"] : []) + ["transcribe"])
+        let service = config.speechProvider
+        let key = service == .assemblyAI ? try config.readKey(.assemblyAI) : nil
+        let command = service == .assemblyAI ? "assemblyai" : "transcribe"
+        let tool = config.process(["-language", language] + (track == .system ? ["-speakers"] : []) + [command])
         let input = Pipe(), output = Pipe()
         tool.standardInput = input
         tool.standardOutput = output
@@ -193,13 +199,14 @@ final class SpeechStream {
                 var statuses = exits.makeAsyncIterator()
                 switch await statuses.next() {
                 case 0: break
-                case 5: throw CloudError.awsAuth
-                case 6: throw CloudError.speechLimit
-                case 7: throw CloudError.speechTimeout
-                default: throw CloudError.speech
+                case 5: throw service == .assemblyAI ? CloudError.assemblyAuth : CloudError.awsAuth
+                case 6: throw CloudError.speechLimit(service)
+                case 7: throw CloudError.speechTimeout(service)
+                default: throw CloudError.speech(service)
                 }
-            } catch { deliver(.failure(error as? CloudError ?? .speech), true) }
+            } catch { deliver(.failure(error as? CloudError ?? .speech(service)), true) }
         }
+        if let key { try handle?.write(contentsOf: Data((key + "\n").utf8)) }
     }
 
     func close() {

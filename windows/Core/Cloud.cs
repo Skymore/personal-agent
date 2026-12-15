@@ -18,11 +18,13 @@ public sealed record CloudSettings
     public string Language { get; init; } = "auto";
     public string Target { get; init; } = "简体中文";
     public bool Transcribe { get; init; }
+    public bool UseAssemblyAI { get; init; }
     public bool Translate { get; init; }
     public bool Summarize { get; init; }
 }
 
-public sealed class Cloud(string executable, CloudSettings settings, Func<string>? readOpenAIKey = null)
+public sealed class Cloud(string executable, CloudSettings settings, Func<string>? readOpenAIKey = null,
+    Func<string>? readAssemblyKey = null)
 {
     public CloudSettings Settings => settings;
     const string AwsAuth = "AWS 拒绝访问，请检查所选配置的凭证是否过期，以及服务权限。";
@@ -35,7 +37,7 @@ public sealed class Cloud(string executable, CloudSettings settings, Func<string
             RedirectStandardInput = true, RedirectStandardOutput = true,
             StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = Encoding.UTF8,
         };
-        if (args[^1] != "openai")
+        if (args[^1] is "transcribe" or "converse")
         {
             info.ArgumentList.Add("-region");
             info.ArgumentList.Add(settings.Region);
@@ -118,7 +120,14 @@ public sealed class Cloud(string executable, CloudSettings settings, Func<string
     {
         var args = new List<string> { "-language", settings.Language };
         if (track == "system") args.Add("-speakers");
-        args.Add("transcribe");
+        args.Add(settings.UseAssemblyAI ? "assemblyai" : "transcribe");
+        var service = settings.UseAssemblyAI ? "AssemblyAI" : "Amazon Transcribe";
+        string? key = null;
+        if (settings.UseAssemblyAI)
+        {
+            key = readAssemblyKey?.Invoke();
+            if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("请先在设置中保存 AssemblyAI API 密钥。");
+        }
         using var child = Start(args.ToArray());
         var id = Guid.NewGuid().ToString();
         int index = 0;
@@ -154,6 +163,11 @@ public sealed class Cloud(string executable, CloudSettings settings, Func<string
         IOException? pipeError = null;
         try
         {
+            if (key != null)
+            {
+                await child.StandardInput.WriteLineAsync(key);
+                await child.StandardInput.FlushAsync();
+            }
             await foreach (var samples in audio.ReadAllAsync(exited.Token))
                 await child.StandardInput.BaseStream.WriteAsync(MemoryMarshal.AsBytes(samples.AsSpan()).ToArray());
         }
@@ -166,10 +180,10 @@ public sealed class Cloud(string executable, CloudSettings settings, Func<string
         }
         if (child.ExitCode != 0) throw new IOException(child.ExitCode switch
         {
-            5 => AwsAuth,
-            6 => "已达到 Amazon Transcribe 并发或用量限制。",
-            7 => "Amazon Transcribe 连接超时，请检查网络。",
-            _ => "Amazon Transcribe 连接中断。"
+            5 => settings.UseAssemblyAI ? "AssemblyAI 拒绝访问，请检查 API 密钥及账户状态。" : AwsAuth,
+            6 => $"已达到 {service} 并发或用量限制。",
+            7 => $"{service} 连接超时，请检查网络。",
+            _ => $"{service} 连接中断。"
         });
         if (pipeError != null) throw pipeError;
     }

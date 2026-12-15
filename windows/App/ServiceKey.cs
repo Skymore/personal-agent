@@ -2,9 +2,11 @@ using System.Runtime.InteropServices;
 
 namespace PersonalAgent;
 
-static class OpenAIKey
+sealed class ServiceKey(string name)
 {
-    const string Target = "PersonalAgent:OpenAI";
+    public static readonly ServiceKey OpenAI = new("OpenAI");
+    public static readonly ServiceKey AssemblyAI = new("AssemblyAI");
+    string Target => "PersonalAgent:" + name;
     const uint Generic = 1;
     const uint LocalMachine = 2;
     const int NotFound = 1168;
@@ -32,12 +34,12 @@ static class OpenAIKey
     [DllImport("advapi32.dll")]
     static extern void CredFree(nint buffer);
 
-    public static string Read()
+    public string Read()
     {
         if (!CredRead(Target, Generic, 0, out var buffer))
         {
             if (Marshal.GetLastWin32Error() == NotFound) return "";
-            throw new InvalidOperationException("无法从 Windows 凭据管理器读取 OpenAI 密钥。");
+            throw new InvalidOperationException($"无法从 Windows 凭据管理器读取 {name} 密钥。");
         }
         try
         {
@@ -47,23 +49,23 @@ static class OpenAIKey
         finally { CredFree(buffer); }
     }
 
-    public static void Save(string key)
+    public void Save(string key)
     {
         var item = new Credential
         {
-            TargetName = Target, Type = Generic, Persist = LocalMachine, UserName = "OpenAI",
+            TargetName = Target, Type = Generic, Persist = LocalMachine, UserName = name,
             BlobSize = (uint)key.Length * 2, Blob = Marshal.StringToCoTaskMemUni(key)
         };
         try
         {
-            if (!CredWrite(ref item, 0)) throw new InvalidOperationException("无法将 OpenAI 密钥保存到 Windows 凭据管理器。");
+            if (!CredWrite(ref item, 0)) throw new InvalidOperationException($"无法将 {name} 密钥保存到 Windows 凭据管理器。");
         }
         finally { Marshal.ZeroFreeCoTaskMemUnicode(item.Blob); }
     }
 
-    public static void Remove()
+    public void Remove()
     {
         if (!CredDelete(Target, Generic, 0) && Marshal.GetLastWin32Error() != NotFound)
-            throw new InvalidOperationException("无法删除 Windows 凭据管理器中的 OpenAI 密钥。");
+            throw new InvalidOperationException($"无法删除 Windows 凭据管理器中的 {name} 密钥。");
     }
 }

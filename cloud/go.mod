@@ -10,6 +10,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/bedrockruntime v1.66.0
 	github.com/aws/aws-sdk-go-v2/service/transcribestreaming v1.46.0
 	github.com/aws/smithy-go v1.30.1
+	github.com/coder/websocket v1.8.15
 )
 
 require (

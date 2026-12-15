@@ -6,6 +6,23 @@ static void Check(bool pass, string name)
 }
 
 // Run this executable as a synthetic agent-cloud to exercise the actual pipes and arguments.
+if (args.Length > 0 && args[0] == "-language")
+{
+    Check(args is ["-language", "zh-CN", "-speakers", "assemblyai"] or ["-language", "zh-CN", "assemblyai"],
+        "AssemblyAI arguments exclude key and AWS settings");
+    Console.OutputEncoding = new System.Text.UTF8Encoding(false);
+    using var data = new MemoryStream();
+    await Console.OpenStandardInput().CopyToAsync(data);
+    byte[] prefix = System.Text.Encoding.UTF8.GetBytes("synthetic-assembly" + Environment.NewLine);
+    byte[] payload = data.ToArray();
+    Check(payload.Length == prefix.Length + 1600 && payload.AsSpan().StartsWith(prefix)
+        && payload[prefix.Length] == 0 && payload[prefix.Length + 1] == 16, "AssemblyAI key and PCM");
+    if (!args.Contains("-speakers")) Environment.Exit(5);
+    Console.WriteLine("""{"start":0,"end":0.04,"text":"临时","final":false}""");
+    Console.WriteLine("""{"start":0,"end":0.05,"text":"定稿","speaker":"A","final":true}""");
+    return;
+}
+
 if (args.Length > 0 && args[0] == "-model")
 {
     Check(args is ["-model", "mock-openai", "openai"], "OpenAI arguments must only contain model and command");
@@ -610,6 +627,27 @@ foreach (var (profile, modelError, speechError) in new[] {
     await track.Finish();
 }
 Console.WriteLine("PASS AWS authentication, service limits and timeouts on speech and text pipes");
+var assemblyOptions = cloud.Settings with { Transcribe = true, UseAssemblyAI = true, Language = "zh-CN" };
+var assembly = new Cloud(Environment.ProcessPath!, assemblyOptions, () => throw new Exception("wrong key"),
+    () => "synthetic-assembly");
+var assemblyRows = new List<(Cue Cue, bool Final)>();
+var assemblyTrack = new StreamingTrack(assembly, "system", (cue, final) => assemblyRows.Add((cue, final)),
+    message => throw new Exception(message));
+assemblyTrack.Append(Enumerable.Repeat((short)4096, 800).ToArray(), 68000);
+await assemblyTrack.Finish();
+Check(assemblyRows.Count == 2 && !assemblyRows[0].Final && assemblyRows[1].Final &&
+    assemblyRows[0].Cue.Id == assemblyRows[1].Cue.Id && assemblyRows[1].Cue is { Time: 4.25, Speaker: "A", Text: "定稿" },
+    "AssemblyAI speaker, offset and preview");
+foreach (var (service, expected) in new[] { (assembly, "AssemblyAI 拒绝访问"),
+    (new Cloud(Environment.ProcessPath!, assemblyOptions), "保存 AssemblyAI") })
+{
+    var messages = new List<string>();
+    var track = new StreamingTrack(service, "mic", (_, _) => throw new Exception("unexpected caption"), messages.Add);
+    track.Append(Enumerable.Repeat((short)4096, 800).ToArray(), 0);
+    await track.Finish();
+    Check(messages.Single().Contains(expected), "AssemblyAI authentication");
+}
+Console.WriteLine("PASS AssemblyAI dual-track arguments, key isolation, PCM alignment, captions and authorization errors");
 var alternate = cloud.Settings with { UseOpenAI = true, OpenAIModel = "mock-openai" };
 var openAI = new Cloud(Environment.ProcessPath!, alternate, () => "synthetic-token");
 Check(await openAI.Converse("项目 A\n会议原文") == "模拟回复", "OpenAI text reply");

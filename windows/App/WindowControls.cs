@@ -139,7 +139,12 @@ sealed partial class MainWindow
             var region = new TextBox { Header = "AWS 区域", Text = config.Region };
             var profile = new TextBox { Header = "本机 AWS Profile（留空使用默认值）", Text = config.Profile };
             var language = new ComboBox { Header = "识别语言", ItemsSource = new[] { "auto", "zh-CN", "en-US" }, SelectedItem = config.Language };
-            var transcribe = new CheckBox { Content = "Amazon Transcribe 实时识别", IsChecked = config.Transcribe };
+            var recognition = new ComboBox { Header = "实时识别", ItemsSource = new[] { "本机 Whisper", "Amazon Transcribe", "AssemblyAI" },
+                SelectedIndex = !config.Transcribe ? 0 : config.UseAssemblyAI ? 2 : 1 };
+            var assemblyKey = new PasswordBox { Header = "AssemblyAI API 密钥", PlaceholderText = "留空保留 Windows 凭据管理器中的密钥" };
+            var removeAssembly = new CheckBox { Content = "保存时删除已存的 AssemblyAI 密钥" };
+            removeAssembly.Checked += (_, _) => assemblyKey.IsEnabled = false;
+            removeAssembly.Unchecked += (_, _) => assemblyKey.IsEnabled = true;
             var provider = new ComboBox { Header = "文字服务", ItemsSource = new[] { "Amazon Bedrock", "OpenAI" },
                 SelectedIndex = config.UseOpenAI ? 1 : 0 };
             var model = new TextBox { Header = "Bedrock 模型 ID", Text = config.Model };
@@ -154,21 +159,25 @@ sealed partial class MainWindow
             void ShowProvider()
             {
                 var openAI = provider.SelectedIndex == 1;
+                assemblyKey.Visibility = removeAssembly.Visibility = recognition.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
+                region.Visibility = profile.Visibility = !openAI || recognition.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
                 model.Visibility = openAI ? Visibility.Collapsed : Visibility.Visible;
                 openAIModel.Visibility = key.Visibility = removeKey.Visibility = openAI ? Visibility.Visible : Visibility.Collapsed;
             }
             ShowProvider();
+            recognition.SelectionChanged += (_, _) => ShowProvider();
             provider.SelectionChanged += (_, _) =>
             {
                 translate.IsChecked = summarize.IsChecked = false;
                 ShowProvider();
             };
             panel.Children.Add(new TextBlock { Text = "语音与云服务 · 下次录音生效", FontSize = 18 });
-            foreach (var control in new Control[] { language, transcribe, region, profile, provider, model, openAIModel,
+            foreach (var control in new Control[] { language, recognition, assemblyKey, removeAssembly,
+                region, profile, provider, model, openAIModel,
                 key, removeKey, target, translate, summarize })
                 panel.Children.Add(control);
             panel.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
-                Text = "默认在本机运行 Whisper。开启云识别将分两条流发送麦克风和系统声音。auto 支持会议中途切换普通话和英语。翻译向所选文字服务发送定稿文字，纪要发送逐字稿和笔记。按用量计费。切换服务后需重新开启自动翻译和纪要。" });
+                Text = "默认在本机运行 Whisper。开启云识别将向所选识别服务分两条流发送麦克风和系统声音。auto 支持会议中途切换普通话和英语。翻译向所选文字服务发送定稿文字，纪要发送逐字稿和笔记。按用量计费。切换服务后需重新开启自动翻译和纪要。" });
             var dialog = new ContentDialog
             {
                 Title = "设置", XamlRoot = Content.XamlRoot, Content = new ScrollViewer { Content = panel, MaxHeight = 480 },
@@ -182,10 +191,15 @@ sealed partial class MainWindow
             }
             int requested = limited.IsChecked == true ? (int)limit.Value : 0;
             if (!await ConfirmLimit(requested) || closed) return;
+            if (recognition.SelectedIndex == 2)
+            {
+                if (removeAssembly.IsChecked == true) ServiceKey.AssemblyAI.Remove();
+                else if (!string.IsNullOrWhiteSpace(assemblyKey.Password)) ServiceKey.AssemblyAI.Save(assemblyKey.Password.Trim());
+            }
             if (provider.SelectedIndex == 1)
             {
-                if (removeKey.IsChecked == true) OpenAIKey.Remove();
-                else if (!string.IsNullOrWhiteSpace(key.Password)) OpenAIKey.Save(key.Password.Trim());
+                if (removeKey.IsChecked == true) ServiceKey.OpenAI.Remove();
+                else if (!string.IsNullOrWhiteSpace(key.Password)) ServiceKey.OpenAI.Save(key.Password.Trim());
             }
             preferences.MediaLimitGB = requested;
             preferences.Microphone = devices[microphone.SelectedIndex].Id;
@@ -202,7 +216,8 @@ sealed partial class MainWindow
                 Region = region.Text.Trim(), Profile = profile.Text.Trim(), Model = model.Text.Trim(),
                 UseOpenAI = provider.SelectedIndex == 1, OpenAIModel = openAIModel.Text.Trim(),
                 Language = (string)language.SelectedItem, Target = target.Text.Trim(),
-                Transcribe = transcribe.IsChecked == true, Translate = translate.IsChecked == true,
+                Transcribe = recognition.SelectedIndex != 0, UseAssemblyAI = recognition.SelectedIndex == 2,
+                Translate = translate.IsChecked == true,
                 Summarize = summarize.IsChecked == true
             };
             preferences.Save();

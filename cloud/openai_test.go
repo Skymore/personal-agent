@@ -28,7 +28,7 @@ func TestOpenAIResponses(t *testing.T) {
 		{200, `{"status":"completed","output":[{"type":"message","status":"incomplete","content":[{"type":"output_text","text":"不完整"}]}]}`, errNoAnswer},
 		{200, `{"status":"completed","output":[]}`, errNoAnswer},
 		{200, "invalid", errOpenAI},
-		{401, task, errOpenAIAuth}, {403, task, errOpenAIAuth}, {429, task, errOpenAILimit}, {500, task, errOpenAI},
+		{401, task, errServiceAuth}, {403, task, errServiceAuth}, {429, task, errServiceLimit}, {500, task, errOpenAI},
 	} {
 		client := &http.Client{Transport: fakeTransport(func(req *http.Request) (*http.Response, error) {
 			if req.Method != "POST" || req.URL.String() != "https://api.openai.com/v1/responses" ||

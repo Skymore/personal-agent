@@ -32,3 +32,5 @@ github.com/aws/aws-sdk-go-v2/service/transcribestreaming v1.46.0 h1:qvzNuneU1Sdm
 github.com/aws/aws-sdk-go-v2/service/transcribestreaming v1.46.0/go.mod h1:M2X/WKyuGfCkGsmr4sE3sFzcGFeQ6qgwVFaML4izERA=
 github.com/aws/smithy-go v1.30.1 h1:iYSZVlE4m+O32f+sW1ukKNZQXWZkcaNu0xH1kefUQh4=
 github.com/aws/smithy-go v1.30.1/go.mod h1:YE2RhdIuDbA5E5bTdciG9KrW3+TiEONeUWCqxX9i1Fc=
+github.com/coder/websocket v1.8.15 h1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNUA=
+github.com/coder/websocket v1.8.15/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=

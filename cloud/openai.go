@@ -11,8 +11,6 @@ import (
 	"time"
 )
 
-var errOpenAIAuth = errors.New("OpenAI authentication failed")
-var errOpenAILimit = errors.New("OpenAI rate or quota limit reached")
 var errOpenAI = errors.New("OpenAI request failed")
 
 func openAI(ctx context.Context, client *http.Client, model string, input io.Reader, output io.Writer) error {
@@ -48,9 +46,9 @@ func openAI(ctx context.Context, client *http.Client, model string, input io.Rea
 	switch res.StatusCode {
 	case http.StatusOK:
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return errOpenAIAuth
+		return errServiceAuth
 	case http.StatusTooManyRequests:
-		return errOpenAILimit
+		return errServiceLimit
 	default:
 		return errOpenAI
 	}

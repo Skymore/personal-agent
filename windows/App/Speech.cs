@@ -83,7 +83,8 @@ sealed partial class MainWindow
         Refresh();
     }
 
-    Cloud CreateCloud() => new(Path.Combine(AppContext.BaseDirectory, "agent-cloud.exe"), preferences.Cloud, OpenAIKey.Read);
+    Cloud CreateCloud() => new(Path.Combine(AppContext.BaseDirectory, "agent-cloud.exe"), preferences.Cloud,
+        ServiceKey.OpenAI.Read, ServiceKey.AssemblyAI.Read);
 
     void PrepareSpeech(Meeting meeting)
     {

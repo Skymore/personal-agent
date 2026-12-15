@@ -30,38 +30,45 @@ type Caption struct {
 	Final   bool    `json:"final"`
 }
 
-// Keep one replaceable preview. A final result can contain several speaker turns.
+type timedWord struct {
+	text, speaker string
+	start, end    float64
+}
+
 func captions(r tr.Result) []Caption {
 	if len(r.Alternatives) == 0 {
 		return nil
 	}
 	a := r.Alternatives[0]
-	text := aws.ToString(a.Transcript)
+	words := make([]timedWord, 0, len(a.Items))
+	for _, item := range a.Items {
+		if item.Type != tr.ItemTypePunctuation {
+			words = append(words, timedWord{aws.ToString(item.Content), aws.ToString(item.Speaker), item.StartTime, item.EndTime})
+		}
+	}
+	return speakerTurns(Caption{Start: r.StartTime, End: r.EndTime, Text: aws.ToString(a.Transcript), Final: !r.IsPartial}, words)
+}
+
+// Keep one replaceable preview. A final result can contain several speaker turns.
+func speakerTurns(whole Caption, words []timedWord) []Caption {
+	text := whole.Text
 	if text == "" {
 		return nil
 	}
-	whole := Caption{Start: r.StartTime, End: r.EndTime, Text: text, Final: !r.IsPartial}
-	var first *tr.Item
 	mixed := false
-	for i := range a.Items {
-		item := &a.Items[i]
-		if item.Type == tr.ItemTypePunctuation {
-			continue
-		}
-		if first == nil {
-			first = item
-		} else if aws.ToString(first.Speaker) != aws.ToString(item.Speaker) {
+	for _, word := range words {
+		if words[0].speaker != word.speaker {
 			mixed = true
 			break
 		}
 	}
 	if !mixed {
-		if first != nil {
-			whole.Speaker = aws.ToString(first.Speaker)
+		if len(words) > 0 {
+			whole.Speaker = words[0].speaker
 		}
 		return []Caption{whole}
 	}
-	if r.IsPartial {
+	if !whole.Final {
 		return []Caption{whole}
 	}
 
@@ -69,28 +76,22 @@ func captions(r tr.Result) []Caption {
 	var turns []Caption
 	var current Caption
 	begin, offset := 0, 0
-	for _, item := range a.Items {
-		if item.Type == tr.ItemTypePunctuation {
-			continue
-		}
-		word := aws.ToString(item.Content)
-		index := strings.Index(text[offset:], word)
-		if word == "" || index < 0 || item.EndTime <= item.StartTime {
-			// Retain the complete sentence without attributing it to a single person.
+	for _, word := range words {
+		index := strings.Index(text[offset:], word.text)
+		if word.text == "" || index < 0 || word.end <= word.start {
 			return []Caption{whole}
 		}
 		index += offset
-		speaker := aws.ToString(item.Speaker)
-		if offset == 0 || current.Speaker != speaker {
+		if offset == 0 || current.Speaker != word.speaker {
 			if offset != 0 {
 				current.Text = strings.TrimSpace(text[begin:index])
 				turns = append(turns, current)
 				begin = index
 			}
-			current = Caption{Start: item.StartTime, Speaker: speaker, Final: true}
+			current = Caption{Start: word.start, Speaker: word.speaker, Final: true}
 		}
-		current.End = item.EndTime
-		offset = index + len(word)
+		current.End = word.end
+		offset = index + len(word.text)
 	}
 	current.Text = strings.TrimSpace(text[begin:])
 	return append(turns, current)
@@ -213,6 +214,8 @@ func converse(ctx context.Context, cfg aws.Config, model string, input io.Reader
 	return err
 }
 
+var errServiceAuth = errors.New("authentication failed")
+var errServiceLimit = errors.New("rate or quota limit reached")
 var errTruncated = errors.New("model context or output limit reached")
 var errNoAnswer = errors.New("model did not return a complete text answer")
 
@@ -245,10 +248,13 @@ func run() error {
 	region := flag.String("region", "", "AWS region")
 	profile := flag.String("profile", "", "shared AWS profile")
 	model := flag.String("model", "", "text model ID")
-	language := flag.String("language", "auto", "Transcribe language")
+	language := flag.String("language", "auto", "speech language")
 	speakers := flag.Bool("speakers", false, "partition speakers")
 	flag.Parse()
 	ctx := context.Background()
+	if flag.Arg(0) == "assemblyai" {
+		return assembly(ctx, assemblyEndpoint, *language, *speakers, os.Stdin, os.Stdout, 15*time.Second)
+	}
 	if flag.Arg(0) == "openai" {
 		return openAI(ctx, http.DefaultClient, *model, os.Stdin, os.Stdout)
 	}
@@ -266,7 +272,7 @@ func run() error {
 	case "converse":
 		return converse(ctx, cfg, *model, os.Stdin, os.Stdout)
 	}
-	return errors.New("expected transcribe, converse or openai")
+	return errors.New("expected transcribe, assemblyai, converse or openai")
 }
 
 // Only return a category to the app. Provider error messages can include input text.
@@ -278,9 +284,9 @@ func exitCode(err error) int {
 		return 3
 	case errNoAnswer:
 		return 4
-	case errOpenAIAuth:
+	case errServiceAuth:
 		return 5
-	case errOpenAILimit:
+	case errServiceLimit:
 		return 6
 	}
 	if errors.Is(err, context.DeadlineExceeded) {

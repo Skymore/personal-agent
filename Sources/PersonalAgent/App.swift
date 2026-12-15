@@ -639,6 +639,7 @@ struct Transcript: View {
 
 struct CloudPreferences: View {
     @AppStorage("awsSpeech") var speech = false
+    @AppStorage("speechProvider") var speechProvider = SpeechProvider.transcribe
     @AppStorage("region") var region = "us-west-2"
     @AppStorage("profile") var profile = ""
     @AppStorage("model") var model = ""
@@ -651,12 +652,25 @@ struct CloudPreferences: View {
 
     var body: some View {
         Form {
-            Section("AWS · 从下一场录音起生效") {
-                TextField("区域", text: $region)
-                TextField("AWS Profile", text: $profile, prompt: Text("default"))
-                Toggle("Amazon Transcribe 实时识别", isOn: $speech)
-                Text("启用后，麦克风与系统声音分两条流发送到 AWS 并分别计费。自动检测支持会议中途切换普通话和英语。关闭时使用本地 Whisper。")
-                    .font(.caption).foregroundStyle(.secondary)
+            Section("实时字幕 · 从下一场录音起生效") {
+                Toggle("云端语音识别", isOn: $speech)
+                if speech {
+                    Picker("识别服务", selection: $speechProvider) {
+                        Text("Amazon Transcribe").tag(SpeechProvider.transcribe)
+                        Text("AssemblyAI").tag(SpeechProvider.assemblyAI)
+                    }.pickerStyle(.segmented)
+                    if speechProvider == .assemblyAI { ServiceKeyEditor(service: .assemblyAI) }
+                    Text("麦克风与系统声音分两条流发送到 \(speechProvider.rawValue)，分别计费。自动检测支持普通话和英语切换。")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("使用本机 Whisper，音频保留在本机。").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if (speech && speechProvider == .transcribe) || provider == .bedrock {
+                Section("AWS") {
+                    TextField("区域", text: $region)
+                    TextField("AWS Profile", text: $profile, prompt: Text("default"))
+                }
             }
             Section("文字服务") {
                 Picker("服务", selection: $provider) {
@@ -672,7 +686,7 @@ struct CloudPreferences: View {
                     Text("凭据来自本机 AWS 配置。").font(.caption).foregroundStyle(.secondary)
                 } else {
                     TextField("OpenAI 模型 ID", text: $openAIModel)
-                    OpenAIKeyEditor()
+                    ServiceKeyEditor(service: .openAI)
                 }
                 Text("切换服务后需重新开启自动翻译和纪要。录制中的会议继续使用原服务。")
                     .font(.caption).foregroundStyle(.secondary)
@@ -691,7 +705,8 @@ struct CloudPreferences: View {
     }
 }
 
-private struct OpenAIKeyEditor: View {
+private struct ServiceKeyEditor: View {
+    let service: ServiceKey
     @State private var key = ""
     @State private var message = ""
     @State private var updating = false
@@ -699,13 +714,13 @@ private struct OpenAIKeyEditor: View {
 
     var body: some View {
         HStack {
-            SecureField("API 密钥", text: $key, prompt: Text("输入新密钥以更新"))
+            SecureField("\(service.rawValue) 密钥", text: $key, prompt: Text("输入新密钥以更新"))
             Button("存入钥匙串") { update(remove: false) }
                 .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Button("删除…") { removing = true }
         }
         .disabled(updating)
-        .alert("从钥匙串删除 OpenAI 密钥？", isPresented: $removing) {
+        .alert("从钥匙串删除 \(service.rawValue) 密钥？", isPresented: $removing) {
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) { update(remove: true) }
         }
@@ -718,8 +733,8 @@ private struct OpenAIKeyEditor: View {
         Task {
             defer { updating = false }
             do {
-                if remove { try await OpenAIKey.remove() }
-                else { try await OpenAIKey.save(value) }
+                if remove { try await service.remove() }
+                else { try await service.save(value) }
                 key = ""
                 message = remove ? "密钥已删除。" : "密钥已存入本机钥匙串。"
             } catch { message = error.localizedDescription }
