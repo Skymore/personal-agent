@@ -419,13 +419,12 @@ struct Transcript: View {
     var focused: String? { matches.indices.contains(hitIndex) ? matches[hitIndex].id : nil }
     var live: Bool { store.liveID == meeting.id }
     var rows: [Cue] {
-        live ? (meeting.cues + store.previews.values).sorted { $0.time < $1.time } : meeting.cues
+        live ? meeting.cues.withPreviews(Array(store.previews.values)) : meeting.cues
     }
     var body: some View {
         let rows = self.rows
-        let active = live ? rows.last?.id : rows.last {
-            $0.track != nil && $0.time <= store.position && store.position < $0.end
-        }?.id
+        let current = live ? rows.last : rows.active(at: store.position)
+        let active = current?.id
         ScrollViewReader { proxy in
             if !matches.isEmpty {
                 HStack {
@@ -503,7 +502,7 @@ struct Transcript: View {
                 if let focused { follow = false; proxy.scrollTo(focused, anchor: .center) }
             }
             .onScrollPhaseChange { _, phase in if phase == .interacting { follow = false } }
-            .onChange(of: active) {
+            .onChange(of: current) {
                 if follow, let active { proxy.scrollTo(active, anchor: live ? .bottom : .center) }
             }
             .overlay(alignment: .bottomTrailing) {

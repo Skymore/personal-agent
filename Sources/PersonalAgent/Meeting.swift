@@ -27,6 +27,31 @@ struct Cue: Identifiable, Codable, Equatable {
     }
 }
 
+extension Array where Element == Cue {
+    // Cues are kept in timestamp order. Ties preserve the order of committed rows.
+    func insertionPoint(after time: Double) -> Int {
+        var low = 0
+        var high = count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if self[mid].time <= time { low = mid + 1 } else { high = mid }
+        }
+        return low
+    }
+
+    func withPreviews(_ previews: [Cue]) -> [Cue] {
+        var rows = self
+        for cue in previews.sorted(by: { $0.id < $1.id }) {
+            rows.insert(cue, at: rows.insertionPoint(after: cue.time))
+        }
+        return rows
+    }
+
+    func active(at time: Double) -> Cue? {
+        self[..<insertionPoint(after: time)].last { $0.track != nil && time < $0.end }
+    }
+}
+
 struct Clip: Identifiable, Equatable {
     let url: URL
     let track: Track
@@ -77,8 +102,15 @@ struct Meeting: Identifiable, Codable {
     }
 
     mutating func upsert(_ cue: Cue) {
-        cues.removeAll { $0.id == cue.id }
-        cues.insert(cue, at: cues.firstIndex { $0.time > cue.time } ?? cues.count)
+        if let index = cues.lastIndex(where: { $0.id == cue.id }) {
+            if cues[index].time == cue.time {
+                cues[index] = cue
+                if index == 0 { preview = cue.text }
+                return
+            }
+            cues.remove(at: index)
+        }
+        cues.insert(cue, at: cues.insertionPoint(after: cue.time))
         preview = cues.first?.text
         if cue.track == nil { hasNotes = true }
     }

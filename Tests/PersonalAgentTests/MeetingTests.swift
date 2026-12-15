@@ -181,6 +181,7 @@ struct Checks {
         pauseAndResume()
         try convertCaptureBuffers()
         searchAndSubtitles()
+        transcriptTimelineChecks()
         try catalogChecks()
         try speakerChecks()
         try recallChecks()
@@ -373,4 +374,29 @@ func referenceChecks() {
     let answer = References.answer("已确认 [2][1]，不明 [0] [3] https://example.org", count: 2)
     precondition(answer.runs.compactMap { $0.link?.lastPathComponent } == ["1", "0"])
     print("PASS summary timestamps and source links resolve only to known local evidence")
+}
+
+func transcriptTimelineChecks() {
+    var meeting = Meeting()
+    let a = Cue(id: "a", time: 1, end: 12, track: .mic, text: "first")
+    let b = Cue(id: "b", time: 1, end: 4, track: .system, text: "second")
+    let note = Cue(id: "n", time: 2, end: 2, track: nil, text: "note")
+    for cue in [a, note, b] { meeting.upsert(cue) }
+    var translated = a
+    translated.translation = "第一句"
+    meeting.upsert(translated)
+    precondition(meeting.cues == [translated, b, note])
+    precondition(meeting.cues.active(at: 0.9) == nil && meeting.cues.active(at: 1) == b)
+    precondition(meeting.cues.active(at: 2) == b && meeting.cues.active(at: 4) == translated)
+    precondition(meeting.cues.active(at: 12) == nil)
+    let timeline = (0..<10000).map { i in
+        Cue(id: String(i), time: Double(i), end: Double(i + 1), track: .mic, text: "sample")
+    }
+    let preview = Cue(id: "p", time: 9997.5, end: 9999, track: .system, text: "preview")
+    let rows = timeline.withPreviews([preview])
+    precondition(rows[9998] == preview && rows.count == 10001 && timeline.count == 10000)
+    for i in stride(from: 0, to: 10000, by: 7) {
+        precondition(rows.active(at: Double(i))?.id == String(i))
+    }
+    print("PASS 10,000-cue timeline, preview ordering, simultaneous speakers and stable translation")
 }
