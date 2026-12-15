@@ -1,4 +1,5 @@
 import AVFoundation
+import ScreenCaptureKit
 
 func screenSegmentChecks() async throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -56,4 +57,30 @@ func screenSegmentChecks() async throws {
         precondition(frame.image.width == 320 && frame.image.height == 180)
     }
     print("PASS 74s static screen with one input frame checkpoints to three decodable MP4s")
+
+    let interrupted = Meeting()
+    try db.save(interrupted)
+    let screen = ScreenSegments(folder: db.folder(interrupted.id)) { error in
+        preconditionFailure(error.localizedDescription)
+    }
+    try screen.append(image, at: 1, status: .started)
+    try screen.append(nil, at: 2, status: .idle)
+    try screen.append(nil, at: 3, status: .blank)
+    try screen.append(image, at: 2.9) // Late callback from before the blank screen.
+    try screen.checkpoint(at: 33)
+    try screen.append(image, at: 35)
+    try screen.append(nil, at: 36, status: .suspended)
+    try screen.checkpoint(at: 66)
+    try screen.append(image, at: 70)
+    try screen.append(nil, at: 72, status: .stopped)
+    await withCheckedContinuation { done in
+        screen.finish(at: 80) { done.resume() }
+    }
+    let spans = try db.videos(interrupted.id)
+    precondition(spans.map(\.time) == [1, 35, 70])
+    for (span, seconds) in zip(spans, [2.0, 1.0, 2.0]) {
+        let duration = try await AVURLAsset(url: span.url).load(.duration)
+        precondition(abs(duration.seconds - seconds) < 0.01, "unexpected frozen screen at \(span.time)")
+    }
+    print("PASS idle slides retained, blank and suspended screens close clips without stale checkpoints")
 }

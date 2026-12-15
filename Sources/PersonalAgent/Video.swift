@@ -90,7 +90,20 @@ final class ScreenSegments {
         self.failure = failure
     }
 
-    func append(_ image: CVPixelBuffer, at time: Double) throws {
+    func append(_ image: CVPixelBuffer?, at time: Double, status: SCFrameStatus = .complete) throws {
+        guard time >= lastTime else { return }
+        switch status {
+        case .blank, .suspended, .stopped:
+            // A blank display is a gap, not a static slide. Never checkpoint the old frame again.
+            lastTime = time
+            lastImage = nil
+            close(at: time)
+            return
+        case .idle: return
+        case .started, .complete: break
+        @unknown default: return
+        }
+        guard let image else { return }
         if let current, time - current.start >= 30 { close(at: time) }
         if current == nil { current = try ScreenSegment(folder: folder, image: image, start: time) }
         try current?.append(image, at: time)
@@ -238,15 +251,15 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard let segments, sample.isValid, let image = sample.imageBuffer,
+        guard let segments, sample.isValid,
               let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
                   as? [[SCStreamFrameInfo: Any]],
               let rawStatus = attachments.first?[.status] as? Int,
-              SCFrameStatus(rawValue: rawStatus) == .complete else { return }
+              let status = SCFrameStatus(rawValue: rawStatus) else { return }
         guard let timestamp = CaptureClock.hostTime(sample.presentationTimeStamp, clock: stream.synchronizationClock),
               timestamp >= origin else { return }
         let time = timestamp - origin
-        do { try segments.append(image, at: time) }
+        do { try segments.append(sample.imageBuffer, at: time, status: status) }
         catch { self.segments = nil; failure(error) }
     }
 
