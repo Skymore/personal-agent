@@ -1,6 +1,18 @@
 import AVFoundation
 
 enum Playback {
+    @MainActor
+    static func item(for id: UUID, library: Library) async throws -> AVPlayerItem {
+        try Task.checkCancellation()
+        let (clips, videos) = try await Task.detached(priority: .userInitiated) {
+            try (library.clips(id), library.videos(id))
+        }.value
+        let mix = try await mix(clips, videos: videos)
+        let item = AVPlayerItem(asset: mix)
+        if !videos.isEmpty { item.videoComposition = try await videoLayout(mix) }
+        return item
+    }
+
     static func mix(_ clips: [Clip], videos: [VideoPart] = []) async throws -> AVMutableComposition {
         guard !clips.isEmpty else { throw RecordingError.empty }
         let result = AVMutableComposition()
@@ -10,6 +22,7 @@ enum Playback {
                 preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
             var end = CMTime.zero
             for clip in parts {
+                try Task.checkCancellation()
                 let file = AVURLAsset(url: clip.url)
                 guard let audio = try await file.loadTracks(withMediaType: .audio).first else {
                     throw RecordingError.format
@@ -24,6 +37,7 @@ enum Playback {
             preferredTrackID: kCMPersistentTrackID_Invalid) {
             var end = CMTime.zero
             for part in videos {
+                try Task.checkCancellation()
                 let file = AVURLAsset(url: part.url)
                 guard let source = try await file.loadTracks(withMediaType: .video).first else {
                     throw RecordingError.format

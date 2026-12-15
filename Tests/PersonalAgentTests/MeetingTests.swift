@@ -183,6 +183,7 @@ struct Checks {
         try await dailyReportChecks()
         try await mediaStorageChecks()
         try await interruptionAndMix()
+        try await playbackRequests()
         try await screenSegmentChecks()
         print("PASS timeline, search, subtitles, recovery, audio mix and M4A")
         try await cloudPipelineChecks()
@@ -311,4 +312,44 @@ func hourOfAudio() async throws {
     let tracks = try await mix.loadTracks(withMediaType: .audio)
     precondition(tracks.count == 2)
     print("PASS 1h synthetic audio: write + recover \(loadStart.timeIntervalSince(start))s, compose \(Date().timeIntervalSince(loadStart))s")
+}
+
+@MainActor
+func playbackRequests() async throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let first = Meeting(duration: 24, finished: true)
+    let second = Meeting(duration: 12, finished: true)
+    for record in [first, second] {
+        try db.save(record)
+        let writer = SegmentWriter(folder: db.folder(record.id)) { _ in }
+        for second in 0..<Int(record.duration) {
+            try writer.append(Array(repeating: 0, count: 16000), to: .system, at: Double(second))
+        }
+        try writer.flushAll()
+    }
+    let store = Store(library: db)
+    store.player.isMuted = true
+    store.selected = first.id
+    store.play(at: 19)
+    precondition(store.loading)
+    store.selected = second.id
+    store.play(at: 2)
+    store.play(at: 4)
+    store.play(at: 7.5)
+    for _ in 0..<300 where store.loading {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    precondition(!store.loading && store.error.isEmpty, store.error)
+    store.player.pause()
+    let duration = try await store.player.currentItem!.asset.load(.duration)
+    let position = store.player.currentTime().seconds
+    precondition(abs(duration.seconds - 12) < 0.01)
+    precondition((7.49...8.2).contains(position), "seek ended at \(position)")
+    store.selected = first.id
+    store.play(at: 10)
+    store.play()
+    try await Task.sleep(for: .milliseconds(50))
+    precondition(!store.loading && store.player.currentItem == nil && !store.playing)
+    print("PASS rapid selection, coalesced seeks and cancellation with muted AVPlayer")
 }

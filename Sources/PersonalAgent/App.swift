@@ -357,8 +357,10 @@ struct LibraryView: View {
             } else if meeting.id != store.liveID {
                 HStack {
                     Button { store.play() } label: {
-                        Image(systemName: store.playing ? "pause.fill" : "play.fill").frame(width: 20)
+                        if store.loading { ProgressView().controlSize(.small).frame(width: 20) }
+                        else { Image(systemName: store.playing ? "pause.fill" : "play.fill").frame(width: 20) }
                     }
+                    .help(store.loading ? "取消加载" : store.playing ? "暂停播放" : "开始播放")
                     SeekBar(store: store, duration: meeting.duration).id(meeting.id)
                 }
             }

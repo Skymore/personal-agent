@@ -44,9 +44,11 @@ final class Store: ObservableObject {
     private var streams: [Track: SpeechStream] = [:]
     private var configuration = CloudOptions()
     @Published var summarizing: Set<UUID> = []
-    private let library = Library.local
+    private let library: Library
     private var timer: Timer?
-    private var loading = false
+    @Published private(set) var loading = false
+    private var playTask: Task<Void, Never>?
+    private var pendingSeek: Double?
     @Published private(set) var finalizing: Set<UUID> = []
     @Published private(set) var repairing: UUID?
     @Published private(set) var repairProgress = 0.0
@@ -57,7 +59,8 @@ final class Store: ObservableObject {
         live?.captions(previews: Array(previews.values)) ?? []
     }
 
-    init() {
+    init(library: Library = .local) {
+        self.library = library
         do {
             meetings = try library.load()
             selected = meetings.first?.id
@@ -66,7 +69,7 @@ final class Store: ObservableObject {
         observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 5), queue: .main) {
             [weak self] time in
             Task { @MainActor in
-                guard let self, time.isNumeric else { return }
+                guard let self, self.player.currentItem != nil, !self.loading, time.isNumeric else { return }
                 self.position = time.seconds
                 self.playing = self.player.timeControlStatus == .playing
             }
@@ -371,7 +374,16 @@ final class Store: ObservableObject {
         saveCue(Cue(id: UUID().uuidString, time: time, end: time, track: nil, text: text), in: id)
     }
 
+    private func stopLoading() {
+        playTask?.cancel()
+        playTask = nil
+        pendingSeek = nil
+        loading = false
+        player.currentItem?.cancelPendingSeeks()
+    }
+
     private func resetPlayer() {
+        stopLoading()
         player.pause()
         player.replaceCurrentItem(with: nil)
         hasVideo = false
@@ -380,28 +392,46 @@ final class Store: ObservableObject {
     }
 
     func play(at time: Double? = nil) {
-        guard let id = selected, id != liveID, id != pruning, current?.mediaRemovedAt == nil, !loading else { return }
-        if time == nil && playing { player.pause(); playing = false; return }
+        guard let id = selected, id != liveID, id != pruning, current?.mediaRemovedAt == nil else { return }
+        if time == nil && (playing || loading) {
+            stopLoading()
+            player.pause()
+            playing = false
+            return
+        }
+        pendingSeek = time
+        if let time { position = time }
+        guard !loading else { return }
         loading = true
-        Task {
-            defer { loading = false }
+        playTask = Task {
+            defer {
+                if !Task.isCancelled {
+                    loading = false
+                    playTask = nil
+                }
+            }
             do {
                 if player.currentItem == nil {
-                    let videos = try library.videos(id)
-                    let mix = try await Playback.mix(library.clips(id), videos: videos)
-                    let item = AVPlayerItem(asset: mix)
-                    if !videos.isEmpty { item.videoComposition = try await Playback.videoLayout(mix) }
-                    guard id == selected, id != liveID else { return }
-                    hasVideo = !videos.isEmpty
+                    let item = try await Playback.item(for: id, library: library)
+                    try Task.checkCancellation()
+                    hasVideo = item.videoComposition != nil
                     player.replaceCurrentItem(with: item)
                 }
-                if let time {
-                    await player.seek(to: CMTime(seconds: time, preferredTimescale: 16000))
-                } else if let item = player.currentItem, item.currentTime() >= item.duration {
-                    await player.seek(to: .zero)
+                if pendingSeek == nil, let item = player.currentItem, item.currentTime() >= item.duration {
+                    pendingSeek = 0
                 }
-                if id == selected { player.play(); playing = true }
-            } catch { self.error = error.localizedDescription }
+                // A long meeting may still be assembling when a different sentence is clicked.
+                while let target = pendingSeek {
+                    pendingSeek = nil
+                    let at = CMTime(seconds: target, preferredTimescale: 16000)
+                    await player.seek(to: at, toleranceBefore: .zero, toleranceAfter: .zero)
+                    try Task.checkCancellation()
+                }
+                player.play()
+                playing = true
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
         }
     }
 
@@ -425,7 +455,7 @@ final class Store: ObservableObject {
     }
 
     func discard(_ id: UUID) {
-        guard id != liveID, id != exporting, id != pruning, id != repairing, !finalizing.contains(id), !loading else { return }
+        guard id != liveID, id != exporting, id != pruning, id != repairing, !finalizing.contains(id) else { return }
         if selected == id { resetPlayer() }
         do {
             try library.discard(id)
