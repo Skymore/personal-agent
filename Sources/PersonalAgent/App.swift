@@ -15,8 +15,7 @@ struct PersonalAgent: App {
                 .frame(minWidth: 890, minHeight: 540)
                 .background(WindowReader())
                 .onAppear { lifecycle.store = store; Windows.shared.install(store) }
-                .onChange(of: store.liveID) { Windows.shared.update() }
-                .onChange(of: store.captionVisible) { Windows.shared.update() }
+
         }
         .defaultSize(width: 1120, height: 720)
         .commands { CommandGroup(replacing: .newItem) {} }
@@ -47,10 +46,12 @@ struct PersonalAgent: App {
 }
 
 struct WindowReader: NSViewRepresentable {
+    @Environment(\.openWindow) private var openWindow
     func makeNSView(context: Context) -> NSView {
         let v = NSView()
         DispatchQueue.main.async {
             Windows.shared.main = v.window
+            Windows.shared.reopen = { openWindow(id: "library") }
             v.window?.sharingType = .none
         }
         return v
@@ -102,7 +103,7 @@ struct Preferences: View {
                 if !calendarError.isEmpty { Text(calendarError).foregroundStyle(.orange) }
             }
             Section("全局快捷键 · ⌃⌥⌘") {
-                Text("R 录音／停止　P 暂停／继续　M 麦克风\nV 录屏　B 标记重点　L 字幕　H 隐藏／恢复")
+                Text("R 录音／停止　P 暂停／继续　M 麦克风\nV 录屏　B 标记　N 笔记　L 字幕　H 隐藏／恢复")
             }
         }.formStyle(.grouped).frame(width: 460, height: 540)
             .onChange(of: noDock) { Windows.shared.update() }
@@ -116,6 +117,7 @@ struct LibraryView: View {
     @State private var query = ""
     @State private var hits: [UUID: [Cue]] = [:]
     @State private var term = ""
+    @FocusState private var noteFocused: Bool
     @State private var editing: Meeting?
     @State private var daily = false
     @State private var recall = false
@@ -216,9 +218,7 @@ struct LibraryView: View {
                                 Button { store.play() } label: {
                                     Image(systemName: store.playing ? "pause.fill" : "play.fill").frame(width: 20)
                                 }
-                                Text(clock(store.position)).monospacedDigit()
-                                ProgressView(value: min(store.position, meeting.duration), total: max(1, meeting.duration))
-                                Text(clock(meeting.duration)).monospacedDigit().foregroundStyle(.secondary)
+                                SeekBar(store: store, duration: meeting.duration).id(meeting.id)
                             }
                         }
                     }.padding(22)
@@ -308,9 +308,14 @@ struct LibraryView: View {
                 Toggle("字幕", isOn: $store.captionVisible).toggleStyle(.switch)
                 Spacer()
             }
-            TextField("输入笔记，回车保存", text: $store.note).onSubmit {
-                if !store.note.isEmpty { store.mark(store.note); store.note = "" }
-            }
+            TextField("输入笔记，回车保存", text: $store.note)
+                .focused($noteFocused)
+                .onChange(of: store.focusNote, initial: true) {
+                    if store.focusNote { noteFocused = true; store.focusNote = false }
+                }
+                .onSubmit {
+                    if !store.note.isEmpty { store.mark(store.note); store.note = "" }
+                }
         }.padding().background(.bar)
     }
 }
@@ -444,5 +449,25 @@ final class Lifecycle: NSObject, NSApplicationDelegate {
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+}
+
+struct SeekBar: View {
+    @ObservedObject var store: Store
+    let duration: Double
+    @State private var target: Double?
+
+    var body: some View {
+        Text(clock(target ?? store.position)).monospacedDigit()
+        Slider(value: Binding(get: { target ?? min(duration, store.position) }, set: { target = $0 }),
+               in: 0...max(0.01, duration), onEditingChanged: { editing in
+            if !editing, let value = target {
+                store.play(at: value)
+                target = nil
+            }
+        })
+        .accessibilityLabel("播放进度")
+        .disabled(duration <= 0)
+        Text(clock(duration)).monospacedDigit().foregroundStyle(.secondary)
     }
 }

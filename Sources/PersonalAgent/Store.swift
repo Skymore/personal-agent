@@ -27,6 +27,7 @@ final class Store: ObservableObject {
     @Published var position = 0.0
     @Published var playing = false
     @Published var note = ""
+    @Published var focusNote = false
     @Published var captionVisible = true
     let player = AVPlayer()
     private var observer: Any?
@@ -153,6 +154,7 @@ final class Store: ObservableObject {
             paused = false
             muted = false
             note = ""
+            focusNote = false
             timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.elapsed = self?.recorder?.elapsed ?? 0 }
             }
