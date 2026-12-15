@@ -1,0 +1,79 @@
+using NAudio.Wave;
+using PersonalAgent.Core;
+using Windows.Media.Editing;
+using Windows.Media.MediaProperties;
+using Windows.Media.Transcoding;
+using Windows.Storage;
+using Windows.UI;
+
+namespace PersonalAgent;
+
+sealed record ScreenPart(string File, TimeSpan Start)
+{
+    public static IEnumerable<ScreenPart> Scan(string folder)
+    {
+        foreach (var file in Directory.EnumerateFiles(folder, "screen-*.mp4"))
+        {
+            if (long.TryParse(Path.GetFileNameWithoutExtension(file)[7..], out var ms))
+                yield return new(file, TimeSpan.FromMilliseconds(ms));
+        }
+    }
+}
+
+static class ScreenMovie
+{
+    public static async Task Export(string folder, string destination)
+    {
+        var parts = ScreenPart.Scan(folder).OrderBy(p => p.Start).ToArray();
+        if (parts.Length == 0) throw new InvalidOperationException("这条记录没有录屏。");
+        var mix = new MeetingMix(folder);
+        if (mix.Frames == 0) throw new InvalidOperationException("这条记录没有音频。");
+        var composition = new MediaComposition();
+        var temp = Guid.NewGuid().ToString();
+        var audio = Path.Combine(Path.GetTempPath(), temp + ".wav");
+        var movie = Path.Combine(Path.GetDirectoryName(destination)!, temp + ".mp4");
+        try
+        {
+            void FillTo(TimeSpan start)
+            {
+                var gap = start - composition.Duration;
+                if (gap > TimeSpan.Zero)
+                    composition.Clips.Add(MediaClip.CreateFromColor(Color.FromArgb(255, 0, 0, 0), gap));
+            }
+            uint width = 0, height = 0;
+            foreach (var part in parts)
+            {
+                var file = await StorageFile.GetFileFromPathAsync(part.File);
+                var clip = await MediaClip.CreateFromFileAsync(file);
+                var format = clip.GetVideoEncodingProperties();
+                width = Math.Max(width, format.Width);
+                height = Math.Max(height, format.Height);
+                FillTo(part.Start);
+                var overlap = composition.Duration - part.Start;
+                if (overlap >= clip.OriginalDuration) continue;
+                if (overlap > TimeSpan.Zero) clip.TrimTimeFromStart = overlap;
+                composition.Clips.Add(clip);
+            }
+            FillTo(TimeSpan.FromSeconds(mix.Frames / (double)AudioSession.Rate));
+            WaveFileWriter.CreateWaveFile16(audio, mix);
+            var wav = await StorageFile.GetFileFromPathAsync(audio);
+            composition.BackgroundAudioTracks.Add(await BackgroundAudioTrack.CreateFromFileAsync(wav));
+            var directory = await StorageFolder.GetFolderFromPathAsync(Path.GetDirectoryName(movie)!);
+            var output = await directory.CreateFileAsync(Path.GetFileName(movie));
+            var profile = MediaEncodingProfile.CreateMp4(VideoEncodingQuality.HD1080p);
+            profile.Video.Width = width;
+            profile.Video.Height = height;
+            profile.Video.FrameRate.Numerator = ScreenEncoder.Fps;
+            profile.Video.FrameRate.Denominator = 1;
+            var result = await composition.RenderToFileAsync(output, MediaTrimmingPreference.Precise, profile);
+            if (result != TranscodeFailureReason.None) throw new InvalidOperationException($"视频导出失败 · {result}");
+            File.Move(movie, destination, true);
+        }
+        finally
+        {
+            composition.BackgroundAudioTracks.Clear();
+            File.Delete(audio);
+            File.Delete(movie);
+        }
+    }
+}

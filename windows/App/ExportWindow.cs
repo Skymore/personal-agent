@@ -26,6 +26,8 @@ sealed partial class MainWindow
             picker.FileTypeChoices.Add("WebVTT 字幕", new[] { ".vtt" });
             picker.FileTypeChoices.Add("MP3 混合音频", new[] { ".mp3" });
             picker.FileTypeChoices.Add("M4A 混合音频", new[] { ".m4a" });
+            if (ScreenPart.Scan(library.Folder(meeting.Id)).Any())
+                picker.FileTypeChoices.Add("MP4 录屏与混合音频", new[] { ".mp4" });
             var destination = await picker.PickSaveFileAsync();
             dialogOpen = false;
             if (destination == null || closed) return;
@@ -35,7 +37,9 @@ sealed partial class MainWindow
             exporting = true;
             export.IsEnabled = false;
             export.Content = "导出中…";
-            await Task.Run(() => Export.Save(meeting, cues, folder, path));
+            if (Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase))
+                await Task.Run(() => ScreenMovie.Export(folder, path));
+            else await Task.Run(() => Export.Save(meeting, cues, folder, path));
             if (!closed && capture == null) status.Text = "已导出 " + Path.GetFileName(path);
         }
         catch (Exception ex) { if (!closed) status.Text = "导出失败 · " + ex.Message; }
