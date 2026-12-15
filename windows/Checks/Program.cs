@@ -253,6 +253,27 @@ try
     var afterDamage = new MeetingMix(damagedFolder, start: 2, skipped: () => unreadable++);
     Check(unreadable == 2 && afterDamage.Read(sample, 0, 160) == 160 && sample.All(v => v == .1875f), "short WAV");
     Console.WriteLine("PASS damaged WAV isolation, 10 ms render blocks, strict export and resumed dual-track playback");
+    var soloFolder = Directory.CreateDirectory(Path.Combine(root, "solo")).FullName;
+    var duet = new AudioSession(soloFolder, _ => { });
+    duet.Append("mic", Enumerable.Repeat((short)26000, 16000).ToArray(), 0);
+    duet.Finish();
+    var mono = new MeetingMix(soloFolder);
+    Check(mono.Read(sample, 0, 160) == 160 && sample.All(v => v == 26000f / 32768), "single track level");
+    duet.Append("system", Enumerable.Repeat((short)22000, 8000).ToArray(), 0);
+    duet.Finish();
+    var monitor = new MeetingMix(soloFolder, start: .47, duration: 1);
+    foreach (var (solo, level) in new (string?, int)[] {
+        (null, 24000), ("mic", 26000), ("system", 22000), ("system", 0), ("mic", 26000), (null, 13000)
+    })
+    {
+        monitor.Solo = solo;
+        Check(monitor.Read(sample, 0, 160) == 160 && sample.All(v => v == level / 32768f),
+            "switch playback source across gap");
+    }
+    var exportMix = new MeetingMix(soloFolder);
+    Check(exportMix.Read(sample, 0, 160) == 160 && sample.All(v => v == 24000f / 32768), "independent export mix");
+    Console.WriteLine("PASS mixed and solo levels across a gap, unchanged timeline and single-track volume");
+
     var boundaryFolder = Directory.CreateDirectory(Path.Combine(root, "boundary")).FullName;
     var accepted = new List<(long At, short[] Pcm)>();
     var segments = new List<SpeechChunk>();

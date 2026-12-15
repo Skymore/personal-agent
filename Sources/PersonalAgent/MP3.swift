@@ -7,7 +7,8 @@ enum MP3 {
 
     // Feed the mixed timeline to LAME in small buffers; even long recordings
     // need no intermediate uncompressed audio file.
-    static func encode(_ asset: AVAsset, to destination: URL, encoder: URL = executable) async throws {
+    static func encode(_ playback: Playback, to destination: URL, encoder: URL = executable) async throws {
+        let asset = playback.asset
         let tracks = try await asset.loadTracks(withMediaType: .audio)
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: [
@@ -19,6 +20,7 @@ enum MP3 {
             AVLinearPCMIsBigEndianKey: false,
             AVLinearPCMIsNonInterleaved: false
         ])
+        output.audioMix = playback.audioMix()
         reader.add(output)
         guard reader.startReading() else { throw reader.error ?? RecordingError.format }
         let task = Process()

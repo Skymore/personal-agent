@@ -218,6 +218,7 @@ sealed partial class MainWindow : Window
         discard.IsEnabled = !running && !stopping && ready && !generating && !exporting && !translating;
         repair.Content = repairing != null ? "停止补全" : translating ? "停止翻译" : "本地补全字幕";
         repair.IsEnabled = repairing != null || translating || (ready && !generating && !exporting);
+        trackPicker.Visibility = media.AudioTracks == 2 ? Visibility.Visible : Visibility.Collapsed;
         transport.Visibility = !running && HasMedia ? Visibility.Visible : Visibility.Collapsed;
         follow.Visibility = Selected != null && (running || HasMedia) ? Visibility.Visible : Visibility.Collapsed;
         follow.Content = running ? "跟随实时" : "跟随播放";

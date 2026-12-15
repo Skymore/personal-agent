@@ -37,6 +37,11 @@ final class Store: ObservableObject {
     @Published var focusCue: String?
     @Published var captionVisible = true
     let player = AVPlayer()
+    private var playback: Playback?
+    var dualAudio: Bool { playback?.dualAudio ?? media?.dualAudio ?? false }
+    @Published var solo: Track? {
+        didSet { player.currentItem?.audioMix = playback?.audioMix(solo: solo) }
+    }
     private var observer: Any?
     private var itemStatus: NSKeyValueObservation?
     private var rateObserver: NSKeyValueObservation?
@@ -566,6 +571,8 @@ final class Store: ObservableObject {
         stopLoading()
         player.pause()
         player.replaceCurrentItem(with: nil)
+        playback = nil
+        solo = nil
         hasVideo = false
         position = 0
         playing = false
@@ -604,10 +611,12 @@ final class Store: ObservableObject {
                     await mediaTask?.value
                     try Task.checkCancellation()
                     guard let media, media.playable, let record = self.current else { return }
-                    let (item, skipped) = try await Playback.item(for: media, duration: record.duration)
+                    let mix = try await Playback.mix(media.clips, videos: media.videos, duration: record.duration)
                     try Task.checkCancellation()
-                    if skipped > 0 { error = "回放已跳过 \(skipped) 个无法读取的音视频分段，保留原时间位置。" }
-                    installPlayback(item)
+                    if mix.skipped > 0 { error = "回放已跳过 \(mix.skipped) 个无法读取的音视频分段，保留原时间位置。" }
+                    playback = mix
+                    if !mix.dualAudio { solo = nil }
+                    installPlayback(mix.item(solo: solo))
                 }
                 if pendingSeek == nil, let item = player.currentItem, item.currentTime() >= item.duration {
                     pendingSeek = 0

@@ -35,11 +35,13 @@ sealed record ScreenPart(string File, TimeSpan Start)
     }
 }
 
-readonly record struct MeetingMedia(bool Audio, bool Video, double Duration)
+readonly record struct MeetingMedia(int AudioTracks, bool Video, double Duration)
 {
+    public bool Audio => AudioTracks != 0;
+
     public static async Task<MeetingMedia> Inspect(string folder, Meeting meeting)
     {
-        var audio = AudioPart.Scan(folder).Any();
+        int audio = AudioPart.Scan(folder).Where(p => p.End > p.Frame).Select(p => p.Track).Distinct().Take(2).Count();
         var videos = ScreenPart.Scan(folder);
         if (meeting.Finished) return new(audio, videos.Any(), meeting.Duration);
         foreach (var part in videos.OrderByDescending(p => p.Start))

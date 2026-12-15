@@ -21,13 +21,16 @@ extension Library {
 struct PlaybackFiles {
     let clips: [Clip]
     let videos: [VideoPart]
+    let dualAudio: Bool
 
     static func load(_ id: UUID, library: Library) async throws -> PlaybackFiles {
         try Task.checkCancellation()
         let files = try library.mediaFiles(id)
         try Task.checkCancellation()
-        return PlaybackFiles(clips: files.compactMap(Clip.init(url:)),
-                             videos: files.compactMap(VideoPart.init(url:)).sorted { $0.time < $1.time })
+        let clips = files.compactMap(Clip.init(url:))
+        return PlaybackFiles(clips: clips,
+                             videos: files.compactMap(VideoPart.init(url:)).sorted { $0.time < $1.time },
+                             dualAudio: clips.contains { $0.track != clips.first?.track })
     }
 
     func recoveredVideoEnd() async throws -> Double? {
@@ -59,21 +62,38 @@ extension VideoPart {
     }
 }
 
-enum Playback {
-    @MainActor
-    static func item(for files: PlaybackFiles, duration: Double) async throws -> (AVPlayerItem, Int) {
-        try Task.checkCancellation()
-        let (asset, layout, skipped) = try await mix(files.clips, videos: files.videos, duration: duration)
-        let item = AVPlayerItem(asset: asset)
-        item.videoComposition = layout
-        return (item, skipped)
+struct Playback {
+    let asset = AVMutableComposition()
+    private(set) var layout: AVVideoComposition?
+    private(set) var skipped = 0
+    private var audio: [Track: AVMutableCompositionTrack] = [:]
+
+    var dualAudio: Bool { audio.count == 2 }
+
+    func audioMix(solo: Track? = nil) -> AVAudioMix? {
+        guard dualAudio else { return nil }
+        let mix = AVMutableAudioMix()
+        // Leave headroom for simultaneous full-scale speakers. Solo uses the original level.
+        mix.inputParameters = audio.map { source, track in
+            let input = AVMutableAudioMixInputParameters(track: track)
+            input.setVolume(solo == nil ? 0.5 : (source == solo ? 1 : 0), at: .zero)
+            return input
+        }
+        return mix
     }
 
-    static func mix(_ clips: [Clip], videos: [VideoPart] = [], duration: Double = 0) async throws
-        -> (asset: AVMutableComposition, layout: AVVideoComposition?, skipped: Int) {
+    @MainActor
+    func item(solo: Track? = nil) -> AVPlayerItem {
+        let item = AVPlayerItem(asset: asset)
+        item.videoComposition = layout
+        item.audioMix = audioMix(solo: solo)
+        return item
+    }
+
+    static func mix(_ clips: [Clip], videos: [VideoPart] = [], duration: Double = 0) async throws -> Playback {
         guard !clips.isEmpty || !videos.isEmpty else { throw RecordingError.empty }
-        let result = AVMutableComposition()
-        var skipped = 0
+        var playback = Playback()
+        let result = playback.asset
         var longest: AVMutableCompositionTrack?
         var audioEnd = CMTime.zero
         for source in Track.allCases {
@@ -88,14 +108,15 @@ enum Playback {
                 guard let audio = try? await file.loadTracks(withMediaType: .audio).first,
                       let range = try? await audio.load(.timeRange), range.duration > .zero else {
                     try Task.checkCancellation()
-                    skipped += 1
+                    playback.skipped += 1
                     continue
                 }
                 let at = max(end, CMTime(seconds: clip.time, preferredTimescale: 16000))
                 try track.insertTimeRange(range, of: audio, at: at)
                 end = at + range.duration
             }
-            if end == .zero { result.removeTrack(track) }
+            if end == .zero { result.removeTrack(track); continue }
+            playback.audio[source] = track
             if end > audioEnd { longest = track; audioEnd = end }
         }
         guard longest != nil || !videos.isEmpty else { throw RecordingError.unreadableMedia }
@@ -115,7 +136,7 @@ enum Playback {
             let frame = CMTime(value: 1, timescale: 16000)
             try destination.insertTimeRange(CMTimeRange(start: .zero, duration: frame), of: track, at: target - frame)
         }
-        guard !videos.isEmpty else { return (result, nil, skipped) }
+        guard !videos.isEmpty else { return playback }
         guard let video = result.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
         else { throw RecordingError.video }
         var frames: [(time: CMTime, size: CGSize)] = []
@@ -128,7 +149,7 @@ enum Playback {
                   let range = try? await source.load(.timeRange), range.duration > .zero,
                   let size = try? await source.load(.naturalSize), size.width > 0, size.height > 0 else {
                 try Task.checkCancellation()
-                skipped += 1
+                playback.skipped += 1
                 continue
             }
             let at = max(end, CMTime(seconds: part.time, preferredTimescale: 1000))
@@ -141,7 +162,7 @@ enum Playback {
         if frames.isEmpty {
             guard longest != nil else { throw RecordingError.unreadableMedia }
             result.removeTrack(video)
-            return (result, nil, skipped)
+            return playback
         }
         // AVFoundation otherwise stops rendering when the final screen clip ends.
         let total = try await result.load(.duration)
@@ -170,25 +191,27 @@ enum Playback {
         }
         instruction.layerInstructions = [layer]
         layout.instructions = [instruction]
-        return (result, layout, skipped)
+        playback.layout = layout
+        return playback
     }
 
     static func export(_ clips: [Clip], to url: URL, videos: [VideoPart] = [],
                        duration: Double = 0, encoder: URL = MP3.executable) async throws {
         let movie = url.pathExtension.lowercased() == "mp4"
         if movie && videos.isEmpty { throw RecordingError.noVideo }
-        let (asset, layout, skipped) = try await mix(clips, videos: videos, duration: duration)
-        guard skipped == 0 else { throw RecordingError.incompleteExport }
+        let playback = try await mix(clips, videos: videos, duration: duration)
+        guard playback.skipped == 0 else { throw RecordingError.incompleteExport }
         let fm = FileManager.default
         let temporary = url.deletingLastPathComponent().appending(path: "." + UUID().uuidString + "." + url.pathExtension)
         defer { try? fm.removeItem(at: temporary) }
         if url.pathExtension.lowercased() == "mp3" {
-            try await MP3.encode(asset, to: temporary, encoder: encoder)
+            try await MP3.encode(playback, to: temporary, encoder: encoder)
         } else {
             let preset = movie ? AVAssetExportPreset1920x1080 : AVAssetExportPresetAppleM4A
-            guard let session = AVAssetExportSession(asset: asset, presetName: preset)
+            guard let session = AVAssetExportSession(asset: playback.asset, presetName: preset)
             else { throw RecordingError.format }
-            if movie { session.videoComposition = layout }
+            session.audioMix = playback.audioMix()
+            if movie { session.videoComposition = playback.layout }
             try await session.export(to: temporary, as: movie ? .mp4 : .m4a)
         }
         try Task.checkCancellation()

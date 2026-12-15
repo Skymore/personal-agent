@@ -268,6 +268,9 @@ public sealed class MeetingMix : ISampleProvider
     readonly AudioPart[] parts;
     readonly TrackBuffer mic = new(), system = new();
     readonly Action? skipped;
+    readonly bool dualAudio;
+    // The UI changes the selection while WASAPI reads the next block.
+    public volatile string? Solo;
     long position;
     int firstPart;
     public long Frames { get; }
@@ -283,6 +286,7 @@ public sealed class MeetingMix : ISampleProvider
             skipped();
             return false;
         }).OrderBy(c => c.Frame).ToArray();
+        dualAudio = parts.Any(part => part.Track != parts[0].Track);
         // WASAPI loopback can stop emitting packets while the microphone is muted.
         long audioEnd = parts.Length == 0 ? 0 : parts.Max(c => c.End);
         Frames = parts.Length == 0 && !hasVideo ? 0 :
@@ -295,19 +299,21 @@ public sealed class MeetingMix : ISampleProvider
         count = (int)Math.Min(count, Frames - position);
         if (count == 0) return 0;
         Array.Clear(buffer, offset, count);
+        var source = dualAudio ? Solo : null;
+        float scale = dualAudio && source == null ? 1f / 65536 : 1f / 32768;
         while (firstPart < parts.Length && parts[firstPart].End <= position) firstPart++;
         for (int i = firstPart; i < parts.Length; i++)
         {
             var part = parts[i];
             if (part.Frame >= position + count) break;
-            if (part.End <= position) continue;
+            if (part.End <= position || (source != null && source != part.Track)) continue;
             long start = Math.Max(part.Frame, position);
             int length = (int)(Math.Min(part.End, position + count) - start);
             var samples = (part.Track == "mic" ? mic : system).Load(part, skipped);
             if (samples.IsEmpty) continue;
             var slice = samples.Slice((int)(start - part.Frame), length);
             for (int frame = 0; frame < length; frame++)
-                buffer[offset + start - position + frame] += slice[frame] / 65536f;
+                buffer[offset + start - position + frame] += slice[frame] * scale;
         }
         position += count;
         return count;

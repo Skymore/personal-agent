@@ -80,7 +80,7 @@ try
     File.WriteAllText(Path.Combine(root, "screen-5000.mp4"), "damaged");
     File.WriteAllText(Path.Combine(root, "screen-9000.mp4"), "damaged");
     var interrupted = await MeetingMedia.Inspect(root, Meeting.New(DateTimeOffset.UtcNow));
-    if (!interrupted.Video || !interrupted.Audio || Math.Abs(interrupted.Duration - 8) > .15)
+    if (!interrupted.Video || interrupted.AudioTracks != 2 || Math.Abs(interrupted.Duration - 8) > .15)
         throw new Exception($"readable tail {interrupted}");
     int skipped = 0;
     var (partial, _, _) = await ScreenMovie.Timeline(root, TimeSpan.FromSeconds(9), () => skipped++);

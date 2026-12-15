@@ -16,6 +16,9 @@ sealed partial class MainWindow
     readonly DispatcherTimer playClock = new() { Interval = TimeSpan.FromMilliseconds(200) };
     readonly DispatcherTimer seekDelay = new() { Interval = TimeSpan.FromMilliseconds(160) };
     readonly Grid transport = new() { ColumnSpacing = 12 };
+    readonly ComboBox trackPicker = new() { ItemsSource = new[] { "混合", "麦克风", "系统声音" }, SelectedIndex = 0 };
+    string? Solo => trackPicker.SelectedIndex switch { 1 => "mic", 2 => "system", _ => null };
+    MeetingMix? playback;
     WasapiOut? output;
     double playbackStart;
     bool movingSlider;
@@ -24,7 +27,13 @@ sealed partial class MainWindow
     {
         transport.ColumnDefinitions.Add(new());
         transport.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        transport.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         Grid.SetColumn(position, 1);
+        Grid.SetColumn(trackPicker, 2);
+        transport.Children.Add(trackPicker);
+        AutomationProperties.SetName(trackPicker, "回放音轨");
+        ToolTipService.SetToolTip(trackPicker, "仅切换回放音轨，导出仍为混合声音");
+        trackPicker.SelectionChanged += (_, _) => { if (playback != null) playback.Solo = Solo; };
         transport.Children.Add(seek);
         transport.Children.Add(position);
         AutomationProperties.SetName(seek, "回放位置");
@@ -90,6 +99,7 @@ sealed partial class MainWindow
     {
         StopPlayback();
         ClosePicture();
+        trackPicker.SelectedIndex = 0;
         follow.IsChecked = true;
         movingSlider = true;
         seek.Maximum = Math.Max(0.1, Selected?.Duration ?? 0);
@@ -117,6 +127,7 @@ sealed partial class MainWindow
         moviePlayer?.Pause();
         output?.Dispose();
         output = null;
+        playback = null;
         play.Content = "回放";
     }
 
@@ -134,6 +145,8 @@ sealed partial class MainWindow
                     if (output == player) status.Text = "回放已跳过无法读取的音频分段，保留原时间位置。";
                 }));
             if (mix.Frames == 0) { StopPlayback(); status.Text = "没有可播放的音视频"; return; }
+            playback = mix;
+            mix.Solo = Solo;
             player.Init(mix.ToWaveProvider());
             player.PlaybackStopped += (_, e) => DispatcherQueue.TryEnqueue(() =>
             {

@@ -313,6 +313,7 @@ struct Checks {
         try await recoverKilledRecording()
         try await interruptionAndMix()
         try await quietTimeline()
+        try await dualTrackPlayback()
         try await screenOnlyPlayback()
         try await damagedPlayback()
         try await playbackRequests()
@@ -782,30 +783,12 @@ func quietTimeline() async throws {
     let timeline = try await Playback.mix(clips, duration: meeting.duration).asset
     let length = try await timeline.load(.duration)
     precondition(length.seconds == 9)
-    let tracks = try await timeline.loadTracks(withMediaType: .audio)
-    let reader = try AVAssetReader(asset: timeline)
-    let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: [
-        AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1,
-        AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
-        AVLinearPCMIsNonInterleaved: false
-    ])
-    reader.add(output)
-    precondition(reader.startReading())
-    var frame = 0
-    while let sample = output.copyNextSampleBuffer() {
-        let block = sample.dataBuffer!
-        var data = [Int16](repeating: 0, count: sample.numSamples)
-        let status = data.withUnsafeMutableBytes { buffer in
-            CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: buffer.count, destination: buffer.baseAddress!)
-        }
-        precondition(status == noErr)
-        for value in data {
-            let second = frame / 16000
-            precondition(value == (second == 2 || second == 5 ? 4096 : 0))
-            frame += 1
-        }
+    let pcm = try await mixedPCM(timeline)
+    precondition(pcm.count == 9 * 16000)
+    for (frame, value) in pcm.enumerated() {
+        let second = frame / 16000
+        precondition(value == (second == 2 || second == 5 ? 4096 : 0))
     }
-    precondition(frame == 9 * 16000 && reader.status == .completed)
     let encoder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["LAME"]!)
     for ext in ["m4a", "mp3", "mp4"] {
         let file = db.root.appending(path: "quiet." + ext)

@@ -475,6 +475,15 @@ struct LibraryView: View {
                     }
                     .help(store.loading ? "取消加载" : store.playing ? "暂停播放" : "开始播放")
                     SeekBar(store: store, duration: meeting.duration).id(meeting.id)
+                    if store.dualAudio {
+                        Picker("回放音轨", selection: $store.solo) {
+                            Text("混合").tag(nil as Track?)
+                            Text("麦克风").tag(Track.mic as Track?)
+                            Text("系统声音").tag(Track.system as Track?)
+                        }
+                        .pickerStyle(.menu).labelsHidden().fixedSize()
+                        .help("仅切换回放音轨，导出仍为混合声音")
+                    }
                 }
             }
         }.padding(22)
