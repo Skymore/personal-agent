@@ -382,17 +382,18 @@ struct Checks {
 func convertCaptureBuffers() throws {
     let device = AudioCapture(folder: FileManager.default.temporaryDirectory, emit: { _ in },
                               failure: { _ in preconditionFailure() })
-    let formats: [(rate: Int, channels: UInt32, frames: Int, blocks: Int)] = [
-        (48000, 1, 4800, 10), (48000, 2, 4800, 10),
-        (44100, 1, 512, 500), (48000, 2, 512, 500), (16000, 1, 320, 50)
+    let formats: [(rate: Int, channels: UInt32, frames: Int, blocks: Int, solo: Int?)] = [
+        (48000, 1, 4800, 10, nil), (48000, 2, 4800, 10, nil),
+        (48000, 2, 4800, 10, 0), (48000, 2, 4800, 10, 1),
+        (44100, 1, 512, 500, nil), (48000, 2, 512, 500, nil), (16000, 1, 320, 50, nil)
     ]
-    for (rate, channels, frames, blocks) in formats {
+    for (rate, channels, frames, blocks, solo) in formats {
         let source = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: channels)!
         let input = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: AVAudioFrameCount(frames))!
         input.frameLength = input.frameCapacity
         for channel in 0..<Int(channels) {
             for index in 0..<frames {
-                input.floatChannelData![channel][index] = Float(sin(Double(index) * 0.1)) * 0.4
+                input.floatChannelData![channel][index] = solo == nil || solo == channel ? Float(sin(Double(index) * 0.1)) * 0.4 : 0
             }
         }
         var sample: CMSampleBuffer?
@@ -412,9 +413,12 @@ func convertCaptureBuffers() throws {
         }
         FileHandle.standardError.write(Data("Converted \(rate) Hz \(channels) channels, \(converted.count) samples, peak \(converted.max() ?? 0)\n".utf8))
         precondition(abs(converted.count - frames * blocks * 16000 / rate) <= 2)
-        precondition(converted.max()! > 5000)
+        // Exclude the filter transition when switching channels on the same converter.
+        let peak = converted.suffix(converted.count / 2).max()!
+        if solo != nil { precondition((6200...7100).contains(peak), "lost or unbalanced stereo channel") }
+        else { precondition(peak > 12000) }
     }
-    print("PASS capture format changes and fractional 44.1/48 kHz resampling over 500 buffers")
+    print("PASS left-only and right-only stereo downmix, format changes and fractional 44.1/48 kHz resampling")
 }
 
 func syntheticMovie(_ file: URL, width: Int, height: Int) async throws {

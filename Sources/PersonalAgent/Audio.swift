@@ -349,6 +349,8 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
                 into: input.mutableAudioBufferList) == noErr else { throw RecordingError.format }
         if converters[track]?.inputFormat != source {
             converters[track] = AVAudioConverter(from: source, to: format)
+            // Without downmixing, mono conversion keeps only the first input channel.
+            converters[track]?.downmix = source.channelCount > 1
             converters[track]?.primeMethod = .none
         }
         let capacity = AVAudioFrameCount(ceil(Double(sample.numSamples) * 16000 / source.sampleRate))

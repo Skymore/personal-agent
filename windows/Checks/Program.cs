@@ -879,6 +879,20 @@ foreach (int rate in new[] { 44100, 48000 })
     Console.WriteLine($"rate {rate}, frames {frames} vs expected {512 * 500 * 16000d / rate}");
     Check(Math.Abs(frames - 512 * 500 * 16000d / rate) < 20, "duration conversion");
 }
+foreach (int channels in new[] { 2, 6, 8 })
+{
+    var format = new NAudio.Wave.WaveFormatExtensible(48000, 32, channels);
+    for (int solo = 0; solo < channels; solo++)
+    {
+        var input = new float[4800 * channels];
+        for (int i = 0; i < 4800; i++) input[i * channels + solo] = 0.5f;
+        var bytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(input.AsSpan()).ToArray();
+        var pcm = new Resampler(format).Convert(bytes, bytes.Length);
+        Check(pcm.Length == 1584 && Math.Abs(pcm[800] - 16384 / channels) < 8,
+            $"downmix of channel {solo + 1}/{channels} produced {pcm[800]}");
+    }
+}
+Console.WriteLine("PASS every stereo, 5.1 and 7.1 input channel contributes to the mono recording");
 if (args.Length == 3)
 {
     List<Cue> transcript = [];
