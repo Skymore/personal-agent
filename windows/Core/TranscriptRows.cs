@@ -7,6 +7,7 @@ namespace PersonalAgent.Core;
 public sealed class TranscriptRows : ObservableCollection<Cue>
 {
     double longest;
+    Cue[] previews = [];
 
     public TranscriptRows(IEnumerable<Cue> ordered) : base(ordered)
     {
@@ -25,7 +26,31 @@ public sealed class TranscriptRows : ObservableCollection<Cue>
         return low;
     }
 
+    // The two live rows exist only in the displayed collection. Stable timestamps
+    // let WinUI replace the text without removing and reinserting the item.
+    public bool ShowPreviews(IReadOnlyCollection<Cue> current)
+    {
+        if (previews.SequenceEqual(current)) return false;
+        foreach (var previous in previews)
+            if (!current.Any(c => c.Id == previous.Id && c.Time == previous.Time)) Remove(previous);
+        foreach (var cue in current)
+            if (!previews.Contains(cue)) InsertOrReplace(cue);
+        previews = current.ToArray();
+        return true;
+    }
+
     public bool Upsert(Cue cue)
+    {
+        var draft = previews.FirstOrDefault(c => c.Id == cue.Id);
+        if (draft != null)
+        {
+            previews = previews.Where(c => c.Id != cue.Id).ToArray();
+            if (draft.Time != cue.Time) Remove(draft);
+        }
+        return InsertOrReplace(cue) || draft != null;
+    }
+
+    bool InsertOrReplace(Cue cue)
     {
         longest = Math.Max(longest, cue.End - cue.Time);
         int at = After(cue.Time);
@@ -54,10 +79,10 @@ public sealed class TranscriptRows : ObservableCollection<Cue>
     {
         query = query.Trim();
         if (query.Length == 0) return [];
-        return this.Where(c => c.Text.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        return this.Where(c => !previews.Contains(c) && (c.Text.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             c.Translation?.Contains(query, StringComparison.OrdinalIgnoreCase) == true ||
             c.SpeakerName?.Contains(query, StringComparison.OrdinalIgnoreCase) == true ||
-            c.Speaker?.Contains(query, StringComparison.OrdinalIgnoreCase) == true).ToList();
+            c.Speaker?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)).ToList();
     }
 
     public Cue? Playing(double time)
@@ -65,7 +90,7 @@ public sealed class TranscriptRows : ObservableCollection<Cue>
         for (int i = After(time) - 1; i >= 0 && this[i].Time >= time - longest; i--)
         {
             var cue = this[i];
-            if (cue.Track != null && time < cue.End) return cue;
+            if (cue.Track != null && time < cue.End && !previews.Contains(cue)) return cue;
         }
         return null;
     }

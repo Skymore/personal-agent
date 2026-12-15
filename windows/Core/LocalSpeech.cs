@@ -185,7 +185,8 @@ public sealed class LiveCaptions
     static IEnumerable<Cue> Latest(IEnumerable<Cue> cues) => cues.OrderBy(c => c.End)
         .ThenBy(c => c.Time).ThenBy(c => c.Id, StringComparer.Ordinal).TakeLast(2);
 
-    IEnumerable<Cue> Visible => Latest(finals.Concat(previews.Values));
+    public IReadOnlyCollection<Cue> Previews => previews.Values;
+    IEnumerable<Cue> Visible => Latest(finals.Concat(Previews));
 
     public void Update(Cue cue, bool final, long start = 0)
     {

@@ -151,7 +151,13 @@ sealed partial class MainWindow
 
     void ShowRecent()
     {
-        var text = liveCaptions.Text(preferences.CaptionMode);
+        var viewingLive = active != null && Selected?.Id == active.Id;
+        if (viewingLive && reading == null)
+        {
+            var changed = rows.ShowPreviews(liveCaptions.Previews);
+            if (changed && follow.IsChecked == true && rows.Count > 0) transcript.ScrollIntoView(rows[^1]);
+        }
+        var text = viewingLive ? "" : liveCaptions.Text(preferences.CaptionMode);
         string details = liveCaptions.Details;
         var message = liveCaptions.Warning + (details.Length == 0 ? "" : " · " + details);
         preview.Text = message.Length == 0 ? text : $"{message}\n{text}".TrimEnd();

@@ -193,7 +193,12 @@ sealed partial class MainWindow : Window
         UpdateMatches();
         transcript.ItemsSource = rows;
         ResetPlayback();
-        if (Selected is not { } meeting) { Refresh(); return; }
+        if (Selected is not { } meeting)
+        {
+            if (active != null) ShowRecent();
+            Refresh();
+            return;
+        }
         using var request = new CancellationTokenSource();
         reading = request;
         Refresh();
@@ -226,7 +231,11 @@ sealed partial class MainWindow : Window
             if (reading == request)
             {
                 reading = null;
-                if (!closed) Refresh();
+                if (!closed)
+                {
+                    if (active != null) ShowRecent();
+                    Refresh();
+                }
             }
         }
     }
@@ -316,6 +325,7 @@ sealed partial class MainWindow : Window
                 try { await FinishSpeech(); }
                 catch (Exception speechError) { status.Text += " · " + speechError.Message; }
                 if (translations.Remove(meeting.Id, out var queued)) queued.Cancel();
+                rows.ShowPreviews([]);
                 active = null;
                 stopping = false;
                 if (Directory.Exists(library.Folder(meeting.Id)) && !AudioPart.Scan(library.Folder(meeting.Id)).Any()) library.RemoveEmpty(meeting.Id);
@@ -344,6 +354,7 @@ sealed partial class MainWindow : Window
         draining.Add(finished.Id);
         await finishVideo;
         capture = null;
+        rows.ShowPreviews([]);
         active = null;
         stopping = false;
         preview.Text = "";

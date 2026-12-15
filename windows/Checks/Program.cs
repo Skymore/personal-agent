@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using PersonalAgent.Core;
 
 static void Check(bool pass, string name)
@@ -870,6 +871,46 @@ Check(timeline.Playing(5000.6)?.Id == "remote" && timeline.Playing(5000.9) == nu
 Check(timeline.Upsert(new("delayed", 4999.9, 5001, "system", "补全")) &&
       timeline.Playing(5000.95)?.Id == "delayed", "earlier overlapping caption");
 Console.WriteLine("PASS 10,000 ordered cues, overlapping tracks, notes and delayed translations");
+
+var liveRows = new TranscriptRows(timeline);
+var rowPreview = new LiveCaptions();
+var micPreview = new Cue("draft-mic", 10001, 10002, "mic", "待定");
+var remotePreview = new Cue("draft-system", 10000, 10003, "system", "远端");
+rowPreview.Update(micPreview, false);
+rowPreview.Update(remotePreview, false);
+Check(liveRows.ShowPreviews(rowPreview.Previews) && liveRows[^2] == remotePreview && liveRows[^1] == micPreview &&
+    !liveRows.ShowPreviews(rowPreview.Previews), "show both live tracks in time order without duplicate updates");
+var rowEvents = new List<NotifyCollectionChangedAction>();
+liveRows.CollectionChanged += (_, change) => rowEvents.Add(change.Action);
+for (int tick = 0; tick < 100; tick++)
+{
+    rowPreview.Update(micPreview with { Text = $"待定 {tick}" }, false);
+    liveRows.ShowPreviews(rowPreview.Previews);
+}
+Check(rowEvents.Count == 100 && rowEvents.All(e => e == NotifyCollectionChangedAction.Replace)
+    && liveRows[^1].Text == "待定 99" && liveRows.Matches("待定").Count == 0 && liveRows.Playing(10001) == null,
+    "replace only the changing preview and exclude it from search and playback");
+var shifted = remotePreview with { Time = 10001.5 };
+rowPreview.Update(shifted, false);
+liveRows.ShowPreviews(rowPreview.Previews);
+Check(liveRows.Count == timeline.Count + 2 && liveRows[^1] == shifted, "revised preview start reorders the row");
+var settled = micPreview with { Text = "定稿" };
+rowEvents.Clear();
+liveRows.Upsert(settled);
+rowPreview.Update(settled, true);
+liveRows.ShowPreviews(rowPreview.Previews);
+Check(rowEvents.Single() == NotifyCollectionChangedAction.Replace &&
+    liveRows.Matches("定稿").Single() == settled && liveRows.Playing(10001) == settled,
+    "final replaces live row in place and becomes searchable");
+rowPreview.Update(shifted with { Text = "" }, true);
+liveRows.ShowPreviews(rowPreview.Previews);
+Check(liveRows.Count == timeline.Count + 1 && liveRows[^1] == settled, "clear only the interrupted track");
+liveRows.ShowPreviews([shifted]);
+liveRows.Upsert(remotePreview);
+liveRows.ShowPreviews([]);
+Check(liveRows.Count == timeline.Count + 2 && liveRows[^2] == remotePreview && liveRows[^1] == settled,
+    "final with adjusted start replaces a draft without leaving stale text");
+Console.WriteLine("PASS in-place live transcript, corrected timestamps and interrupted speech across 10,000 rows");
 
 foreach (int rate in new[] { 44100, 48000 })
 {
