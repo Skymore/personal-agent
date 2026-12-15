@@ -107,6 +107,7 @@ struct Checks {
         try convertCaptureBuffers()
         searchAndSubtitles()
         try catalogChecks()
+        try recallChecks()
         try calendarChecks()
         try await dailyReportChecks()
         try await interruptionAndMix()

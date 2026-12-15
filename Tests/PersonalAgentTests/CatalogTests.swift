@@ -104,3 +104,24 @@ func calendarChecks() throws {
     precondition(record.title == "My own title" && record.calendarLink == nil)
     print("PASS calendar boundaries, ambiguous events, attendee lookup and manual title preservation")
 }
+
+func recallChecks() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try Library(root: root).catalog
+    let one = Meeting(title: "周一", project: "Alpha", finished: true)
+    let two = Meeting(title: "周二", project: "Beta", finished: true)
+    let three = Meeting(title: "周三", project: "Beta", finished: true)
+    for m in [one, two, three] { try store.save(m) }
+    try store.save(Cue(id: "x", time: 8, end: 10, track: .system, text: "选择 SQLite 数据库"), in: one.id)
+    try store.save(Cue(id: "x", time: 12, end: 14, track: .mic, text: "SQLite 已上线"), in: two.id)
+    try store.save(Cue(id: "x", time: 15, end: 18, track: .mic, text: "SQLite excluded"), in: three.id)
+    let question = "Why did Alpha choose SQLite?"
+    let hits = try Recall.retrieve(question, meetings: [one, two], root: root)
+    precondition(hits.map(\.meetingID) == [one.id, two.id])
+    let prompt = Recall.prompt(question: question, sources: hits)
+    precondition(prompt.contains("[1]") && prompt.contains("00:00:12") && !prompt.contains("excluded"))
+    let chinese = try Recall.retrieve("数据库", meetings: [one, two, three], root: root)
+    precondition(chinese.first?.meetingID == one.id)
+    print("PASS cross-meeting recall, project ranking, scope and source timestamps")
+}

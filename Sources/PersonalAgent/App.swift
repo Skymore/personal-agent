@@ -118,6 +118,7 @@ struct LibraryView: View {
     @State private var term = ""
     @State private var editing: Meeting?
     @State private var daily = false
+    @State private var recall = false
 
     var results: [Meeting] {
         store.meetings.filter { meeting in
@@ -135,6 +136,9 @@ struct LibraryView: View {
                     Label("含重点和笔记", systemImage: "bookmark").tag("notes")
                 }
                 Section("回顾") {
+                    Button { recall = true } label: {
+                        Label("跨会议问答", systemImage: "text.bubble")
+                    }.buttonStyle(.plain)
                     Button { daily = true } label: {
                         Label("每日总结", systemImage: "calendar")
                     }.buttonStyle(.plain)
@@ -262,6 +266,17 @@ struct LibraryView: View {
                     Label(store.liveID == nil ? "开始录音" : "结束录音",
                           systemImage: store.liveID == nil ? "record.circle" : "stop.fill")
                 }.disabled(store.busy || store.videoBusy).tint(.red).buttonStyle(.borderedProminent)
+            }
+        }
+        .sheet(isPresented: $recall) {
+            RecallView(meetings: store.meetings.filter { $0.id != store.liveID }) { source in
+                category = "all"
+                term = ""
+                query = ""
+                hits = [:]
+                store.selected = source.meetingID
+                recall = false
+                store.play(at: source.cue.time)
             }
         }
         .sheet(isPresented: $daily) {
