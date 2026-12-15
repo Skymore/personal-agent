@@ -338,7 +338,9 @@ struct LibraryView: View {
                             .disabled(meeting.cues.isEmpty || store.summarizing.contains(meeting.id) || store.repairing == meeting.id || store.finalizing.contains(meeting.id))
                         ForEach(exportFormats(meeting), id: \.self) { ext in
                             Button("导出 " + ext.uppercased()) { store.export(ext) }
-                                .disabled(store.exporting != nil || store.pruning == meeting.id)
+                                .disabled(store.exporting != nil || store.pruning == meeting.id ||
+                                          (["md", "srt", "vtt"].contains(ext) && (store.finalizing.contains(meeting.id)
+                                           || store.repairing == meeting.id || store.translations[meeting.id] != nil)))
                         }
                         Divider()
                         Button("删除会议…", role: .destructive) { removal = meeting }
@@ -356,6 +358,11 @@ struct LibraryView: View {
             }
             if store.finalizing.contains(meeting.id) {
                 ProgressView("正在保存剩余字幕…").controlSize(.small)
+            } else if meeting.id != store.liveID && store.translations[meeting.id] != nil {
+                HStack {
+                    ProgressView("正在翻译剩余字幕…").controlSize(.small)
+                    Button("停止翻译") { store.stopTranslation(meeting.id) }
+                }
             } else if store.repairing == meeting.id {
                 HStack {
                     ProgressView("本地补全字幕", value: store.repairProgress)

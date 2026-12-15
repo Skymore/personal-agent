@@ -200,6 +200,7 @@ struct Checks {
         try await screenSegmentChecks()
         print("PASS timeline, search, subtitles, recovery, audio mix and M4A")
         try await cloudPipelineChecks()
+        await translationQueueChecks()
         try await whisperSample()
         if CommandLine.arguments.contains("--hour") { try await hourOfAudio() }
     }

@@ -55,3 +55,32 @@ func cloudPipelineChecks() async throws {
     precondition(reply == "模拟结果")
     print("PASS offline AWS worker pipes, PCM, gaps, resume, partial IDs and Converse")
 }
+
+@MainActor
+func translationQueueChecks() async {
+    var active = Set<Track>()
+    var finished: [Track: [String]] = [:]
+    var peak = 0
+    let queue = CaptionTranslations { cue in
+        let track = cue.track!
+        precondition(active.insert(track).inserted)
+        peak = max(peak, active.count)
+        try? await Task.sleep(for: .milliseconds(2))
+        finished[track, default: []].append(cue.id)
+        active.remove(track)
+    }
+    let ids = (0..<20).map(String.init)
+    for id in ids {
+        for track in Track.allCases {
+            queue.submit(Cue(id: id, time: 0, end: 1, track: track, text: "原文"))
+        }
+    }
+    queue.submit(Cue(id: "note", time: 0, end: 0, track: nil, text: "重点"))
+    await queue.drain()
+    precondition(peak == 2 && finished[.mic] == ids && finished[.system] == ids)
+    let cancelled = CaptionTranslations { _ in preconditionFailure("cancelled work started") }
+    cancelled.submit(Cue(id: "queued", time: 0, end: 1, track: .mic, text: "取消"))
+    cancelled.cancel()
+    await cancelled.drain()
+    print("PASS ordered dual-track translation, cancellation and note exclusion")
+}

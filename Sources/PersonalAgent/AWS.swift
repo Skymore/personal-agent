@@ -152,3 +152,37 @@ final class SpeechStream {
         }
     }
 }
+
+// A slow Bedrock request should not launch an extra process for every incoming sentence.
+@MainActor
+final class CaptionTranslations {
+    private var inputs: [Track: AsyncStream<Cue>.Continuation] = [:]
+    private var workers: [Task<Void, Never>] = []
+
+    init(translate: @escaping @MainActor (Cue) async -> Void) {
+        for track in Track.allCases {
+            let (stream, input) = AsyncStream<Cue>.makeStream()
+            inputs[track] = input
+            workers.append(Task {
+                for await cue in stream {
+                    guard !Task.isCancelled else { return }
+                    await translate(cue)
+                }
+            })
+        }
+    }
+
+    func submit(_ cue: Cue) {
+        guard let track = cue.track else { return }
+        inputs[track]?.yield(cue)
+    }
+
+    func cancel() {
+        for worker in workers { worker.cancel() }
+    }
+
+    func drain() async {
+        for input in inputs.values { input.finish() }
+        for worker in workers { await worker.value }
+    }
+}
