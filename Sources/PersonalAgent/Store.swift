@@ -29,6 +29,7 @@ final class Store: ObservableObject {
     @Published var error = ""
     @Published var previews: [String: Cue] = [:]
     @Published private var captionFailures = Set<Track?>()
+    private var streamStarts: [Track: Double] = [:]
     @Published var position = 0.0
     @Published var playing = false
     @Published var note = ""
@@ -260,12 +261,16 @@ final class Store: ObservableObject {
         startingID = id
         defer { startingID = nil }
         captionFailures.removeAll()
+        streamStarts.removeAll()
         func delivery(_ source: Track?) -> SpeechStream.Delivery {
-            { [weak self] result, final in
-                DispatchQueue.main.async { self?.receive(result, final: final, id: id, source: source) }
+            { [weak self] result, final, start in
+                DispatchQueue.main.async {
+                    self?.receive(result, final: final, id: id, source: source, streamStart: start)
+                }
             }
         }
-        let queue = options.speech || !Whisper.bundled.available ? nil : CaptionQueue(deliver: delivery(nil))
+        let local = delivery(nil)
+        let queue = options.speech || !Whisper.bundled.available ? nil : CaptionQueue { local($0, $1, 0) }
         streams = [:]
         if options.speech {
             for track in Track.allCases {
@@ -318,14 +323,24 @@ final class Store: ObservableObject {
         }
     }
 
-    func receive(_ result: Result<Cue, Error>, final: Bool, id: UUID, source: Track?) {
+    func receive(_ result: Result<Cue, Error>, final: Bool, id: UUID, source: Track?, streamStart: Double = 0) {
+        // A closed stream can still return finals. Keep them, but only the latest stream controls live status.
+        let active = liveID ?? startingID
+        var currentStream = active == id
+        if currentStream, let source {
+            let previous = streamStarts[source] ?? -1
+            currentStream = streamStart >= previous
+            if streamStart > previous {
+                streamStarts[source] = streamStart
+                previews = previews.filter { $0.value.track != source }
+            }
+        }
         switch result {
         case .failure(let reason):
-            let active = liveID ?? startingID
-            if active == id { captionFailures.insert(source) }
-            if active == nil || active == id { error = reason.localizedDescription }
+            if currentStream { captionFailures.insert(source) }
+            if active == nil || currentStream { error = reason.localizedDescription }
         case .success(let cue):
-            if (liveID ?? startingID) == id, !cue.text.isEmpty, captionFailures.contains(source) {
+            if currentStream, !cue.text.isEmpty, captionFailures.contains(source) {
                 captionFailures.remove(source)
             }
             if final {
@@ -333,7 +348,7 @@ final class Store: ObservableObject {
                 guard !cue.text.isEmpty else { return }
                 saveCue(cue, in: id)
                 translations[id]?.submit(cue)
-            } else if liveID == id {
+            } else if currentStream && liveID == id {
                 previews[cue.id] = cue.text.isEmpty ? nil : cue
             }
         }

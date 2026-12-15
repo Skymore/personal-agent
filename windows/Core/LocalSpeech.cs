@@ -114,6 +114,7 @@ public sealed class LiveCaptions
 {
     readonly Dictionary<string, Cue> recent = [];
     readonly Dictionary<string, string> failures = [];
+    readonly Dictionary<string, long> starts = [];
 
     public string Warning => failures.Count switch
     {
@@ -124,9 +125,20 @@ public sealed class LiveCaptions
     };
     public string Details => string.Join("\n", failures.Values.Distinct());
 
-    public void Fail(string source, string reason) => failures[source] = reason;
+    // Earlier pipes can still drain their final results after a pause or an input gap.
+    bool Current(string source, long start)
+    {
+        if (start < starts.GetValueOrDefault(source)) return false;
+        starts[source] = start;
+        return true;
+    }
 
-    public void Update(Cue cue)
+    public void Fail(string source, string reason, long start = 0)
+    {
+        if (Current(source, start)) failures[source] = reason;
+    }
+
+    public void Update(Cue cue, long start = 0)
     {
         if (cue.Track is not string track) return;
         var current = recent.GetValueOrDefault(track);
@@ -135,6 +147,7 @@ public sealed class LiveCaptions
             if (current?.Id == cue.Id) recent.Remove(track);
             return;
         }
+        if (!Current(track, start)) return;
         if (current != null && current.Time > cue.Time && current.Id != cue.Id) return;
         failures.Remove(track);
         failures.Remove("local");

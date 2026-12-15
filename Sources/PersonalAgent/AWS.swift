@@ -119,7 +119,7 @@ struct CloudCaption: Decodable {
 
 // One ordered pipe per track. A paused or muted source starts a new time base on resume.
 final class SpeechStream {
-    typealias Delivery = (Result<Cue, Error>, Bool) -> Void
+    typealias Delivery = (Result<Cue, Error>, Bool, Double) -> Void
     private let queue = DispatchQueue(label: "agent.transcribe")
     private let config: CloudOptions
     private let deliver: Delivery
@@ -143,7 +143,7 @@ final class SpeechStream {
         guard available.wait(timeout: .now()) == .success else {
             overloaded = true
             close()
-            deliver(.failure(CloudError.backlog), true)
+            deliver(.failure(CloudError.backlog), true, time)
             return
         }
         if time - expected > 0.25 { close() }
@@ -158,7 +158,7 @@ final class SpeechStream {
                 failed = true
                 // A broken pipe has a reader that will report the worker's specific error.
                 if let handle { try? handle.close() }
-                else { deliver(.failure(error as? CloudError ?? .speech(config.speechProvider)), true) }
+                else { deliver(.failure(error as? CloudError ?? .speech(config.speechProvider)), true, time) }
             }
         }
     }
@@ -181,7 +181,7 @@ final class SpeechStream {
                 // Closing an interrupted stream can leave its last partial without a final.
                 if var pending = preview {
                     pending.text = ""
-                    deliver(.success(pending), true)
+                    deliver(.success(pending), true, offset)
                 }
                 readers.leave()
             }
@@ -193,7 +193,7 @@ final class SpeechStream {
                     let cue = Cue(id: session + "-\(index)", time: offset + row.start, end: offset + row.end,
                                   track: track, text: row.text, speaker: row.speaker)
                     preview = row.final ? nil : cue
-                    deliver(.success(cue), row.final)
+                    deliver(.success(cue), row.final, offset)
                     if row.final { index += 1 }
                 }
                 var statuses = exits.makeAsyncIterator()
@@ -204,7 +204,7 @@ final class SpeechStream {
                 case 7: throw CloudError.speechTimeout(service)
                 default: throw CloudError.speech(service)
                 }
-            } catch { deliver(.failure(error as? CloudError ?? .speech(service)), true) }
+            } catch { deliver(.failure(error as? CloudError ?? .speech(service)), true, offset) }
         }
         if let key { try handle?.write(contentsOf: Data((key + "\n").utf8)) }
     }

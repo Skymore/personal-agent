@@ -90,13 +90,13 @@ sealed partial class MainWindow
     {
         var dir = AppContext.BaseDirectory;
         var service = cloud = CreateCloud();
-        void Error(string source, string text) => DispatcherQueue.TryEnqueue(() =>
+        void Error(string source, string text, long start = 0) => DispatcherQueue.TryEnqueue(() =>
         {
             if (closed || active?.Id != meeting.Id) return;
-            liveCaptions.Fail(source, text);
+            liveCaptions.Fail(source, text, start);
             ShowRecent();
         });
-        void Deliver(Cue cue, bool final) => DispatcherQueue.TryEnqueue(() =>
+        void Deliver(Cue cue, bool final, long start) => DispatcherQueue.TryEnqueue(() =>
         {
             if (closed || cue.Track == null) return;
             try
@@ -104,7 +104,7 @@ sealed partial class MainWindow
                 if (final && cue.Text.Length > 0) SaveCue(meeting, cue);
                 if (active?.Id == meeting.Id)
                 {
-                    liveCaptions.Update(cue);
+                    liveCaptions.Update(cue, start);
                     ShowRecent();
                 }
                 if (final && cue.Text.Length > 0) translations.GetValueOrDefault(meeting.Id)?.Submit(cue);
@@ -136,13 +136,13 @@ sealed partial class MainWindow
 
         if (service.Settings.Transcribe)
         {
-            micStream = new StreamingTrack(service, "mic", Deliver, message => Error("mic", message));
-            systemStream = new StreamingTrack(service, "system", Deliver, message => Error("system", message));
+            micStream = new StreamingTrack(service, "mic", Deliver, (message, start) => Error("mic", message, start));
+            systemStream = new StreamingTrack(service, "system", Deliver, (message, start) => Error("system", message, start));
         }
         else
         {
             speech = new LocalSpeech(Path.Combine(dir, "agent-speech.exe"), Path.Combine(dir, "ggml-tiny.bin"),
-                Deliver, message => Error("local", message), LocalLanguage);
+                (cue, final) => Deliver(cue, final, 0), message => Error("local", message), LocalLanguage);
         }
     }
 

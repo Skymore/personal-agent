@@ -190,7 +190,7 @@ public sealed class Cloud(string executable, CloudSettings settings, Func<string
 }
 
 // The WASAPI producer owns the current pipe. Closed pipes may still be delivering final results.
-public sealed class StreamingTrack(Cloud cloud, string track, Action<Cue, bool> deliver, Action<string> error)
+public sealed class StreamingTrack(Cloud cloud, string track, Action<Cue, bool, long> deliver, Action<string, long> error)
 {
     readonly List<Task> sessions = [];
     ChannelWriter<short[]>? current;
@@ -207,14 +207,17 @@ public sealed class StreamingTrack(Cloud cloud, string track, Action<Cue, bool> 
             current = pipe.Writer;
             sessions.Add(Task.Run(async () =>
             {
-                try { await cloud.RunStream(track, frame, pipe.Reader, deliver); }
-                catch (Exception ex) { error("云端字幕停止，录音继续保存。 " + ex.Message); }
+                try
+                {
+                    await cloud.RunStream(track, frame, pipe.Reader, (cue, final) => deliver(cue, final, frame));
+                }
+                catch (Exception ex) { error("云端字幕停止，录音继续保存。 " + ex.Message, frame); }
                 finally { pipe.Writer.TryComplete(); }
             }));
         }
         next = frame + samples.Length;
         if (!current.TryWrite(samples) && current.TryComplete())
-            error("云端识别积压，已停止发送此音轨。录音继续保存。");
+            error("云端识别积压，已停止发送此音轨。录音继续保存。", frame);
     }
 
     public void Close()

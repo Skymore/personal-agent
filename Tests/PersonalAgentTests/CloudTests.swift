@@ -60,7 +60,8 @@ func cloudPipelineChecks() async throws {
     let options = CloudOptions(executable: Bundle.main.executableURL!, region: "unit", profile: "test profile",
                                model: "mock", language: "zh", speechProvider: .transcribe, provider: .bedrock)
     let replies = OSAllocatedUnfairLock(initialState: [(Cue, Bool)]())
-    let stream = SpeechStream(.system, config: options) { result, final in
+    let stream = SpeechStream(.system, config: options) { result, final, start in
+        precondition([1, 4, 4.1].contains(start))
         if case .failure(let error) = result { preconditionFailure(error.localizedDescription) }
         replies.withLock { $0.append((try! result.get(), final)) }
     }
@@ -104,7 +105,7 @@ func cloudPipelineChecks() async throws {
             preconditionFailure("ignored AWS failure")
         } catch { precondition(error.localizedDescription == modelError.localizedDescription) }
         let failures = OSAllocatedUnfairLock(initialState: [String]())
-        let track = SpeechStream(.system, config: rejected) { result, _ in
+        let track = SpeechStream(.system, config: rejected) { result, _, _ in
             if case .failure(let error) = result { failures.withLock { $0.append(error.localizedDescription) } }
         }
         track.append(pcm, at: 0)
@@ -117,7 +118,8 @@ func cloudPipelineChecks() async throws {
     assembly.speechProvider = .assemblyAI
     assembly.readKey = { precondition($0 == .assemblyAI); return "synthetic-assembly" }
     let received = OSAllocatedUnfairLock(initialState: [(Cue, Bool)]())
-    let system = SpeechStream(.system, config: assembly) { result, final in
+    let system = SpeechStream(.system, config: assembly) { result, final, start in
+        precondition(start == 4.25)
         received.withLock { $0.append((try! result.get(), final)) }
     }
     system.append(pcm, at: 4.25)
@@ -128,7 +130,7 @@ func cloudPipelineChecks() async throws {
     precondition(rows[1].0.speaker == "A" && rows[1].0.time == 4.25 && rows[1].0.text == "定稿")
     for expected in [CloudError.assemblyAuth, .missingKey(.assemblyAI)] {
         let failures = OSAllocatedUnfairLock(initialState: [String]())
-        let mic = SpeechStream(.mic, config: assembly) { result, _ in
+        let mic = SpeechStream(.mic, config: assembly) { result, _, _ in
             if case .failure(let error) = result { failures.withLock { $0.append(error.localizedDescription) } }
         }
         mic.append(pcm, at: 0)
@@ -256,6 +258,18 @@ func captionOutageChecks() throws {
     remote.text = "恢复"
     store.receive(.success(remote), final: false, id: meeting.id, source: .system)
     precondition(store.captionWarning == nil && store.latest.last == remote)
+    store.receive(.failure(CloudError.backlog), final: true, id: meeting.id, source: .system, streamStart: 5)
+    precondition(store.previews[remote.id] == nil && store.previews[mic.id] == mic)
+    store.receive(.success(remote), final: false, id: meeting.id, source: .system, streamStart: 1)
+    precondition(store.previews[remote.id] == nil)
+    store.receive(.success(remote), final: true, id: meeting.id, source: .system, streamStart: 1)
+    let saved = try db.catalog.cue(remote.id, in: meeting.id)
+    precondition(saved == remote && store.captionWarning == "系统字幕异常")
+    let resumed = Cue(id: "new", time: 8, end: 9, track: .system, text: "继续")
+    store.receive(.success(resumed), final: false, id: meeting.id, source: .system, streamStart: 8)
+    store.receive(.failure(CloudError.awsAuth), final: true, id: meeting.id, source: .system, streamStart: 1)
+    precondition(store.captionWarning == nil && store.latest.last == resumed && !store.error.contains("AWS"))
+    print("PASS late cloud finals reach SQLite without changing the resumed stream status")
     store.receive(.failure(RecognitionError.failed), final: true, id: meeting.id, source: nil)
     precondition(store.captionWarning == "字幕异常")
     store.liveID = nil

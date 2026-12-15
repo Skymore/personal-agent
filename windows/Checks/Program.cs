@@ -679,7 +679,14 @@ liveCaptions.Update(oldCaption with { Text = "" });
 Check(liveCaptions.Warning != "" && !liveCaptions.Text("双语").Contains("译文"), "interrupted preview");
 liveCaptions.Update(new("c", 3, 4, "system", "恢复"));
 Check(liveCaptions.Warning == "" && !liveCaptions.Translate(oldCaption), "track recovery and stale translation");
+liveCaptions.Fail("system", "backlog", 96000);
+liveCaptions.Update(new("d", 4, 5, "system", "迟到的定稿"), 48000);
+Check(liveCaptions.Warning == "系统字幕异常" && liveCaptions.Details == "backlog", "late final cleared outage");
+liveCaptions.Update(new("e", 7, 8, "system", "恢复后"), 112000);
+liveCaptions.Fail("system", "late failure", 48000);
+Check(liveCaptions.Warning == "" && liveCaptions.Text("原文").Contains("恢复后"), "late outage after resume");
 Console.WriteLine("PASS per-track caption outage, continued speech, private error details and recovery");
+Console.WriteLine("PASS old cloud finals and failures cannot change the new stream status");
 
 var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 var translated = new System.Collections.Concurrent.ConcurrentQueue<Cue>();
@@ -723,8 +730,8 @@ foreach (var (profile, modelError, speechError) in new[] {
     try { await rejected.Converse("会议内容"); throw new Exception("ignored AWS error"); }
     catch (InvalidOperationException ex) { Check(ex.Message.Contains(modelError), "AWS text errors"); }
     var reported = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-    var track = new StreamingTrack(rejected, "system", (_, _) => throw new Exception("unexpected cue"),
-        message => reported.SetResult(message));
+    var track = new StreamingTrack(rejected, "system", (_, _, _) => throw new Exception("unexpected cue"),
+        (message, _) => reported.SetResult(message));
     track.Append(new short[800], 0);
     // No more audio or stop command should be required to observe a rejected connection.
     Check((await reported.Task.WaitAsync(TimeSpan.FromSeconds(5))).Contains(speechError), "AWS speech errors");
@@ -735,8 +742,11 @@ var assemblyOptions = cloud.Settings with { Transcribe = true, UseAssemblyAI = t
 var assembly = new Cloud(Environment.ProcessPath!, assemblyOptions, () => throw new Exception("wrong key"),
     () => "synthetic-assembly");
 var assemblyRows = new List<(Cue Cue, bool Final)>();
-var assemblyTrack = new StreamingTrack(assembly, "system", (cue, final) => assemblyRows.Add((cue, final)),
-    message => throw new Exception(message));
+var assemblyTrack = new StreamingTrack(assembly, "system", (cue, final, start) =>
+{
+    Check(start == 68000, "AssemblyAI stream start");
+    assemblyRows.Add((cue, final));
+}, (message, _) => throw new Exception(message));
 assemblyTrack.Append(Enumerable.Repeat((short)4096, 800).ToArray(), 68000);
 await assemblyTrack.Finish();
 Check(assemblyRows.Count == 2 && !assemblyRows[0].Final && assemblyRows[1].Final &&
@@ -746,7 +756,8 @@ foreach (var (service, expected) in new[] { (assembly, "AssemblyAI 拒绝访问"
     (new Cloud(Environment.ProcessPath!, assemblyOptions), "保存 AssemblyAI") })
 {
     var messages = new List<string>();
-    var track = new StreamingTrack(service, "mic", (_, _) => throw new Exception("unexpected caption"), messages.Add);
+    var track = new StreamingTrack(service, "mic", (_, _, _) => throw new Exception("unexpected caption"),
+        (message, _) => messages.Add(message));
     track.Append(Enumerable.Repeat((short)4096, 800).ToArray(), 0);
     await track.Finish();
     Check(messages.Single().Contains(expected), "AssemblyAI authentication");
@@ -783,7 +794,11 @@ using (var stop = new CancellationTokenSource())
 Console.WriteLine("PASS cancelling an in-flight Bedrock request stops the helper");
 var events = new System.Collections.Concurrent.ConcurrentQueue<(Cue Cue, bool Final)>();
 var failures = new System.Collections.Concurrent.ConcurrentQueue<string>();
-var stream = new StreamingTrack(cloud, "system", (cue, final) => events.Enqueue((cue, final)), failures.Enqueue);
+var stream = new StreamingTrack(cloud, "system", (cue, final, start) =>
+{
+    Check(start is 16000 or 64000 && cue.Time >= start / 16000d && cue.Time < start / 16000d + 1, "AWS stream start");
+    events.Enqueue((cue, final));
+}, (message, _) => failures.Enqueue(message));
 foreach (long frame in new[] { 16000, 64000 })
 {
     stream.Append(Enumerable.Repeat((short)4096, 1600).ToArray(), frame);
