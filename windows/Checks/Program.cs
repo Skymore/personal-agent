@@ -166,6 +166,11 @@ if (args.Length == 2 && args[0] == "--fake-model")
         int length = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(header);
         var samples = new byte[length];
         input.ReadExactly(samples);
+        if (args[1].StartsWith("stall:"))
+        {
+            File.WriteAllText(args[1][6..], "");
+            await Task.Delay(4000);
+        }
         if (args[1] == "timing")
             Check(length == 13120 && samples[6401] == 16, "full input for recognition");
         else Check(length > 0 && samples[1] is 16 or 32, "PCM from WAV");
@@ -510,6 +515,23 @@ try
     await repair.Finish();
     Check(localError == "" && repaired.Single().Id == "system-0.wav", "stop after first missing part");
     Console.WriteLine("PASS local repair preserves partial captions, ignores notes and stops between files");
+    using (var abort = new CancellationTokenSource())
+    {
+        var started = Path.Combine(root, "repair-waiting");
+        var blocked = new LocalSpeech(Environment.ProcessPath!, "--fake-model",
+            (cue, _) => repaired.Add(cue), e => localError = e, "stall:" + started, abort.Token);
+        var part = gap.First();
+        blocked.Submit(new(Path.GetFileName(part.File), part.Track, part.Frame, [], part.File));
+        var finished = blocked.Finish();
+        for (int i = 0; i < 500 && !File.Exists(started); i++) await Task.Delay(10);
+        Check(File.Exists(started), "repair worker did not receive PCM");
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        abort.Cancel();
+        await finished;
+        Console.WriteLine($"In-flight repair cancelled in {elapsed.ElapsedMilliseconds} ms");
+        Check(elapsed.ElapsedMilliseconds < 2000 && localError == "" && repaired.Count == 1, "late repair reply after cancellation");
+        Console.WriteLine("PASS local repair interruption during recognition without publishing the late reply");
+    }
     var mix = new MeetingMix(folder);
     var data = new float[mix.Frames];
     Check(mix.Read(data, 0, data.Length) == 160000, "mixed length");

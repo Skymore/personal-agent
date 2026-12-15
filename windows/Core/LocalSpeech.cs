@@ -20,6 +20,7 @@ public sealed class LocalSpeech
         worker = Task.Run(async () =>
         {
             try { await ProcessAudio(executable, model, deliver, error, language, cancellation); }
+            catch (Exception) when (cancellation.IsCancellationRequested) { }
             catch (Exception ex)
             {
                 foreach (var pending in partials.Values) deliver(pending with { Text = "" }, true);
@@ -61,11 +62,18 @@ public sealed class LocalSpeech
                 ArgumentList = { Path.GetFileName(model), language }
             }
         };
+        cancellation.ThrowIfCancellationRequested();
         process.Start();
+        // Only offline repair supplies a token. Closing the worker interrupts blocked pipe I/O.
+        using var stop = cancellation.Register(() =>
+        {
+            try { process.Kill(); }
+            catch (InvalidOperationException) { } // Already exited.
+        });
         using var input = process.StandardInput.BaseStream;
         var output = process.StandardOutput.BaseStream;
         var header = new byte[4];
-        await foreach (var (chunk, queued) in channel.Reader.ReadAllAsync())
+        await foreach (var (chunk, queued) in channel.Reader.ReadAllAsync(cancellation))
         {
             if (cancellation.IsCancellationRequested) break;
             if (!chunk.Final)
@@ -101,6 +109,7 @@ public sealed class LocalSpeech
                 await output.ReadExactlyAsync(bytes);
                 text = Encoding.UTF8.GetString(bytes).Trim();
             }
+            cancellation.ThrowIfCancellationRequested();
             var cue = new Cue(chunk.Id, start / 16000d, end / 16000d, chunk.Track, text);
             if (chunk.Final || text.Length == 0) partials.Remove(chunk.Track);
             else partials[chunk.Track] = cue;
