@@ -32,6 +32,10 @@
 - 使用合成的日程检查时间边界、重复候选、手改标题及参会人搜索，不访问本机日历。Windows 和 Mac 互读日历标题、起始时间和姓名。Windows 真机还需验证已运行的经典版 Outlook、禁用访问、跨时区和重复日程。重复日程的筛选顺序见 [Microsoft Outlook Items.IncludeRecurrences](https://learn.microsoft.com/en-us/office/vba/api/outlook.items.includerecurrences)。
 - 使用模拟模型检查本地日期、项目分组、优先复用纪要和日报回读。跨会议问答检查同名字幕的跨会议隔离、项目权重、检索范围和引用时间戳。
 
+## 中断恢复
+
+合成一段 6 秒系统声音，在第 1、3 秒分别录制一秒的麦克风后静音。仅保留已写盘文件，验证重启后仍显示完整 6 秒。另移除一场未完成会议的模拟媒体目录，检查 Mac 和 Windows 的其他记录以及 SQLite 文字仍可访问。
+
 ## Windows 合成视频
 
 在 Windows 上运行 `dotnet run --project windows/VideoChecks -c Release`。使用内存中的 30 帧合成 BGRA 画面，通过正式编码器生成静音 MP4，验证起点文件名、尺寸、时长和临时文件封装。将两段视频加入一条 9 秒合成双轨录音，在 2.5 秒、6 秒位置放置画面，检查五段时间轴和 MP4 的混合音轨及总时长。测试不打开桌面捕获，不涵盖显卡驱动、窗口缩放、跨屏或真实共享可见性。

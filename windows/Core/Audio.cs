@@ -25,6 +25,7 @@ public sealed record AudioPart(string File, string Track, long Frame, long End)
 
     public static IEnumerable<AudioPart> Scan(string folder)
     {
+        if (!Directory.Exists(folder)) yield break;
         foreach (var file in Directory.EnumerateFiles(folder, "*.wav"))
         {
             var parts = Path.GetFileNameWithoutExtension(file).Split('-');

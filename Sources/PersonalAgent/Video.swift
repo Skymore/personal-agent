@@ -17,8 +17,7 @@ struct VideoPart: Identifiable {
 
 extension Library {
     func videos(_ id: UUID) throws -> [VideoPart] {
-        try FileManager.default.contentsOfDirectory(at: folder(id), includingPropertiesForKeys: nil)
-            .compactMap(VideoPart.init(url:)).sorted { $0.time < $1.time }
+        try mediaFiles(id).compactMap(VideoPart.init(url:)).sorted { $0.time < $1.time }
     }
 }
 

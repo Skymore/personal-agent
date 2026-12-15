@@ -174,16 +174,25 @@ struct Library {
         try catalog.save(meeting)
     }
 
+    func mediaFiles(_ id: UUID, keys: [URLResourceKey]? = nil) throws -> [URL] {
+        let directory = folder(id)
+        guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
+        return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys,
+                                                           options: .skipsHiddenFiles)
+    }
+
     func clips(_ id: UUID) throws -> [Clip] {
-        try FileManager.default.contentsOfDirectory(at: folder(id), includingPropertiesForKeys: nil)
-            .compactMap(Clip.init(url:)).sorted { $0.time < $1.time }
+        try mediaFiles(id).compactMap(Clip.init(url:)).sorted { $0.time < $1.time }
     }
 
     func load() throws -> [Meeting] {
         return try catalog.meetings().map { header in
             var meeting = header
             if !meeting.finished {
-                for clip in try clips(meeting.id).suffix(2) {
+                // Repeated mic toggles can close several short clips inside one system clip.
+                let parts = try clips(meeting.id)
+                for track in Track.allCases {
+                    guard let clip = parts.last(where: { $0.track == track }) else { continue }
                     let bytes = try clip.url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 44
                     meeting.duration = max(meeting.duration, clip.time + Double(bytes - 44) / 32000)
                 }

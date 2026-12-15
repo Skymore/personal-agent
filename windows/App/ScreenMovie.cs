@@ -12,6 +12,7 @@ sealed record ScreenPart(string File, TimeSpan Start)
 {
     public static IEnumerable<ScreenPart> Scan(string folder)
     {
+        if (!Directory.Exists(folder)) yield break;
         foreach (var file in Directory.EnumerateFiles(folder, "screen-*.mp4"))
         {
             if (long.TryParse(Path.GetFileNameWithoutExtension(file)[7..], out var ms))

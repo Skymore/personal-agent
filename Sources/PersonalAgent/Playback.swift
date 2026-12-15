@@ -5,7 +5,8 @@ enum Playback {
     static func item(for id: UUID, library: Library) async throws -> AVPlayerItem {
         try Task.checkCancellation()
         let (clips, videos) = try await Task.detached(priority: .userInitiated) {
-            try (library.clips(id), library.videos(id))
+            let files = try library.mediaFiles(id)
+            return (files.compactMap(Clip.init(url:)), files.compactMap(VideoPart.init(url:)))
         }.value
         let mix = try await mix(clips, videos: videos)
         let item = AVPlayerItem(asset: mix)
@@ -36,7 +37,7 @@ enum Playback {
         if !videos.isEmpty, let video = result.addMutableTrack(withMediaType: .video,
             preferredTrackID: kCMPersistentTrackID_Invalid) {
             var end = CMTime.zero
-            for part in videos {
+            for part in videos.sorted(by: { $0.time < $1.time }) {
                 try Task.checkCancellation()
                 let file = AVURLAsset(url: part.url)
                 guard let source = try await file.loadTracks(withMediaType: .video).first else {

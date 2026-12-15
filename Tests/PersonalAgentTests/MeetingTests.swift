@@ -40,6 +40,33 @@ func searchAndSubtitles() {
     precondition(m.subtitles(vtt: true).contains("讨论 Swift\nDiscuss Swift"))
 }
 
+func recoverUnevenTracks() throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let live = Meeting()
+    try db.save(live)
+    let writer = SegmentWriter(folder: db.folder(live.id)) { _ in }
+    // Two short mic intervals finish before the system track reaches its six-second boundary.
+    for second in 0..<6 {
+        let buffer = [Int16](repeating: 1234, count: 16000)
+        try writer.append(buffer, to: .system, at: Double(second))
+        if second == 1 || second == 3 {
+            try writer.append(buffer, to: .mic, at: Double(second))
+            try writer.flush(.mic)
+        }
+    }
+    let recovered = try db.load()
+    precondition(recovered.first?.duration == 6, "longest committed track ends at 6s")
+    let missing = Meeting()
+    try db.save(missing)
+    try db.catalog.save(Cue(id: "note", time: 0, end: 0, track: nil, text: "保存的笔记"), in: missing.id)
+    try FileManager.default.removeItem(at: db.folder(missing.id))
+    let all = try db.load()
+    let notes = try db.catalog.cues(missing.id)
+    precondition(all.count == 2 && notes.first?.text == "保存的笔记")
+    print("PASS interrupted dual-track recovery with repeated mic toggles and missing media directory")
+}
+
 func interruptionAndMix() async throws {
     let db = try sandbox()
     defer { try? FileManager.default.removeItem(at: db.root) }
@@ -195,6 +222,7 @@ struct Checks {
         try calendarChecks()
         try await dailyReportChecks()
         try await mediaStorageChecks()
+        try recoverUnevenTracks()
         try await interruptionAndMix()
         try await playbackRequests()
         try await screenSegmentChecks()
@@ -277,7 +305,7 @@ func movieCheck(_ db: Library, _ id: UUID, _ clips: [Clip]) async throws {
     try FileManager.default.copyItem(at: first, to: db.folder(id).appending(path: "screen-5000.mp4"))
     let parts = try db.videos(id)
     precondition(parts.map(\.time) == [1, 5])
-    let composition = try await Playback.mix(clips, videos: parts)
+    let composition = try await Playback.mix(clips, videos: parts.reversed())
     let video = try await composition.loadTracks(withMediaType: .video)[0]
     let segments = try await video.load(.segments).filter { !$0.isEmpty }
     precondition(segments.map { $0.timeMapping.target.start.seconds } == [1, 5])

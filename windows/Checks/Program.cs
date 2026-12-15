@@ -180,6 +180,9 @@ try
     Console.WriteLine("PASS calendar overlap, pause, ambiguity, custom titles and attendees");
     var empty = Meeting.New(DateTimeOffset.Now);
     library.Save(empty);
+    Directory.Delete(library.Folder(empty.Id));
+    Check(read.Meetings().Count == 3 && read.Get(empty.Id) != null &&
+          new MeetingMix(library.Folder(empty.Id)).Frames == 0, "missing media folder leaves catalog readable");
     var date = meeting.LocalDate.Date;
     var all = read.DailySources(date);
     Check(all.Count == 2 && read.DailySources(date, meeting.Id).Count == 1, "exclude active and empty meetings");
