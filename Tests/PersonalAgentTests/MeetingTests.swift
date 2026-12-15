@@ -62,7 +62,7 @@ func searchAndSubtitles() {
     for index in 0..<8 {
         m.upsert(Cue(id: "note-\(index)", time: 3603, end: 3603, track: nil, text: "private"))
     }
-    precondition(m.captions(previews: [draft]).map(\.id) == ["a", "draft"])
+    precondition((m.cues + [draft]).latestCaptions().map(\.id) == ["a", "draft"])
     m.cues[1].translation = "Discuss Swift"
     precondition(m.markdown().contains("Discuss Swift"))
     precondition(m.subtitles(vtt: true).contains("讨论 Swift\nDiscuss Swift"))
@@ -341,6 +341,7 @@ struct Checks {
         print("PASS timeline, search, subtitles, recovery, audio mix and M4A")
         try await cloudPipelineChecks()
         try captionOutageChecks()
+        try overlappingCaptionChecks()
         try await incompleteMinutesChecks()
         await translationQueueChecks()
         try await interruptedWhisper()

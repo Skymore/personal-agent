@@ -20,7 +20,10 @@ final class Store: ObservableObject {
     @Published private(set) var transcriptRevision = 0
     @Published private(set) var readingTranscript = false
     private var transcriptTask: Task<Void, Never>?
-    @Published var liveID: UUID?
+    @Published var liveID: UUID? {
+        didSet { if oldValue != liveID { recentSpeech = [] } }
+    }
+    private var recentSpeech: [Cue] = []
     var startingID: UUID?
     @Published var busy = false
     @Published var paused = false
@@ -109,7 +112,7 @@ final class Store: ObservableObject {
     }
 
     var latest: [Cue] {
-        live?.captions(previews: Array(previews.values)) ?? []
+        liveID == nil ? [] : (recentSpeech + previews.values).latestCaptions()
     }
 
     init(library: Library = .local) {
@@ -198,6 +201,10 @@ final class Store: ObservableObject {
 
     private func publishCue(_ cue: Cue, at index: Int) {
         let id = meetings[index].id
+        if id == liveID {
+            recentSpeech.removeAll { $0.id == cue.id }
+            recentSpeech = (recentSpeech + [cue]).latestCaptions()
+        }
         if id == liveID || id == selected {
             meetings[index].upsert(cue)
         } else if meetings[index].preview == nil {

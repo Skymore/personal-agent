@@ -39,6 +39,16 @@ extension Array where Element == Cue {
         return low
     }
 
+    // A long utterance can start before several replies but still be the latest speech.
+    func latestCaptions() -> [Cue] {
+        let ordered = filter { $0.track != nil }.sorted {
+            if $0.end != $1.end { return $0.end < $1.end }
+            if $0.time != $1.time { return $0.time < $1.time }
+            return $0.id < $1.id
+        }
+        return Array(ordered.suffix(2))
+    }
+
     func withPreviews(_ previews: [Cue]) -> TranscriptRows {
         TranscriptRows(self, previews: previews)
     }
@@ -152,11 +162,6 @@ struct Meeting: Identifiable, Codable {
         cues.insert(cue, at: cues.insertionPoint(after: cue.time))
         preview = cues.first?.text
         if cue.track == nil { hasNotes = true }
-    }
-
-    func captions(previews: [Cue]) -> [Cue] {
-        let spoken = cues.reversed().lazy.filter { $0.track != nil }.prefix(2)
-        return (Array(spoken.reversed()) + previews).sorted { $0.time < $1.time }
     }
 
     func matchesMetadata(_ query: String) -> Bool {

@@ -340,3 +340,36 @@ func captionOutageChecks() throws {
     precondition(store.captionWarning == nil)
     print("PASS per-track caption outage, private error details, stale callbacks and resumed speech")
 }
+
+@MainActor
+func overlappingCaptionChecks() throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let meeting = Meeting()
+    try db.save(meeting)
+    let store = Store(library: db)
+    store.liveID = meeting.id
+    var long = Cue(id: "remote", time: 0, end: 5.5, track: .system, text: "长句")
+    var first = Cue(id: "first", time: 1, end: 2, track: .mic, text: "回应")
+    let second = Cue(id: "second", time: 3, end: 4, track: .mic, text: "收到")
+    func send(_ cue: Cue, final: Bool = true) {
+        store.receive(.success(cue), final: final, id: meeting.id, source: cue.track)
+    }
+    send(first)
+    send(second)
+    send(long, final: false)
+    precondition(store.latest.suffix(2) == [second, long], "ongoing speech was displaced by shorter replies")
+    send(long)
+    precondition(store.latest == [second, long] && store.previews.isEmpty)
+    precondition(store.current?.cues == [long, first, second])
+    first.translation = "Reply"
+    send(first)
+    send(Cue(id: "note", time: 6, end: 6, track: nil, text: "private"))
+    precondition(store.latest == [second, long])
+    long.translation = "Long speech"
+    send(long)
+    precondition(store.latest == [second, long])
+    store.liveID = nil
+    precondition(store.latest.isEmpty)
+    print("PASS overlapping live previews, finals and delayed translations preserve transcript order")
+}
