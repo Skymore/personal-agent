@@ -35,6 +35,7 @@ func syntheticCloudWorker() {
         switch input["prompt"] {
         case "auth": exit(5)
         case "limit": exit(6)
+        case "timeout": exit(7)
         case "项目 A\n会议原文": print("模拟回复")
         default: preconditionFailure("unexpected input")
         }
@@ -47,6 +48,12 @@ func syntheticCloudWorker() {
             precondition(FileManager.default.createFile(atPath: marker, contents: nil))
             sleep(10)
             print("迟到的回复")
+            return
+        }
+        if args[5] == "english" {
+            let prompt = String(decoding: data, as: UTF8.self)
+            precondition(prompt.contains("Write English meeting minutes") && prompt.contains("[00:00:00] System 合成内容"))
+            print("Review\nUnassigned\nDecision [00:00:00]")
             return
         }
         if args[5] == "limit" || args[5] == "filtered" {
@@ -210,7 +217,7 @@ func cloudPipelineChecks() async throws {
     alternate.readKey = { precondition($0 == .openAI); return "synthetic-token" }
     let reply = try await alternate.converse("项目 A\n会议原文")
     precondition(reply == "模拟回复")
-    for (prompt, expected) in [("auth", CloudError.openAIAuth), ("limit", .openAILimit)] {
+    for (prompt, expected) in [("auth", CloudError.openAIAuth), ("limit", .openAILimit), ("timeout", .openAITimeout)] {
         do {
             _ = try await alternate.converse(prompt)
             preconditionFailure("OpenAI worker error was ignored")
@@ -273,6 +280,22 @@ func incompleteMinutesChecks() async throws {
     await task.value
     precondition(store.error == previousError && store.summaryTasks.isEmpty)
     print("PASS incomplete, filtered and cancelled Bedrock replies preserve existing SQLite minutes")
+
+    Interface.shared.language = .english
+    let englishDB = Library(root: root.appending(path: "english"))
+    let second = Meeting(finished: true)
+    try englishDB.save(second)
+    try englishDB.catalog.save(Cue(id: "2", time: 0, end: 1, track: .system, text: "合成内容"), in: second.id)
+    let english = Store(library: englishDB)
+    let options = CloudOptions(executable: Bundle.main.executableURL!, region: "unit", profile: "test profile",
+                               model: "english", provider: .bedrock)
+    english.summarize(second.id, options: options)
+    await english.summaryTasks[second.id]?.value
+    let result = try englishDB.load().first { $0.id == second.id }!
+    precondition(result.project.isEmpty && result.summary == "Decision [00:00:00]")
+    precondition(Recall.prompt(question: "Why?", sources: []).contains("Answer in English"))
+    Interface.shared.language = .chinese
+    print("PASS English prompts and unassigned project preserve original speech")
 
     let marker = root.appending(path: "worker-ready")
     let slow = CloudOptions(executable: Bundle.main.executableURL!, region: "unit", profile: "test profile",

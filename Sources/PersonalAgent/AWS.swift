@@ -74,7 +74,7 @@ struct CloudOptions {
             case 4: throw CloudError.noAnswer
             case 5: throw provider == .openAI ? CloudError.openAIAuth : CloudError.awsAuth
             case 6: throw provider == .openAI ? CloudError.openAILimit : CloudError.bedrockLimit
-            case 7: throw CloudError.bedrockTimeout
+            case 7: throw provider == .openAI ? CloudError.openAITimeout : CloudError.bedrockTimeout
             case 8: throw CloudError.awsConfig
             default: throw provider == .openAI ? CloudError.openAI : CloudError.bedrock
             }
@@ -88,7 +88,7 @@ struct CloudOptions {
 enum CloudError: LocalizedError {
     case speech(SpeechProvider), bedrock, model(TextProvider), backlog, truncated, noAnswer, awsConfig
     case awsAuth, bedrockLimit, bedrockTimeout, speechLimit(SpeechProvider), speechTimeout(SpeechProvider)
-    case missingKey(ServiceKey), keychain(ServiceKey), assemblyAuth, openAI, openAIAuth, openAILimit
+    case missingKey(ServiceKey), keychain(ServiceKey), assemblyAuth, openAI, openAIAuth, openAILimit, openAITimeout
     var errorDescription: String? {
         switch self {
         case .backlog: return ui("云端识别积压，已停止发送此音轨。录音继续保存，可在会后用本地模型补全。", "Cloud transcription fell behind and stopped for this track. Recording continues. Fill missing captions locally after the meeting.")
@@ -108,6 +108,7 @@ enum CloudError: LocalizedError {
         case .assemblyAuth: return ui("AssemblyAI 拒绝访问，请检查 API 密钥及账户状态。", "AssemblyAI denied access. Check your API key and account.")
         case .openAI: return ui("OpenAI 请求失败，请检查模型 ID 和网络。", "OpenAI request failed. Check the model ID and network.")
         case .openAIAuth: return ui("OpenAI 拒绝访问，请检查 API 密钥和模型权限。", "OpenAI denied access. Check the API key and model access.")
+        case .openAITimeout: return ui("OpenAI 请求超时，请检查网络。", "OpenAI timed out. Check your connection.")
         case .openAILimit: return ui("已达到 OpenAI 用量或请求速率限制。", "OpenAI quota or rate limit reached.")
         }
     }

@@ -88,6 +88,7 @@ if (args.Length > 0 && args[0] == "-model")
     {
         case "auth": Environment.Exit(5); break;
         case "quota": Environment.Exit(6); break;
+        case "timeout": Environment.Exit(7); break;
         case "项目 A\n会议原文": Console.WriteLine("模拟回复"); break;
         default: throw new Exception("unexpected prompt");
     }
@@ -142,7 +143,12 @@ if (args.Length > 0 && args[0] == "-region")
             Environment.Exit(prompt == "limit" ? 3 : 4);
         }
         Check(prompt.Contains("远端"), "transcript");
-        if (prompt.Contains("标题"))
+        if (prompt.Contains("Write English meeting minutes"))
+        {
+            Check(prompt.Contains("[00:00:01] Speaker 0 远端"), "English summary preserves the original text");
+            Console.WriteLine("Review\nUnassigned\nDecision [00:00:04]");
+        }
+        else if (prompt.Contains("标题"))
         {
             Check(prompt.Contains("[00:00:01] 发言人 0 远端") && prompt.Contains("[00:00:04] 发言人 0 远端"),
                 "timestamped transcript");
@@ -990,7 +996,8 @@ Check(await openAI.Converse("项目 A\n会议原文") == "模拟回复", "OpenAI
 foreach (var (service, text, expected) in new[] {
     (new Cloud(Environment.ProcessPath!, alternate), "missing", "保存"),
     (openAI, "auth", "拒绝访问"),
-    (openAI, "quota", "限制")
+    (openAI, "quota", "限制"),
+    (openAI, "timeout", "OpenAI 请求超时")
 })
 {
     try { await service.Converse(text); throw new Exception("unexpected cloud reply"); }
@@ -1053,6 +1060,11 @@ Console.WriteLine("PASS truncated and filtered Bedrock output rejected");
 var summary = await cloud.Summarize(Meeting.New(DateTimeOffset.Now), finals);
 Check(summary.Title == "会议标题" && summary.Project == "测试项目" && summary.Summary == "纪要 [00:00:04]", "summary");
 Check(SourceLink.Summary(summary.Summary, finals).Single() == new SourceLink(3, 10, 1), "minutes link");
+Ui.SetLanguage("en");
+var englishSummary = await cloud.Summarize(Meeting.New(DateTimeOffset.Now), finals);
+Check(englishSummary.Title == "Review" && englishSummary.Project == "" && englishSummary.Summary == "Decision [00:00:04]",
+    "English minutes and unassigned project");
+Ui.SetLanguage("zh-Hans");
 var stamps = "📌 [00:00:01][00:00:02] [12:01] [00:00:04] [25:01:02]";
 var labels = SourceLink.Summary(stamps, [finals[0], finals[0] with { Time = 1.9 }, finals[1],
     finals[1] with { Time = 90062 }]).ToList();

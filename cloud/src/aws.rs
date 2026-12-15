@@ -33,7 +33,11 @@ pub async fn load(options: &Options) -> Result<SdkConfig> {
         if profiles.get_profile(profile).is_none() {
             return Err(Failure::Config);
         }
-        config = config.profile_name(profile);
+        // An explicit selection must not silently use credentials from the launching shell.
+        let provider = aws_config::profile::ProfileFileCredentialsProvider::builder()
+            .profile_name(profile)
+            .build();
+        config = config.profile_name(profile).credentials_provider(provider);
     }
     let region = options.region.trim();
     if !region.is_empty() {

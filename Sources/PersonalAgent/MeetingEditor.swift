@@ -10,7 +10,7 @@ struct MeetingEditor: View {
     var body: some View {
         Form {
             TextField(ui("标题", "Title"), text: $meeting.title)
-            TextField(ui("项目", "Projects"), text: $meeting.project)
+            TextField(ui("项目", "Project"), text: $meeting.project)
             if !candidates.isEmpty || meeting.calendarLink != nil {
                 Picker(ui("日历关联", "Calendar Event"), selection: Binding(
                     get: { meeting.calendarLink?.id },

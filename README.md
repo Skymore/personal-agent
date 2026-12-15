@@ -4,13 +4,13 @@
 
 Swift 6 工具链，macOS 15 及以上。请在获得与会者同意后录制。
 
-在 Mac 的「设置 → 通用 → 界面」或 Windows 的「设置」顶部选择跟随系统、简体中文或 English，外观可选跟随系统、浅色或深色。切换界面不改变识别语言、翻译目标或已有记录。macOS 管理的权限对话框由系统选择语言。参见[界面设计提示词](docs/ui-ux.md)。
+在 Mac 的「设置 → 通用 → 界面」或 Windows 的「设置」顶部选择跟随系统、简体中文或 English，外观可选跟随系统、浅色或深色。切换界面不改变识别语言、翻译目标或已有记录。新生成的会议纪要、日报与问答使用当前界面语言。macOS 管理的权限对话框由系统选择语言。参见[界面设计提示词](docs/ui-ux.md)。
 
-On Mac, open **Settings → General → Interface** to switch between English and Simplified Chinese, or choose System, Light or Dark appearance. On Windows, both options are at the top of **Settings**. Speech recognition and translation have separate language settings.
+On Mac, open **Settings → General → Interface** to switch between English and Simplified Chinese, or choose System, Light or Dark appearance. On Windows, both options are at the top of **Settings**. New summaries, daily reports and answers use the interface language. Speech recognition and translation have separate language settings.
 
 ## Mac 本地构建
 
-安装 Command Line Tools、CMake、Rust 1.90+（含 Cargo） 和 [LAME](https://lame.sourceforge.io/)（`brew install lame`），在项目根目录执行以下命令。
+安装 Command Line Tools、CMake、Rust 1.90+（含 Cargo）和 [LAME](https://lame.sourceforge.io/)（`brew install lame`），在项目根目录执行以下命令。
 
 ```sh
 ./scripts/build.sh
@@ -81,7 +81,7 @@ Mac 上仍有录制、剩余字幕、翻译、纪要、补全或导出任务时�
 
 ## 云服务（可选）
 
-默认只使用本地 Whisper。启用云端语音识别时首选 Amazon Transcribe，文字服务首选 Amazon Bedrock。在「设置 → 云服务」中指定区域和本机 AWS Profile，留空使用 AWS SDK 默认凭据链。不要将密钥填入项目或模型 ID。云端选项从下一次录音开始生效。若提示「无法加载 AWS 配置」，请确认本机存在所填的 Profile，且在应用或本机 AWS 配置中指定了区域。
+默认只使用本地 Whisper。启用云端语音识别时首选 Amazon Transcribe，文字服务首选 Amazon Bedrock。在「设置 → 云服务」中指定区域和本机 AWS Profile，指定 Profile 时使用该配置的凭据，留空使用 AWS SDK 默认凭据链。不要将密钥填入项目或模型 ID。云端选项从下一次录音开始生效。若提示「无法加载 AWS 配置」，请确认本机存在所填的 Profile，且在应用或本机 AWS 配置中指定了区域。
 
 * Amazon Transcribe Streaming 分别接收麦克风和系统声音的 16 kHz 单声道 PCM，按两条流计费。自动检测使用 [Amazon Transcribe 多语言识别](https://docs.aws.amazon.com/transcribe/latest/dg/lang-id-stream.html)，同一条流可在普通话和美式英语间切换。单语会议也可固定选中文或 English。系统音轨请求说话人标签。若同一段定稿包含多人发言，按词级标签与时间拆分，保留原文标点。无法对齐的混合发言只显示系统音轨标签。暂停时关闭流，恢复后重新计时，编号可能变化。单条音轨采集出现超过 250 毫秒的缺口也会重新对齐字幕时间。网络持续积压时停止发送该音轨，音频仍然保存在本机。建立连接、发送单个音频块和结束时等待定稿各有 15 秒超时，会议时长不受此计时影响。遇到权限、配额或超时问题时，两端会给出对应提示，可在会后用本地模型补全。
 * Amazon Bedrock 通过 Converse 调用指定的模型 ID。开启翻译将发送每段定稿文字，生成纪要将发送逐字稿和笔记。也可在记录的更多菜单中手动发起。云端失败时原始音频仍写入本机。如果 Bedrock 达到模型上限或过滤了回复，两端都会提示并保留先前的结果。

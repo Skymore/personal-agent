@@ -1,5 +1,7 @@
 use super::*;
-use aws_sdk_bedrockruntime::config::{Credentials, SharedCredentialsProvider, retry::RetryConfig};
+use aws_sdk_bedrockruntime::config::{
+    Credentials, ProvideCredentials, SharedCredentialsProvider, retry::RetryConfig,
+};
 use aws_smithy_eventstream::frame::{read_message_from, write_message_to};
 use aws_smithy_http_client::test_util::{capture_request, infallible_client_fn};
 use aws_smithy_types::{
@@ -253,10 +255,17 @@ async fn profiles_and_regions() {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("config");
         std::fs::write(&config, "[profile synthetic]\nregion=us-west-2\n").unwrap();
+        std::fs::write(
+            root.path().join("credentials"),
+            "[synthetic]\naws_access_key_id=from-profile\naws_secret_access_key=example\n",
+        )
+        .unwrap();
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "aws::tests::profiles_and_regions"])
             .env("SYNTHETIC_PROFILE_TEST", "1")
             .env("AWS_CONFIG_FILE", config)
+            .env("AWS_ACCESS_KEY_ID", "from-environment")
+            .env("AWS_SECRET_ACCESS_KEY", "example")
             .env(
                 "AWS_SHARED_CREDENTIALS_FILE",
                 root.path().join("credentials"),
@@ -279,7 +288,27 @@ async fn profiles_and_regions() {
         .await
         .unwrap();
         assert_eq!(config.region().unwrap().as_ref(), expected);
+        let creds = config
+            .credentials_provider()
+            .unwrap()
+            .provide_credentials()
+            .await
+            .unwrap();
+        assert_eq!(creds.access_key_id(), "from-profile");
     }
+    let default = load(&Options {
+        region: "us-west-2".into(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let creds = default
+        .credentials_provider()
+        .unwrap()
+        .provide_credentials()
+        .await
+        .unwrap();
+    assert_eq!(creds.access_key_id(), "from-environment");
 }
 
 #[tokio::test]
