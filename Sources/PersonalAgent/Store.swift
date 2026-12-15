@@ -37,6 +37,8 @@ final class Store: ObservableObject {
     @Published var captionVisible = true
     let player = AVPlayer()
     private var observer: Any?
+    private var itemStatus: NSKeyValueObservation?
+    private var rateObserver: NSKeyValueObservation?
     @Published var picking = false
     @Published var videoSource: SourceChoice?
     @Published var videoBusy = false
@@ -97,12 +99,18 @@ final class Store: ObservableObject {
                 loadMedia(selected)
             }
         } catch { self.error = error.localizedDescription }
+        // The last time tick can arrive before AVPlayer pauses at the end.
+        rateObserver = player.observe(\.rate, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self, !self.loading else { return }
+                self.playing = self.player.rate != 0
+            }
+        }
         observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 5), queue: .main) {
             [weak self] time in
             Task { @MainActor in
                 guard let self, self.player.currentItem != nil, !self.loading, time.isNumeric else { return }
                 self.position = time.seconds
-                self.playing = self.player.timeControlStatus == .playing
             }
         }
     }
@@ -524,7 +532,22 @@ final class Store: ObservableObject {
         player.currentItem?.cancelPendingSeeks()
     }
 
+    func installPlayback(_ item: AVPlayerItem) {
+        // An exact seek can succeed before AVPlayer finishes preparing the item.
+        itemStatus = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            Task { @MainActor in
+                guard let self, self.player.currentItem === item else { return }
+                self.error = item.error?.localizedDescription ?? "无法播放这条记录。"
+                self.resetPlayer()
+            }
+        }
+        hasVideo = item.videoComposition != nil
+        player.replaceCurrentItem(with: item)
+    }
+
     private func resetPlayer() {
+        itemStatus = nil
         stopLoading()
         player.pause()
         player.replaceCurrentItem(with: nil)
@@ -543,7 +566,7 @@ final class Store: ObservableObject {
 
     private func requestPlayback(at time: Double?, autoplay: Bool) {
         guard let current, current.id != liveID, current.id != pruning, current.mediaRemovedAt == nil else { return }
-        if time == nil && (playing || loading) {
+        if time == nil && (player.rate != 0 || loading) {
             stopLoading()
             player.pause()
             playing = false
@@ -569,8 +592,7 @@ final class Store: ObservableObject {
                     let (item, skipped) = try await Playback.item(for: media, duration: record.duration)
                     try Task.checkCancellation()
                     if skipped > 0 { error = "回放已跳过 \(skipped) 个无法读取的音视频分段，保留原时间位置。" }
-                    hasVideo = item.videoComposition != nil
-                    player.replaceCurrentItem(with: item)
+                    installPlayback(item)
                 }
                 if pendingSeek == nil, let item = player.currentItem, item.currentTime() >= item.duration {
                     pendingSeek = 0
@@ -583,7 +605,7 @@ final class Store: ObservableObject {
                     try Task.checkCancellation()
                 }
                 if playAfterSeek { player.play() }
-                playing = playAfterSeek
+                playing = player.rate != 0
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }

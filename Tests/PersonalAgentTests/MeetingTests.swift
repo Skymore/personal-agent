@@ -505,6 +505,8 @@ func hourOfAudio() async throws {
     print("PASS sample-accurate seeks on both tracks at 0, 6, 1800 and 3599.9 seconds")
     print("PASS 1h synthetic audio: write + recover \(loadStart.timeIntervalSince(start))s, compose \(composeTime)s")
 
+    try await hourPlayback(db)
+
     let destination = db.root.appending(path: "hour.m4a")
     try Data("original".utf8).write(to: destination)
     let export = Task { try await db.export(meeting, to: destination) }
@@ -523,6 +525,34 @@ func hourOfAudio() async throws {
     let leftover = try encoding()
     precondition(!leftover && preserved == Data("original".utf8))
     print("PASS cancellation during 1h M4A encoding cleans up temporary output and preserves original")
+}
+
+@MainActor
+func hourPlayback(_ db: Library) async throws {
+    let store = Store(library: db)
+    store.player.isMuted = true
+    var maximumInterval = 0.0
+    var timings = [Int]()
+    for target in [1800.25, 3599.9, 5.999, 6.001, 0] {
+        let start = CACurrentMediaTime()
+        var previous = start
+        store.scrub(to: target)
+        // AVPlayer may complete an exact seek before the item reports ready.
+        while store.loading || store.player.currentItem?.status == .unknown {
+            try await Task.sleep(for: .milliseconds(10))
+            let now = CACurrentMediaTime()
+            maximumInterval = max(maximumInterval, now - previous)
+            previous = now
+            precondition(now - start < 30, "seek did not finish")
+        }
+        timings.append(Int((previous - start) * 1000))
+        precondition(store.error.isEmpty && store.player.currentItem?.status == .readyToPlay,
+                     store.player.currentItem?.error?.localizedDescription ?? store.error)
+        precondition(abs(store.player.currentTime().seconds - target) <= 1.0 / 16000, "seek to \(target)")
+        precondition(!store.playing && store.player.rate == 0)
+    }
+    print("PASS muted 1h AVPlayer seeks in ms \(timings), longest 10 ms main actor interval \(Int(maximumInterval * 1000)) ms")
+    store.selected = nil
 }
 
 @MainActor
@@ -569,6 +599,13 @@ func playbackRequests() async throws {
     for _ in 0..<200 where store.media == nil { try await Task.sleep(for: .milliseconds(10)) }
     precondition(store.media?.formats == PlaybackFiles.textFormats + ["m4a", "mp3"])
     print("PASS media-aware exports, first screen poster, seek to video and fast meeting switching")
+    let missing = AVPlayerItem(url: db.root.appending(path: "missing.wav"))
+    store.installPlayback(missing)
+    store.play()
+    for _ in 0..<300 where store.player.currentItem != nil { try await Task.sleep(for: .milliseconds(10)) }
+    precondition(missing.status == .failed && !store.error.isEmpty)
+    precondition(!store.playing && !store.loading && store.player.currentItem == nil)
+    store.error = ""
     store.scrub(to: 1)
     store.scrub(to: 2.5)
     for _ in 0..<300 where store.loading { try await Task.sleep(for: .milliseconds(20)) }
@@ -581,7 +618,17 @@ func playbackRequests() async throws {
     precondition(store.player.rate > 0 && (3.99...4.7).contains(store.player.currentTime().seconds))
     store.play()
     precondition(store.player.rate == 0)
-    print("PASS paused scrubbing preserves silence and playing scrubbing resumes")
+    print("PASS player failure resets transport, paused scrubbing preserves silence and playing scrubbing resumes")
+    store.play(at: 11.85)
+    for _ in 0..<300 where store.loading || store.playing || store.player.currentTime().seconds < 12 {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    precondition(!store.playing && store.player.rate == 0 && store.player.currentTime().seconds == 12)
+    store.play()
+    for _ in 0..<200 where store.loading { try await Task.sleep(for: .milliseconds(10)) }
+    precondition(store.playing && store.player.rate > 0 && store.player.currentTime().seconds < 1)
+    store.play()
+    print("PASS playback ends with idle controls and restarts on the first click")
     store.elapsed = 3691.9
     precondition(store.recordingStatus == "录音中 · 01:01:31")
     store.paused = true
