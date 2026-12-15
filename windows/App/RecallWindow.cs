@@ -153,11 +153,12 @@ sealed partial class MainWindow
                     var scope = records.Where(m => (project == null || m.Project == project) &&
                         (range == 0 || m.LocalDate >= DateTime.Today.AddDays(1 - range))).ToList();
                     var root = library.Root;
+                    var token = stop.Token;
                     var matches = await Task.Run(() =>
                     {
                         using var db = new Library(root, readOnly: true);
-                        return db.FindEvidence(Keywords(query), scope);
-                    });
+                        return db.FindEvidence(Keywords(query), scope, token);
+                    }, token);
                     if (!open) return;
                     ShowEvidence(matches);
                     ask.IsEnabled = sources.Count > 0;

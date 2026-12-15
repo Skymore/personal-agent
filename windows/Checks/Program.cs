@@ -328,6 +328,25 @@ try
     Console.WriteLine("PASS library project and notes sections, ordered transcript matches and speaker fields");
     var found = read.FindEvidence(["SQLite", "Alpha"], read.Meetings());
     Check(found.Count == 2 && found[0].Record.Id == other.Id, "recall ranking with duplicate cue IDs");
+    using (var recallDb = new Library(Path.Combine(root, "recall")))
+    {
+        var early = Meeting.New(DateTimeOffset.UtcNow.AddDays(-1)) with
+        {
+            CalendarLink = new CalendarLink("calendar", "讨论", 1, 2, ["Taylor"])
+        };
+        var late = Meeting.New(DateTimeOffset.UtcNow);
+        recallDb.Save(early);
+        recallDb.Save(late);
+        recallDb.Save(early.Id, new Cue("one", 0, 1, "mic", "SQLite"));
+        for (int i = 0; i < 30; i++)
+            recallDb.Save(late.Id, new Cue($"many-{i}", i, i + 1, "mic", "SQLite"));
+        var spread = recallDb.FindEvidence(["SQLite"], [early, late]);
+        Check(spread.Count == 20 && spread[0].Record.Id == late.Id && spread[1].Record.Id == early.Id &&
+            spread[2].Cue.Id == "many-1", "equal score distribution");
+        Check(recallDb.FindEvidence(["SQLite", "Taylor"], [early, late])[0].Record.Id == early.Id,
+            "calendar weight");
+        Console.WriteLine("PASS balanced cross-meeting recall under 30 repeated matches and attendee relevance");
+    }
     var entry = SavedAnswer.New("查询", "来源 [1][2]", found);
     library.Save(entry);
     var restored = read.Resolve(read.Answers().Single());
