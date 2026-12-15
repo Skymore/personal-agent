@@ -90,7 +90,7 @@ sealed partial class MainWindow
         void Error(string text) => DispatcherQueue.TryEnqueue(() =>
         {
             if (closed || active?.Id != meeting.Id) return;
-            preview.Text = "字幕不可用 · " + text;
+            preview.Text = "字幕 · " + text;
             UpdateOverlay();
         });
         void Deliver(Cue cue, bool final) => DispatcherQueue.TryEnqueue(() =>

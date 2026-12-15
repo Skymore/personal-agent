@@ -11,6 +11,7 @@ public sealed class LocalSpeech
     readonly Channel<(SpeechChunk Chunk, long Queued)> channel =
         Channel.CreateUnbounded<(SpeechChunk, long)>(new UnboundedChannelOptions { SingleReader = true });
     readonly Task worker;
+    readonly Dictionary<string, Cue> partials = [];
     int queuedPreviews;
 
     public LocalSpeech(string executable, string model, Action<Cue, bool> deliver, Action<string> error, string language = "auto",
@@ -18,8 +19,12 @@ public sealed class LocalSpeech
     {
         worker = Task.Run(async () =>
         {
-            try { await ProcessAudio(executable, model, deliver, language, cancellation); }
-            catch (Exception ex) { error(ex.Message); }
+            try { await ProcessAudio(executable, model, deliver, error, language, cancellation); }
+            catch (Exception ex)
+            {
+                foreach (var pending in partials.Values) deliver(pending with { Text = "" }, true);
+                error("本地识别中断。已保存的录音可以在会后补全字幕。 " + ex.Message);
+            }
             finally { channel.Writer.TryComplete(); }
         });
     }
@@ -42,7 +47,8 @@ public sealed class LocalSpeech
         return worker;
     }
 
-    async Task ProcessAudio(string executable, string model, Action<Cue, bool> deliver, string language, CancellationToken cancellation)
+    async Task ProcessAudio(string executable, string model, Action<Cue, bool> deliver, Action<string> error,
+        string language, CancellationToken cancellation)
     {
         using var process = new Process
         {
@@ -65,7 +71,14 @@ public sealed class LocalSpeech
                 Interlocked.Decrement(ref queuedPreviews);
                 if (Stopwatch.GetElapsedTime(queued).TotalSeconds > 1.5) continue;
             }
-            var samples = chunk.Read();
+            short[] samples;
+            try { samples = chunk.Read(); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException or UnauthorizedAccessException)
+            {
+                if (partials.Remove(chunk.Track, out var pending)) deliver(pending with { Text = "" }, true);
+                error("无法读取一个音频分段，已跳过该段字幕。");
+                continue;
+            }
             string text = "";
             if (samples.Any(x => Math.Abs((int)x) > 250))
             {
@@ -79,8 +92,10 @@ public sealed class LocalSpeech
                 await output.ReadExactlyAsync(bytes);
                 text = Encoding.UTF8.GetString(bytes).Trim();
             }
-            deliver(new Cue(chunk.Id, chunk.Frame / 16000d, (chunk.Frame + samples.Length) / 16000d,
-                chunk.Track, text), chunk.Final);
+            var cue = new Cue(chunk.Id, chunk.Frame / 16000d, (chunk.Frame + samples.Length) / 16000d, chunk.Track, text);
+            if (chunk.Final || text.Length == 0) partials.Remove(chunk.Track);
+            else partials[chunk.Track] = cue;
+            deliver(cue, chunk.Final);
         }
         input.Close();
         await process.WaitForExitAsync();

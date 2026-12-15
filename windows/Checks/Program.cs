@@ -46,6 +46,7 @@ if (args.Length == 2 && args[0] == "--fake-model")
     using var input = Console.OpenStandardInput();
     using var output = Console.OpenStandardOutput();
     var header = new byte[4];
+    int request = 0;
     while (input.ReadByte() is int first && first >= 0)
     {
         header[0] = (byte)first;
@@ -54,6 +55,7 @@ if (args.Length == 2 && args[0] == "--fake-model")
         var samples = new byte[length];
         input.ReadExactly(samples);
         Check(length > 0 && samples[1] is 16 or 32, "PCM from WAV");
+        if (++request == 3 && args[1] == "interrupt") return;
         System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(header, 2);
         output.Write(header);
         output.Write("ok"u8);
@@ -210,6 +212,28 @@ try
     Check(localError == "" && captions.Count == 6 && captions.All(c => c.Text == "ok") && captions.Max(c => c.End) == 10,
         "queued finals and offsets " + localError);
     Console.WriteLine("PASS disk-backed final captions across pause and mute boundaries");
+    foreach (string mode in new[] { "missing", "interrupt" })
+    {
+        var eventsForWorker = new List<(Cue Cue, bool Final)>();
+        var errors = new List<string>();
+        var worker = new LocalSpeech(Environment.ProcessPath!, "--fake-model",
+            (cue, final) => eventsForWorker.Add((cue, final)), errors.Add, mode);
+        worker.Submit(new("mic-0.wav", "mic", 0, mic));
+        worker.Submit(new("system-0.wav", "system", 0, system));
+        if (mode == "missing")
+            worker.Submit(new("mic-0.wav", "mic", 0, [], Path.Combine(root, "missing.wav")));
+        worker.Submit(new("system-0.wav", "system", 0, [], Path.Combine(folder, "system-0.wav")));
+        await worker.Finish();
+        Check(eventsForWorker.Count == 4 && errors.Count == 1, "two previews and two completions");
+        foreach (var pair in eventsForWorker.GroupBy(e => e.Cue.Id))
+        {
+            var final = pair.Single(e => e.Final);
+            Check(pair.Single(e => !e.Final).Cue.Text == "ok" &&
+                final.Cue.Text == (mode == "missing" && final.Cue.Track == "system" ? "ok" : ""),
+                "retire interrupted previews and continue past missing WAV");
+        }
+    }
+    Console.WriteLine("PASS isolated missing WAV and dual preview cleanup on worker exit");
     var gap = AudioPart.Missing(folder, [
         new("local", 0, 2, "mic", "校正", "corrected"),
         new("remote", 6.1, 6.8, "system", "部分"),
