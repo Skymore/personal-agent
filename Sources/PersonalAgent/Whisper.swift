@@ -136,8 +136,12 @@ final class CaptionQueue: @unchecked Sendable {
     func submit(_ chunk: AudioChunk) {
         let clip = chunk.clip
         let final = chunk.final
-        // Replace a waiting draft in place. The other track always has its own slot.
-        if !final {
+        if final {
+            // A complete WAV supersedes any draft still waiting for inference.
+            previews.withLock { pending in
+                if pending[clip.track]?.chunk.clip == clip { pending[clip.track] = nil }
+            }
+        } else {
             let replaced = previews.withLock { pending in
                 let previous = pending.updateValue((chunk, CACurrentMediaTime()), forKey: clip.track)
                 return previous?.chunk.clip == clip

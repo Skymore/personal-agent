@@ -34,6 +34,12 @@ public sealed class LocalSpeech
     {
         if (chunk.Final)
         {
+            // A complete WAV supersedes any draft still waiting for inference.
+            lock (previews)
+            {
+                if (previews.TryGetValue(chunk.Track, out var pending) && pending.Chunk.Id == chunk.Id)
+                    previews.Remove(chunk.Track);
+            }
             channel.Writer.TryWrite(chunk);
             return;
         }

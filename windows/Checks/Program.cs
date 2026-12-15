@@ -524,13 +524,14 @@ try
     Check(localError == "" && captions.Count == 6 && captions.All(c => c.Text == "ok") && captions.Max(c => c.End) == 10,
         "queued finals and offsets " + localError);
     Console.WriteLine("PASS disk-backed final captions across pause and mute boundaries");
-    var displayed = new List<Cue>();
+    foreach (bool finishSystem in new[] { false, true })
     using (var started = new ManualResetEventSlim())
     using (var resume = new ManualResetEventSlim())
     {
-        var slow = new LocalSpeech(Environment.ProcessPath!, "--fake-model", (cue, _) =>
+        var displayed = new List<(Cue Cue, bool Final)>();
+        var slow = new LocalSpeech(Environment.ProcessPath!, "--fake-model", (cue, final) =>
         {
-            displayed.Add(cue);
+            displayed.Add((cue, final));
             if (displayed.Count != 1) return;
             started.Set();
             Check(resume.Wait(TimeSpan.FromSeconds(3)), "resume preview");
@@ -540,12 +541,14 @@ try
         for (int tick = 2; tick <= 12; tick++)
             foreach (string track in new[] { "mic", "system" })
                 slow.Submit(new(track, track, 0, mic[..(tick * 160)]));
+        if (finishSystem) slow.Submit(new("system", "system", 0, [], Path.Combine(folder, "system-0.wav")));
         resume.Set();
         await slow.Finish();
+        Check(displayed.Select(c => c.Cue.Track).SequenceEqual(new[] { "mic", "mic", "system" }) &&
+            displayed[0].Cue.End == 0.01 && displayed[1].Cue.End == 0.12 && displayed[2].Final == finishSystem &&
+            (finishSystem || displayed[2].Cue.End == 0.12), "newest pending previews and superseding final");
     }
-    Check(displayed.Select(c => c.Track).SequenceEqual(new[] { "mic", "mic", "system" }) &&
-        displayed.Select(c => c.End).SequenceEqual(new[] { 0.01, 0.12, 0.12 }), "newest pending previews");
-    Console.WriteLine("PASS slow local worker receives the latest pending preview on both tracks");
+    Console.WriteLine("PASS slow local worker skips superseded previews and keeps the other track current");
     var timed = new List<Cue>();
     var timerSpeech = new LocalSpeech(Environment.ProcessPath!, "--fake-model", (cue, _) => timed.Add(cue),
         e => throw new Exception(e), "timing");
@@ -561,10 +564,15 @@ try
     {
         var eventsForWorker = new List<(Cue Cue, bool Final)>();
         var errors = new List<string>();
-        var worker = new LocalSpeech(Environment.ProcessPath!, "--fake-model",
-            (cue, final) => eventsForWorker.Add((cue, final)), errors.Add, mode);
+        using var bothReady = new CountdownEvent(2);
+        var worker = new LocalSpeech(Environment.ProcessPath!, "--fake-model", (cue, final) =>
+        {
+            eventsForWorker.Add((cue, final));
+            if (!final) bothReady.Signal();
+        }, errors.Add, mode);
         worker.Submit(new("mic-0.wav", "mic", 0, mic));
         worker.Submit(new("system-0.wav", "system", 0, system));
+        Check(bothReady.Wait(TimeSpan.FromSeconds(5)), "show both drafts before interruption");
         if (mode != "interrupt")
             worker.Submit(new("mic-0.wav", "mic", 0, [], mode == "truncated" ? truncated : Path.Combine(root, "missing.wav")));
         worker.Submit(new("system-0.wav", "system", 0, [], Path.Combine(folder, "system-0.wav")));

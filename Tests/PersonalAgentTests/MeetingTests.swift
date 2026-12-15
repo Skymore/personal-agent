@@ -218,8 +218,10 @@ func whisperSample() async throws {
         try spokenBoundary(dir, engine, samples)
     }
     var replies: [(Cue, Bool)] = []
+    let previewReady = DispatchSemaphore(value: 0)
     let queue = CaptionQueue(whisper: engine) { result, final in
         replies.append((try! result.get(), final))
+        if !final { previewReady.signal() }
     }
     let db = try sandbox()
     defer { try? FileManager.default.removeItem(at: db.root) }
@@ -233,6 +235,7 @@ func whisperSample() async throws {
     try final.wav().write(to: clip.url)
     try silent.wav().write(to: silent.clip.url)
     queue.submit(AudioChunk(clip: clip, samples: Array(samples.prefix(32000)), final: false))
+    precondition(previewReady.wait(timeout: .now() + 20) == .success)
     queue.submit(final)
     queue.submit(silent)
     await queue.drain()
@@ -895,6 +898,7 @@ func interruptedWhisper() async throws {
         var finals = [String]()
         var failures = [RecognitionError]()
         var drafts = 0
+        let bothReady = DispatchSemaphore(value: 0)
         let queue = CaptionQueue(whisper: worker) { result, final in
             switch result {
             case .success(let cue):
@@ -904,12 +908,14 @@ func interruptedWhisper() async throws {
                 } else {
                     pending.insert(cue.id)
                     drafts += 1
+                    if drafts == 2 { bothReady.signal() }
                 }
             case .failure(let error): failures.append(error as! RecognitionError)
             }
         }
         queue.submit(AudioChunk(clip: mic, samples: samples, final: false))
         queue.submit(AudioChunk(clip: system, samples: samples, final: false))
+        precondition(bothReady.wait(timeout: .now() + 5) == .success)
         if mode == "missing" { queue.submit(AudioChunk(clip: mic, samples: samples, final: true)) }
         queue.submit(AudioChunk(clip: system, samples: samples, final: true))
         await queue.drain()
@@ -919,26 +925,29 @@ func interruptedWhisper() async throws {
     }
     print("PASS missing WAV isolated from next caption and worker exit clears both previews")
     let engine = Whisper(binary: Bundle.main.executableURL!, model: URL(filePath: "mock-speech"))
-    let started = DispatchSemaphore(value: 0)
-    let resume = DispatchSemaphore(value: 0)
-    var displayed: [Cue] = []
-    let slow = CaptionQueue(whisper: engine) { result, _ in
-        displayed.append(try! result.get())
-        if displayed.count == 1 {
-            started.signal()
-            precondition(resume.wait(timeout: .now() + 3) == .success)
+    for finishSystem in [false, true] {
+        let started = DispatchSemaphore(value: 0)
+        let resume = DispatchSemaphore(value: 0)
+        var displayed: [Cue] = []
+        let slow = CaptionQueue(whisper: engine) { result, _ in
+            displayed.append(try! result.get())
+            if displayed.count == 1 {
+                started.signal()
+                precondition(resume.wait(timeout: .now() + 3) == .success)
+            }
         }
+        slow.submit(AudioChunk(clip: mic, samples: samples, final: false))
+        precondition(started.wait(timeout: .now() + 3) == .success)
+        for tick in 2...12 {
+            let pcm = [Int16](repeating: 4096, count: tick * 160)
+            for clip in [mic, system] { slow.submit(AudioChunk(clip: clip, samples: pcm, final: false)) }
+        }
+        if finishSystem { slow.submit(AudioChunk(clip: system, samples: samples, final: true)) }
+        resume.signal()
+        await slow.drain()
+        precondition(displayed.map(\.track) == [.mic, .mic, .system] && displayed.map(\.end) == [0.01, 0.12, finishSystem ? 0.01 : 0.12])
     }
-    slow.submit(AudioChunk(clip: mic, samples: samples, final: false))
-    precondition(started.wait(timeout: .now() + 3) == .success)
-    for tick in 2...12 {
-        let pcm = [Int16](repeating: 4096, count: tick * 160)
-        for clip in [mic, system] { slow.submit(AudioChunk(clip: clip, samples: pcm, final: false)) }
-    }
-    resume.signal()
-    await slow.drain()
-    precondition(displayed.map(\.track) == [.mic, .mic, .system] && displayed.map(\.end) == [0.01, 0.12, 0.12])
-    print("PASS slow local worker receives the latest pending preview on both tracks")
+    print("PASS slow local worker skips superseded previews and keeps the other track current")
 
     let session = try WhisperSession(engine)
     defer { session.close() }
