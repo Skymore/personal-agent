@@ -8,7 +8,7 @@ extension Library {
         case "mp3", "m4a", "mp4":
             let files = try mediaFiles(meeting.id)
             let videos = ext == "mp4" ? files.compactMap(VideoPart.init(url:)) : []
-            try await Playback.export(files.compactMap(Clip.init(url:)), to: url, videos: videos)
+            try await Playback.export(files.compactMap(Clip.init(url:)), to: url, videos: videos, duration: meeting.duration)
         case "md", "srt", "vtt":
             let content = ext == "md" ? meeting.markdown() : meeting.subtitles(vtt: ext == "vtt")
             try Task.checkCancellation()
@@ -20,21 +20,23 @@ extension Library {
 
 enum Playback {
     @MainActor
-    static func item(for id: UUID, library: Library) async throws -> AVPlayerItem {
+    static func item(for id: UUID, duration: Double, library: Library) async throws -> AVPlayerItem {
         try Task.checkCancellation()
         let (clips, videos) = try await Task.detached(priority: .userInitiated) {
             let files = try library.mediaFiles(id)
             return (files.compactMap(Clip.init(url:)), files.compactMap(VideoPart.init(url:)))
         }.value
-        let (asset, layout) = try await mix(clips, videos: videos)
+        let (asset, layout) = try await mix(clips, videos: videos, duration: duration)
         let item = AVPlayerItem(asset: asset)
         item.videoComposition = layout
         return item
     }
 
-    static func mix(_ clips: [Clip], videos: [VideoPart] = []) async throws -> (AVMutableComposition, AVVideoComposition?) {
+    static func mix(_ clips: [Clip], videos: [VideoPart] = [], duration: Double = 0) async throws -> (AVMutableComposition, AVVideoComposition?) {
         guard !clips.isEmpty else { throw RecordingError.empty }
         let result = AVMutableComposition()
+        var longest: AVMutableCompositionTrack?
+        var audioEnd = CMTime.zero
         for source in Track.allCases {
             let parts = clips.filter { $0.track == source }.sorted { $0.time < $1.time }
             guard !parts.isEmpty, let track = result.addMutableTrack(withMediaType: .audio,
@@ -51,6 +53,20 @@ enum Playback {
                 try track.insertTimeRange(range, of: audio, at: at)
                 end = at + range.duration
             }
+            if end > audioEnd { longest = track; audioEnd = end }
+        }
+
+        // AVFoundation drops a trailing empty time range. Anchor it with one silent sample.
+        let target = CMTime(seconds: duration, preferredTimescale: 16000)
+        if let longest, target > audioEnd {
+            let url = FileManager.default.temporaryDirectory.appending(path: "PersonalAgent-silence-16k.wav")
+            if !FileManager.default.fileExists(atPath: url.path) {
+                try AudioChunk.wav(Array(repeating: 0, count: 160)).write(to: url, options: .atomic)
+            }
+            let asset = AVURLAsset(url: url)
+            guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw RecordingError.format }
+            let frame = CMTime(value: 1, timescale: 16000)
+            try longest.insertTimeRange(CMTimeRange(start: .zero, duration: frame), of: track, at: target - frame)
         }
         guard !videos.isEmpty else { return (result, nil) }
         guard let video = result.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
@@ -103,10 +119,11 @@ enum Playback {
         return (result, layout)
     }
 
-    static func export(_ clips: [Clip], to url: URL, videos: [VideoPart] = [], encoder: URL = MP3.executable) async throws {
+    static func export(_ clips: [Clip], to url: URL, videos: [VideoPart] = [],
+                       duration: Double = 0, encoder: URL = MP3.executable) async throws {
         let movie = url.pathExtension.lowercased() == "mp4"
         if movie && videos.isEmpty { throw RecordingError.noVideo }
-        let (asset, layout) = try await mix(clips, videos: videos)
+        let (asset, layout) = try await mix(clips, videos: videos, duration: duration)
         let fm = FileManager.default
         let temporary = url.deletingLastPathComponent().appending(path: "." + UUID().uuidString + "." + url.pathExtension)
         defer { try? fm.removeItem(at: temporary) }

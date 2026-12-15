@@ -20,7 +20,9 @@ struct AudioChunk {
     var voiced: Bool { samples.contains { abs(Int($0)) > 250 } }
     var end: Double { clip.time + Double(samples.count) / 16000 }
 
-    func wav() -> Data {
+    func wav() -> Data { Self.wav(samples) }
+
+    static func wav(_ samples: [Int16]) -> Data {
         let length = UInt32(samples.count * 2)
         var data = Data()
         func word<T: FixedWidthInteger>(_ n: T) {

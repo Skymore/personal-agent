@@ -185,6 +185,13 @@ try
     Check(data[0] == 0.1875f && data[35000] == 0.125f && data[^1] == 0.1875f, "mic gap");
     var seek = new MeetingMix(folder, 5.5);
     Check(seek.Read(data, 0, 24000) == 24000 && data[7999] == 0.125f && data[8000] == 0.1875f, "seek");
+    var quiet = new MeetingMix(folder, 9.5, 12);
+    var tail = Enumerable.Repeat(1f, 50000).ToArray();
+    Check(quiet.Frames == 12 * 16000 && quiet.Read(tail, 0, tail.Length) == 40000 &&
+        tail[7999] == 0.1875f && tail.AsSpan(8000, 32000).IndexOfAnyExcept(0f) == -1 &&
+        tail[40000] == 1 && quiet.Read(tail, 0, tail.Length) == 0, "silence until stop time");
+    Check(new MeetingMix(folder, duration: 1).Frames == mix.Frames, "recording length cannot truncate samples");
+    Console.WriteLine("PASS silent tail, exact end position and seek across the last audio packet");
     library.Save(meeting with { Finished = true, Duration = 10 });
     library.Save(meeting.Id, new Cue("a", 0, 2, "mic", "draft"));
     library.Save(meeting.Id, new Cue("a", 0, 2, "mic", "讨论 SQLite"));
@@ -241,7 +248,7 @@ try
     library.Save(empty);
     Directory.Delete(library.Folder(empty.Id));
     Check(read.Meetings().Count == 3 && read.Get(empty.Id) != null &&
-          new MeetingMix(library.Folder(empty.Id)).Frames == 0, "missing media folder leaves catalog readable");
+          new MeetingMix(library.Folder(empty.Id), duration: 60).Frames == 0, "missing media folder leaves catalog readable");
     var date = meeting.LocalDate.Date;
     var all = read.DailySources(date);
     Check(all.Count == 2 && read.DailySources(date, meeting.Id).Count == 1, "exclude active and empty meetings");
@@ -360,9 +367,9 @@ try
     {
         foreach (var file in new[] { mp3, Path.Combine(root, "mix.m4a") })
         {
-            Export.Save(meeting, rows, folder, file);
+            Export.Save(meeting with { Duration = 12 }, rows, folder, file);
             using var reader = new NAudio.Wave.MediaFoundationReader(file);
-            Check(Math.Abs(reader.TotalTime.TotalSeconds - 10) < 0.2, $"audio export {reader.TotalTime}");
+            Check(Math.Abs(reader.TotalTime.TotalSeconds - 12) < 0.2, $"audio export {reader.TotalTime}");
         }
         Console.WriteLine("PASS Windows Media Foundation MP3 and M4A");
     }

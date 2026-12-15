@@ -438,7 +438,8 @@ final class Store: ObservableObject {
     }
 
     func play(at time: Double? = nil) {
-        guard let id = selected, id != liveID, id != pruning, current?.mediaRemovedAt == nil else { return }
+        guard let current, current.id != liveID, current.id != pruning, current.mediaRemovedAt == nil else { return }
+        let id = current.id, duration = current.duration
         if time == nil && (playing || loading) {
             stopLoading()
             player.pause()
@@ -458,7 +459,7 @@ final class Store: ObservableObject {
             }
             do {
                 if player.currentItem == nil {
-                    let item = try await Playback.item(for: id, library: library)
+                    let item = try await Playback.item(for: id, duration: duration, library: library)
                     try Task.checkCancellation()
                     hasVideo = item.videoComposition != nil
                     player.replaceCurrentItem(with: item)

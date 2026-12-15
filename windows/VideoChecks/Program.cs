@@ -45,8 +45,8 @@ try
         throw new Exception($"video {video.Width}x{video.Height} duration {video.Duration}");
     Console.WriteLine("PASS synthetic BGRA to H.264, timestamps, frame size and finalized file");
     var session = new AudioSession(root, _ => { });
-    session.Append("mic", Enumerable.Repeat((short)2048, 9 * 16000).ToArray(), 0);
-    session.Append("system", Enumerable.Repeat((short)4096, 9 * 16000).ToArray(), 0);
+    session.Append("mic", Enumerable.Repeat((short)2048, 7 * 16000).ToArray(), 0);
+    session.Append("system", Enumerable.Repeat((short)4096, 7 * 16000).ToArray(), 0);
     session.Finish();
     File.Copy(result.Path, Path.Combine(root, "screen-6000.mp4"));
     var (timeline, width, height) = await ScreenMovie.Timeline(root, TimeSpan.FromSeconds(9));
@@ -55,12 +55,12 @@ try
         Math.Abs(timeline.Clips[3].StartTimeInComposition.TotalSeconds - 6) > .01)
         throw new Exception("timeline placement");
     var destination = Path.Combine(root, "result.mp4");
-    await ScreenMovie.Export(root, destination);
+    await ScreenMovie.Export(root, destination, 9);
     var movie = await StorageFile.GetFileFromPathAsync(destination);
     var properties = await movie.Properties.GetVideoPropertiesAsync();
     var clip = await Windows.Media.Editing.MediaClip.CreateFromFileAsync(movie);
     if (clip.EmbeddedAudioTracks.Count != 1 || Math.Abs(properties.Duration.TotalSeconds - 9) > 0.15)
         throw new Exception($"exported audio tracks {clip.EmbeddedAudioTracks.Count} duration {properties.Duration}");
-    Console.WriteLine("PASS mixed MP4 with delayed recording start, internal gap and audio tail");
+    Console.WriteLine("PASS mixed MP4 with delayed recording start, internal gap and silent tail");
 }
 finally { Directory.Delete(root, true); }

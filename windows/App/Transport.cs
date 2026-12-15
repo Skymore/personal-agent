@@ -126,7 +126,7 @@ sealed partial class MainWindow
         StopPlayback();
         try
         {
-            var mix = new MeetingMix(library.Folder(Selected.Id), time);
+            var mix = new MeetingMix(library.Folder(Selected.Id), time, Selected.Duration);
             if (mix.Frames == 0) { status.Text = "没有可播放的音频"; return; }
             var player = new WasapiOut();
             output = player;

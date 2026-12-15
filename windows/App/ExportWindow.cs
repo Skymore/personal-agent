@@ -43,7 +43,7 @@ sealed partial class MainWindow
             export.IsEnabled = false;
             export.Content = "导出中…";
             var extension = Path.GetExtension(path).ToLowerInvariant();
-            if (extension == ".mp4") await Task.Run(() => ScreenMovie.Export(folder, path));
+            if (extension == ".mp4") await Task.Run(() => ScreenMovie.Export(folder, path, meeting.Duration));
             else
             {
                 List<Cue> cues = extension is ".md" or ".srt" or ".vtt" ? await library.TranscriptAsync(meeting.Id) : [];

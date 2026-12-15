@@ -261,6 +261,7 @@ struct Checks {
         try await mediaStorageChecks()
         try recoverUnevenTracks()
         try await interruptionAndMix()
+        try await quietTimeline()
         try await playbackRequests()
         try await exportRequests()
         try await screenSegmentChecks()
@@ -580,4 +581,56 @@ func exportRequests() async throws {
         precondition(saved == expected)
     }
     print("PASS cancelled export preserves destination and allows another bilingual export")
+}
+
+func quietTimeline() async throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let meeting = Meeting(duration: 9, finished: true)
+    try db.save(meeting)
+    let writer = SegmentWriter(folder: db.folder(meeting.id)) { _ in }
+    for second in [2.0, 5.0] {
+        try writer.append(Array(repeating: Int16(4096), count: 16000), to: .system, at: second)
+    }
+    try writer.flushAll()
+    let clips = try db.clips(meeting.id)
+    let (timeline, _) = try await Playback.mix(clips, duration: meeting.duration)
+    let length = try await timeline.load(.duration)
+    precondition(length.seconds == 9)
+    let tracks = try await timeline.loadTracks(withMediaType: .audio)
+    let reader = try AVAssetReader(asset: timeline)
+    let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: [
+        AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1,
+        AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
+        AVLinearPCMIsNonInterleaved: false
+    ])
+    reader.add(output)
+    precondition(reader.startReading())
+    var frame = 0
+    while let sample = output.copyNextSampleBuffer() {
+        let block = sample.dataBuffer!
+        var data = [Int16](repeating: 0, count: sample.numSamples)
+        let status = data.withUnsafeMutableBytes { buffer in
+            CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: buffer.count, destination: buffer.baseAddress!)
+        }
+        precondition(status == noErr)
+        for value in data {
+            let second = frame / 16000
+            precondition(value == (second == 2 || second == 5 ? 4096 : 0))
+            frame += 1
+        }
+    }
+    precondition(frame == 9 * 16000 && reader.status == .completed)
+    let encoder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["LAME"]!)
+    for ext in ["m4a", "mp3", "mp4"] {
+        let file = db.root.appending(path: "quiet." + ext)
+        if ext == "mp4" { try await syntheticMovie(db.folder(meeting.id).appending(path: "screen-7000.mp4"), width: 160, height: 90) }
+        if ext == "mp3" { try await Playback.export(clips, to: file, duration: meeting.duration, encoder: encoder) }
+        else { try await db.export(meeting, to: file) }
+        let duration = try await AVURLAsset(url: file).load(.duration)
+        precondition(abs(duration.seconds - 9) < 0.2, "silent tail \(ext) \(duration.seconds)")
+    }
+    let original = try db.clips(meeting.id)
+    precondition(original == clips)
+    print("PASS 9s silent head, gap and tail, exact PCM and full M4A, MP3 and MP4 duration")
 }

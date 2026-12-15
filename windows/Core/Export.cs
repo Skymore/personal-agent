@@ -43,7 +43,7 @@ public static class Export
                 case ".vtt": File.WriteAllText(temp, Subtitles(rows, ext == ".vtt")); break;
                 case ".mp3":
                 case ".m4a":
-                    var mix = new MeetingMix(folder);
+                    var mix = new MeetingMix(folder, duration: meeting.Duration);
                     if (mix.Frames == 0) throw new InvalidOperationException("这条记录没有可导出的音频。");
                     MediaFoundationApi.Startup();
                     var audio = new WdlResamplingSampleProvider(mix, 44100).ToWaveProvider16();

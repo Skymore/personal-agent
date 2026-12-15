@@ -52,9 +52,9 @@ static class ScreenMovie
         return (composition, width, height);
     }
 
-    public static async Task Export(string folder, string destination)
+    public static async Task Export(string folder, string destination, double seconds)
     {
-        var mix = new MeetingMix(folder);
+        var mix = new MeetingMix(folder, duration: seconds);
         if (mix.Frames == 0) throw new InvalidOperationException("这条记录没有音频。");
         var duration = TimeSpan.FromSeconds(mix.Frames / (double)AudioSession.Rate);
         var (composition, width, height) = await Timeline(folder, duration);
