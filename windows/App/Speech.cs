@@ -90,8 +90,10 @@ sealed partial class MainWindow
                     ShowRecent();
                 }
                 if (!final || !service.Settings.Translate || cue.Text.Length == 0) return;
-                var translated = cue with { Translation = await service.Translate(cue.Text) };
-                if (closed) return;
+                var translation = await service.Translate(cue.Text);
+                if (closed || library.GetCue(meeting.Id, cue.Id) is not { } latest ||
+                    latest.Text != cue.Text || latest.Translation != null) return;
+                var translated = latest with { Translation = translation };
                 SaveCue(meeting, translated);
                 if (active?.Id == meeting.Id && recent.GetValueOrDefault(cue.Track)?.Id == cue.Id)
                 {

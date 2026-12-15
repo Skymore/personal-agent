@@ -22,6 +22,8 @@ public sealed record Cue(string Id, double Time, double End, string? Track, stri
     {
         "mic" => "我", "system" => Speaker is null ? "系统" : $"发言人 {Speaker}", _ => "笔记"
     };
+    [JsonIgnore] public Guid? SpeakerSession =>
+        Track == "system" && Speaker != null && Id.Length >= 36 && Guid.TryParse(Id.AsSpan(0, 36), out var id) ? id : null;
     [JsonIgnore] public string Heading => $"{TimeSpan.FromSeconds(Time):hh\\:mm\\:ss}   {Label}";
     [JsonIgnore] public string Body => string.IsNullOrEmpty(Translation) ? Text : Text + "\n" + Translation;
 }
@@ -73,7 +75,34 @@ public sealed partial class Library : IDisposable
         cmd.ExecuteNonQuery();
     }
 
-    public void Save(string id, Cue cue)
+    public Cue? GetCue(string id, string key)
+    {
+        using var cmd = Command("SELECT payload FROM cues WHERE meeting=$p0 AND id=$p1", id, key);
+        return cmd.ExecuteScalar() is string json ? JsonSerializer.Deserialize<Cue>(json, Json) : null;
+    }
+
+    public List<Cue> Correct(string id, Cue original, Cue edited, bool sameSpeaker)
+    {
+        if (edited.Text == original.Text && edited.Translation == original.Translation)
+            edited = edited with { Translation = GetCue(id, original.Id)?.Translation };
+        var changes = new List<Cue> { edited };
+        if (sameSpeaker && original.SpeakerSession is Guid session)
+        {
+            foreach (var other in Transcript(id))
+            {
+                if (other.Id != original.Id && other.SpeakerSession == session && other.Speaker == original.Speaker)
+                    changes.Add(other with { SpeakerName = edited.SpeakerName });
+            }
+        }
+        using var transaction = db.BeginTransaction();
+        foreach (var cue in changes) Save(id, cue, transaction);
+        transaction.Commit();
+        return changes;
+    }
+
+    public void Save(string id, Cue cue) => Save(id, cue, null);
+
+    void Save(string id, Cue cue, SqliteTransaction? transaction)
     {
         using var cmd = Command("""
             INSERT INTO cues(meeting,id,start,payload,body,note) VALUES($p0,$p1,$p2,$p3,$p4,$p5)
@@ -81,6 +110,7 @@ public sealed partial class Library : IDisposable
                 body=excluded.body,note=excluded.note
             """, id, cue.Id, cue.Time, JsonSerializer.Serialize(cue, Json),
             string.Join("\n", cue.Text, cue.Translation, cue.Speaker, cue.SpeakerName), cue.Track is null ? 1 : 0);
+        cmd.Transaction = transaction;
         cmd.ExecuteNonQuery();
     }
 

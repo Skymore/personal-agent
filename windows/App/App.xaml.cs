@@ -118,6 +118,15 @@ sealed partial class MainWindow : Window
         transcript.ItemTemplate = (DataTemplate)Application.Current.Resources["CueTemplate"];
         transcript.ItemsSource = rows;
         transcript.IsItemClickEnabled = true;
+        transcript.RightTapped += async (_, e) =>
+        {
+            if (e.OriginalSource is FrameworkElement { DataContext: Cue cue } && Selected != null &&
+                active == null && !draining.Contains(Selected.Id) && repairing != Selected.Id)
+            {
+                e.Handled = true;
+                await EditCue(Selected, cue);
+            }
+        };
         timer.Tick += (_, _) => Refresh();
         AppWindow.Closing += async (_, e) =>
         {

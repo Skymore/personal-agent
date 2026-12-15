@@ -192,6 +192,19 @@ try
     library.Save(report);
     Check(read.Report(date)?.Markdown == report.Markdown && report.Projects.Length == 2, "report readback");
     Console.WriteLine("PASS daily sources, grouping, local day, Markdown and saved report");
+    var speakerStream = Guid.NewGuid();
+    var first = new Cue($"{speakerStream}-0", 0, 1, "system", "草稿", Speaker: "1");
+    library.Save(other.Id, first with { Translation = "Draft" });
+    library.Save(other.Id, first with { Id = $"{speakerStream}-1", Time = 1, End = 2 });
+    library.Save(other.Id, first with { Id = $"{speakerStream}-2", Speaker = "2" });
+    library.Save(other.Id, first with { Id = $"{Guid.NewGuid()}-0" });
+    var corrected = library.Correct(other.Id, first, first with { SpeakerName = "Morgan" }, true);
+    Check(corrected.Count == 2 && read.Transcript(other.Id).Count(c => c.SpeakerName == "Morgan") == 2 &&
+          read.GetCue(other.Id, first.Id)?.Translation == "Draft", "speaker session and pending translation");
+    library.Correct(other.Id, corrected[0], corrected[0] with { Text = "已校对", Translation = "Reviewed" }, false);
+    Check(read.Meetings("Morgan").Single().Id == other.Id && read.Meetings("Reviewed").Single().Id == other.Id &&
+          read.Meetings("Draft").Count == 0, "corrected search index");
+    Console.WriteLine("PASS scoped speaker edits, asynchronous translation and reindexing");
     Cue[] rows = [
         new("b", 5, 5, null, "重点"),
         new("c", 3601.456, 3601.9996, "system", "讨论 Swift", Translation: "Discuss Swift", SpeakerName: "Taylor")

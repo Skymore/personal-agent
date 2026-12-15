@@ -60,6 +60,48 @@ sealed partial class MainWindow
         if (!closed && service?.Settings.Summarize == true) await Summarize(record, service);
     }
 
+    async Task EditCue(Meeting record, Cue original)
+    {
+        if (dialogOpen) return;
+        dialogOpen = true;
+        try
+        {
+            var text = new TextBox { Header = original.Track == null ? "笔记" : "原文", Text = original.Text,
+                AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 140 };
+            var translation = new TextBox { Header = "译文", Text = original.Translation ?? "",
+                AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 140 };
+            var name = new TextBox { Header = "发言人", PlaceholderText = "留空恢复原标签", Text = original.SpeakerName ?? "" };
+            var same = new CheckBox { Content = "同时修改本次识别流中相同编号的发言人" };
+            var panel = new StackPanel { Spacing = 10 };
+            if (original.Track == "system") panel.Children.Add(name);
+            if (original.SpeakerSession != null) panel.Children.Add(same);
+            panel.Children.Add(text);
+            if (original.Track != null) panel.Children.Add(translation);
+            panel.Children.Add(new TextBlock { Text = "检索和导出会同步更新。已有纪要和日报保持原样。", TextWrapping = TextWrapping.Wrap });
+            var dialog = new ContentDialog
+            {
+                Title = original.Heading, XamlRoot = Content.XamlRoot,
+                Content = new ScrollViewer { MaxHeight = 450, Content = panel },
+                PrimaryButtonText = "保存", CloseButtonText = "取消"
+            };
+            text.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(text.Text);
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary || closed) return;
+            var edited = original with
+            {
+                Text = text.Text.Trim(),
+                Translation = string.IsNullOrWhiteSpace(translation.Text) ? null : translation.Text.Trim(),
+                SpeakerName = string.IsNullOrWhiteSpace(name.Text) ? null : name.Text.Trim()
+            };
+            var changes = library.Correct(record.Id, original, edited, same.IsChecked == true).ToDictionary(c => c.Id);
+            if (Selected?.Id == record.Id)
+                for (int i = 0; i < rows.Count; i++)
+                    if (changes.TryGetValue(rows[i].Id, out var cue)) rows[i] = cue;
+            status.Text = $"已更新 {changes.Count} 条记录";
+        }
+        catch (Exception ex) { if (!closed) status.Text = ex.Message; }
+        finally { dialogOpen = false; }
+    }
+
     async Task EditMeeting()
     {
         if (dialogOpen || Selected is not { } meeting || active?.Id == meeting.Id) return;
