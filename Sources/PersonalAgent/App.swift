@@ -769,7 +769,7 @@ final class Lifecycle: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let store else { return .terminateNow }
         let work = store.unfinishedWork
-        guard !work.isEmpty || store.pruning != nil else { return .terminateNow }
+        guard !work.isEmpty || store.pruning != nil || store.correcting != nil else { return .terminateNow }
         if !work.isEmpty {
             let alert = NSAlert()
             alert.window.sharingType = .none

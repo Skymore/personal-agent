@@ -317,7 +317,7 @@ struct Checks {
         captionLayoutChecks()
         inputMeterChecks()
         try catalogChecks()
-        try speakerChecks()
+        try await speakerChecks()
         try await transcriptSelectionChecks()
         try await recallChecks()
         referenceChecks()
@@ -348,6 +348,7 @@ struct Checks {
         if CommandLine.arguments.contains("--hour") {
             try await hourOfAudio()
             try await largeLibraryChecks()
+            try await bulkSpeakerChecks()
         }
     }
 }

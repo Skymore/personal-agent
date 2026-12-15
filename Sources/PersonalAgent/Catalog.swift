@@ -21,6 +21,8 @@ struct MeetingHits {
 // Metadata stays small. Each final caption, translation or note updates just one row.
 final class Catalog {
     private let db: OpaquePointer
+    // Keep other writes out of a multi-row edit on this connection, including late captions.
+    private let access = NSRecursiveLock()
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
@@ -125,8 +127,26 @@ final class Catalog {
         }.first
     }
 
+    func saveTranslation(_ text: String, for source: Cue, in meeting: UUID) throws -> Cue? {
+        try access.withLock {
+            guard var row = try cue(source.id, in: meeting),
+                  row.text == source.text, row.translation == nil else { return nil }
+            row.translation = text
+            try save(row, in: meeting)
+            return row
+        }
+    }
+
     @discardableResult
-    func correct(_ cue: Cue, in meeting: UUID, sameSpeaker: Bool) throws -> [String: Cue] {
+    func correct(_ cue: Cue, in meeting: UUID, sameSpeaker: Bool, preserveTranslation: Bool = false) async throws -> [String: Cue] {
+        try access.withLock {
+            var edit = cue
+            if preserveTranslation { edit.translation = try self.cue(cue.id, in: meeting)?.translation }
+            return try applyCorrection(edit, in: meeting, sameSpeaker: sameSpeaker)
+        }
+    }
+
+    private func applyCorrection(_ cue: Cue, in meeting: UUID, sameSpeaker: Bool) throws -> [String: Cue] {
         guard sameSpeaker, let session = cue.speakerSession else {
             try save(cue, in: meeting)
             return [cue.id: cue]
@@ -236,6 +256,8 @@ final class Catalog {
     }
 
     private func query<T>(_ sql: String, _ values: [String], _ read: (OpaquePointer) throws -> T) throws -> [T] {
+        access.lock()
+        defer { access.unlock() }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
             throw CatalogError(db)

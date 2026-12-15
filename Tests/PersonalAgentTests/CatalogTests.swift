@@ -203,7 +203,7 @@ func mediaStorageChecks() async throws {
     print("PASS default retention, oldest-first media cap, note retention and derived report removal")
 }
 
-func speakerChecks() throws {
+func speakerChecks() async throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let db = try Catalog(root: root)
@@ -215,9 +215,10 @@ func speakerChecks() throws {
     let other = Cue(id: session + "-2", time: 2, end: 3, track: .system, text: "其他发言", speaker: "1")
     let resumed = Cue(id: UUID().uuidString + "-0", time: 3, end: 4, track: .system, text: "恢复发言", speaker: "0")
     for row in [first, same, other, resumed] { try db.save(row, in: meeting.id) }
+    let beforeCorrection = first
     first.speakerName = "Taylor"
     first.text = "校正文字"
-    try db.correct(first, in: meeting.id, sameSpeaker: true)
+    try await db.correct(first, in: meeting.id, sameSpeaker: true)
     let rows = try db.cues(meeting.id)
     precondition(rows[0] == first && rows[1].label == "Taylor" && rows[1].translation == "another")
     precondition(rows[2] == other && rows[3] == resumed)
@@ -226,8 +227,14 @@ func speakerChecks() throws {
     let names = try db.search("Taylor")
     let old = try db.search("旧版文字")
     precondition(names.count == 2 && old.isEmpty)
+    let stale = try db.saveTranslation("obsolete", for: beforeCorrection, in: meeting.id)
+    let duplicate = try db.saveTranslation("duplicate", for: same, in: meeting.id)
+    var source = first
+    source.speakerName = nil
+    let late = try db.saveTranslation("corrected", for: source, in: meeting.id)
+    precondition(stale == nil && duplicate == nil && late?.speakerName == "Taylor" && late?.translation == "corrected")
     first.speakerName = nil
-    try db.correct(first, in: meeting.id, sameSpeaker: false)
+    try await db.correct(first, in: meeting.id, sameSpeaker: false)
     let reset = try db.cue(first.id, in: meeting.id)
     let remaining = try db.search("Taylor")
     precondition(reset?.label == "发言人 0" && remaining.count == 1)
@@ -293,7 +300,7 @@ func transcriptSelectionChecks() async throws {
     precondition(store.meetings.first { $0.id == big.id }?.cues.isEmpty == true)
     var edited = translated
     edited.text = "新文字"
-    try store.correct(edited, original: translated, in: small.id, sameSpeaker: false)
+    try await store.correct(edited, original: translated, in: small.id, sameSpeaker: false)
     precondition(store.current?.preview == "新文字" && store.current?.cues == [edited] && !store.readingTranscript)
     store.selected = big.id
     for _ in 0..<300 where store.readingTranscript { try await Task.sleep(for: .milliseconds(10)) }
@@ -331,4 +338,43 @@ func largeLibraryChecks() async throws {
     precondition(sources.prefix(10).allSatisfy { $0.cue.id == "row-0" })
     precondition(sources.suffix(10).allSatisfy { $0.cue.id == "row-1" })
     print("PASS 20k matches across 10 meetings, two-term recall in \(Int(-start.timeIntervalSinceNow * 1000)) ms")
+}
+
+@MainActor
+func bulkSpeakerChecks() async throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let meeting = Meeting(duration: 5000, finished: true)
+    try db.save(meeting)
+    let session = UUID().uuidString
+    for index in 0..<5000 {
+        try db.catalog.save(Cue(id: session + "-\(index)", time: Double(index), end: Double(index + 1),
+                                track: .system, text: "这是一条合成会议记录。", speaker: index % 4 == 0 ? "B" : "A"),
+                            in: meeting.id)
+    }
+    let store = Store(library: db)
+    while store.readingTranscript { try await Task.sleep(for: .milliseconds(5)) }
+    let original = store.current!.cues[1]
+    var updated = original
+    updated.speakerName = "Taylor"
+    var translated = original
+    translated.translation = "A synthetic meeting."
+    store.receive(.success(translated), final: true, id: meeting.id, source: .system)
+    let start = ContinuousClock.now
+    var ticks = 0
+    let timer = Task {
+        while !Task.isCancelled {
+            try await Task.sleep(for: .milliseconds(5))
+            ticks += 1
+        }
+    }
+    try await store.correct(updated, original: original, in: meeting.id, sameSpeaker: true)
+    timer.cancel()
+    let duration = start.duration(to: .now)
+    let rows = try db.catalog.cues(meeting.id)
+    let hits = try await Catalog.matches("Taylor", root: db.root)
+    precondition(rows == store.current!.cues && rows[1].translation == translated.translation)
+    precondition(rows[0].speakerName == nil && rows[1].speakerName == "Taylor" && hits[meeting.id]?.ids.count == 3750)
+    precondition(ticks > 1, "blocked main actor")
+    print("PASS 3750 speaker edits across 5k rows, late translation, FTS and \(ticks) main actor ticks in \(duration)")
 }

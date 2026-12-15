@@ -58,6 +58,7 @@ struct CueEditor: View {
     @State private var translation: String
     @State private var speakerName: String
     @State private var sameSpeaker = false
+    @State private var saving = false
     @State private var error = ""
 
     init(store: Store, meeting: UUID, original: Cue) {
@@ -87,6 +88,7 @@ struct CueEditor: View {
                 .font(.caption).foregroundStyle(.secondary)
             if !error.isEmpty { Text(error).foregroundStyle(.orange) }
             HStack {
+                if saving { ProgressView("正在保存…").controlSize(.small) }
                 Button("取消") { dismiss() }
                 Button("保存") {
                     var cue = original
@@ -95,15 +97,21 @@ struct CueEditor: View {
                     cue.speakerName = name.isEmpty ? nil : name
                     let value = translation.trimmingCharacters(in: .whitespacesAndNewlines)
                     cue.translation = value.isEmpty ? nil : value
-                    do {
-                        try store.correct(cue, original: original, in: meeting, sameSpeaker: sameSpeaker)
-                        dismiss()
-                    } catch { self.error = error.localizedDescription }
+                    saving = true
+                    Task {
+                        defer { saving = false }
+                        do {
+                            try await store.correct(cue, original: original, in: meeting, sameSpeaker: sameSpeaker)
+                            dismiss()
+                        } catch { self.error = error.localizedDescription }
+                    }
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
+        .disabled(saving)
+        .interactiveDismissDisabled(saving)
         .padding(24).frame(width: 480)
     }
 }
