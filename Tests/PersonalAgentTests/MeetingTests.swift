@@ -325,6 +325,7 @@ struct Checks {
             return
         }
         interfaceOptions()
+        try await transcriptTableChecks()
         recordingPermissionMessages()
         pauseAndResume()
         try convertCaptureBuffers()

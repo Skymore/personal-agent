@@ -577,11 +577,10 @@ struct Transcript: View {
     @ObservedObject var store: Store
     let meeting: Meeting
     let results: TranscriptMatches
-    @State private var summary = AttributedString()
+    @State private var expanded = false
     @State private var editingCue: Cue?
     @State private var focused: String?
     @State private var follow = true
-    @State private var location = ScrollPosition()
 
     var live: Bool { store.liveID == meeting.id }
     var body: some View {
@@ -589,7 +588,7 @@ struct Transcript: View {
         let matches = results.ids
         let current = live ? rows.last : meeting.cues.active(at: store.position)
         let active = current?.id
-        ScrollViewReader { proxy in
+        VStack(spacing: 0) {
             if !matches.isEmpty {
                 let hitIndex = matches.firstIndex { $0 == focused } ?? 0
                 HStack {
@@ -603,26 +602,12 @@ struct Transcript: View {
                     }.help(ui("下一个匹配", "Next Match"))
                 }.padding(.horizontal).padding(.vertical, 6).background(.bar)
             }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
-                    if !meeting.summary.isEmpty {
-                        DisclosureGroup(ui("会议纪要", "Meeting Summary")) {
-                            ReferenceText(text: summary) { index in
-                                guard meeting.cues.indices.contains(index) else { return }
-                                let cue = meeting.cues[index]
-                                store.focusCue = cue.id
-                                if meeting.mediaRemovedAt == nil { store.play(at: cue.time) }
-                            }
-                            .padding(.vertical)
-                            .onChange(of: meeting.summary, initial: true) {
-                                summary = References.summary(meeting.summary, cues: meeting.cues)
-                            }
-                            .onChange(of: meeting.cues.count) {
-                                summary = References.summary(meeting.summary, cues: meeting.cues)
-                            }
-                        }.padding(10)
-                    }
-                    ForEach(rows) { cue in
+            GeometryReader { geometry in
+                TranscriptTable(rows: rows, width: geometry.size.width, language: Interface.shared.language,
+                                summary: meeting.summary, expanded: expanded, live: live,
+                                playable: meeting.mediaRemovedAt == nil, active: active, focused: focused,
+                                follow: follow, target: store.focusCue, onScroll: { follow = false }) { item in
+                    if let cue = item {
                         Button { if !live && meeting.mediaRemovedAt == nil { follow = true; store.play(at: cue.time) } } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
@@ -648,12 +633,19 @@ struct Transcript: View {
                                 NSPasteboard.general.setString(cue.text, forType: .string)
                             }
                         }
+                    } else {
+                        DisclosureGroup(ui("会议纪要", "Meeting Summary"), isExpanded: $expanded) {
+                            ReferenceText(text: References.summary(meeting.summary, cues: meeting.cues)) { index in
+                                guard meeting.cues.indices.contains(index) else { return }
+                                let cue = meeting.cues[index]
+                                store.focusCue = cue.id
+                                if meeting.mediaRemovedAt == nil { store.play(at: cue.time) }
+                            }
+                            .padding(.vertical)
+                        }.padding(10)
                     }
-                }.padding(12)
+                }
             }
-            .scrollPosition($location)
-            // Keep live updates at the edge without resolving IDs through every previous row.
-            .defaultScrollAnchor(live && follow ? .bottom : nil, for: .sizeChanges)
             .overlay {
                 if rows.isEmpty && meeting.summary.isEmpty {
                     ContentUnavailableView {
@@ -671,30 +663,20 @@ struct Transcript: View {
             }
             .onChange(of: results, initial: true) { previous, updated in
                 focused = updated.selection(after: previous, focused: focused)
-                if focused == nil {
-                    follow = true
-                    if live { location.scrollTo(edge: .bottom) }
-                }
+                if focused == nil { follow = true }
             }
             .onChange(of: store.focusCue, initial: true) {
                 guard let id = store.focusCue, meeting.cues.contains(where: { $0.id == id }) else { return }
                 store.focusCue = nil
                 follow = meeting.mediaRemovedAt == nil
-                proxy.scrollTo(id, anchor: .center)
             }
             .onChange(of: focused) {
-                if let focused { follow = false; proxy.scrollTo(focused, anchor: .center) }
-            }
-            .onScrollPhaseChange { _, phase in if phase == .interacting { follow = false } }
-            .onChange(of: current) {
-                if !live, follow, let active { proxy.scrollTo(active, anchor: .center) }
+                if focused != nil { follow = false }
             }
             .overlay(alignment: .bottomTrailing) {
                 if !follow {
                     Button(live ? ui("回到实时", "Jump to Live") : ui("跟随播放", "Follow Playback")) {
                         follow = true
-                        if live { location.scrollTo(edge: .bottom) }
-                        else if let active { proxy.scrollTo(active, anchor: .center) }
                     }.padding()
                 }
             }
