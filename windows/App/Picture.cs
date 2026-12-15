@@ -28,8 +28,12 @@ sealed partial class MainWindow
         try
         {
             string folder = library.Folder(id);
-            var (timeline, width, height) = await Task.Run(() => ScreenMovie.Timeline(folder, TimeSpan.FromSeconds(duration)));
-            if (movieId != id || width == 0 || closed) return;
+            int skipped = 0;
+            var (timeline, width, height) = await Task.Run(() =>
+                ScreenMovie.Timeline(folder, TimeSpan.FromSeconds(duration), () => skipped++));
+            if (movieId != id || closed) return;
+            if (skipped > 0) status.Text = $"回放已跳过 {skipped} 个无法读取的录屏分段。";
+            if (width == 0) return;
             var player = moviePlayer = new MediaPlayer { IsMuted = true, AutoPlay = false };
             player.CommandManager.IsEnabled = false;
             player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(() =>

@@ -1,5 +1,4 @@
 using NAudio.Wave;
-using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 
 namespace PersonalAgent.Core;
@@ -233,15 +232,57 @@ public sealed class AudioSession(string directory, Action<SpeechChunk> caption)
 // Read only intersecting segments, preserving silence when one track is muted.
 public sealed class MeetingMix : ISampleProvider
 {
+    // WASAPI asks for small buffers. Decode each short WAV only once per playback.
+    sealed class TrackBuffer
+    {
+        AudioPart? current;
+        short[] samples = [];
+        int count;
+
+        public ReadOnlySpan<short> Load(AudioPart part, Action? skipped)
+        {
+            if (part == current) return samples.AsSpan(0, count);
+            current = part;
+            count = 0;
+            try
+            {
+                using var input = new WaveFileReader(part.File);
+                var format = input.WaveFormat;
+                if (format.Encoding != WaveFormatEncoding.Pcm || format.SampleRate != AudioSession.Rate ||
+                    format.Channels != 1 || format.BitsPerSample != 16 || input.Length != (part.End - part.Frame) * 2)
+                    throw new InvalidDataException("音频分段格式不正确。");
+                int frames = checked((int)(input.Length / 2));
+                if (samples.Length < frames) samples = new short[frames];
+                input.ReadExactly(MemoryMarshal.AsBytes(samples.AsSpan(0, frames)));
+                count = frames;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException or UnauthorizedAccessException)
+            {
+                if (skipped == null) throw new InvalidDataException("音频分段无法读取，已停止导出。", ex);
+                skipped();
+            }
+            return samples.AsSpan(0, count);
+        }
+    }
+
     readonly AudioPart[] parts;
+    readonly TrackBuffer mic = new(), system = new();
+    readonly Action? skipped;
     long position;
     int firstPart;
     public long Frames { get; }
     public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(AudioSession.Rate, 1);
 
-    public MeetingMix(string folder, double start = 0, double duration = 0, bool hasVideo = false)
+    public MeetingMix(string folder, double start = 0, double duration = 0, bool hasVideo = false, Action? skipped = null)
     {
-        parts = AudioPart.Scan(folder).OrderBy(c => c.Frame).ToArray();
+        this.skipped = skipped;
+        parts = AudioPart.Scan(folder).Where(part =>
+        {
+            if (part.End > part.Frame) return true;
+            if (skipped == null) throw new InvalidDataException("音频分段为空，已停止导出。");
+            skipped();
+            return false;
+        }).OrderBy(c => c.Frame).ToArray();
         // WASAPI loopback can stop emitting packets while the microphone is muted.
         long audioEnd = parts.Length == 0 ? 0 : parts.Max(c => c.End);
         Frames = parts.Length == 0 && !hasVideo ? 0 :
@@ -262,12 +303,11 @@ public sealed class MeetingMix : ISampleProvider
             if (part.End <= position) continue;
             long start = Math.Max(part.Frame, position);
             int length = (int)(Math.Min(part.End, position + count) - start);
-            using var file = File.OpenRead(part.File);
-            file.Position = 44 + 2 * (start - part.Frame);
-            var bytes = new byte[length * 2];
-            file.ReadExactly(bytes);
+            var samples = (part.Track == "mic" ? mic : system).Load(part, skipped);
+            if (samples.IsEmpty) continue;
+            var slice = samples.Slice((int)(start - part.Frame), length);
             for (int frame = 0; frame < length; frame++)
-                buffer[offset + start - position + frame] += BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(frame * 2)) / 65536f;
+                buffer[offset + start - position + frame] += slice[frame] / 65536f;
         }
         position += count;
         return count;

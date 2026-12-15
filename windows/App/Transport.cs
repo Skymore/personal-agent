@@ -126,10 +126,14 @@ sealed partial class MainWindow
         StopPlayback();
         try
         {
-            var mix = new MeetingMix(library.Folder(Selected.Id), time, media.Duration, media.Video);
-            if (mix.Frames == 0) { status.Text = "没有可播放的音视频"; return; }
             var player = new WasapiOut();
             output = player;
+            var mix = new MeetingMix(library.Folder(Selected.Id), time, media.Duration, media.Video,
+                () => DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (output == player) status.Text = "回放已跳过无法读取的音频分段，保留原时间位置。";
+                }));
+            if (mix.Frames == 0) { StopPlayback(); status.Text = "没有可播放的音视频"; return; }
             player.Init(mix.ToWaveProvider());
             player.PlaybackStopped += (_, e) => DispatcherQueue.TryEnqueue(() =>
             {

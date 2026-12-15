@@ -76,5 +76,26 @@ try
     if (clip.EmbeddedAudioTracks.Count != 1 || Math.Abs(properties.Duration.TotalSeconds - 9) > 0.15)
         throw new Exception($"exported audio tracks {clip.EmbeddedAudioTracks.Count} duration {properties.Duration}");
     Console.WriteLine("PASS mixed MP4 with delayed recording start, internal gap and silent tail");
+
+    File.WriteAllText(Path.Combine(root, "screen-5000.mp4"), "damaged");
+    File.WriteAllText(Path.Combine(root, "screen-9000.mp4"), "damaged");
+    var interrupted = await MeetingMedia.Inspect(root, Meeting.New(DateTimeOffset.UtcNow));
+    if (!interrupted.Video || !interrupted.Audio || Math.Abs(interrupted.Duration - 8) > .15)
+        throw new Exception($"readable tail {interrupted}");
+    int skipped = 0;
+    var (partial, _, _) = await ScreenMovie.Timeline(root, TimeSpan.FromSeconds(9), () => skipped++);
+    if (skipped != 2 || partial.Clips.Count != 5 ||
+        Math.Abs(partial.Clips[3].StartTimeInComposition.TotalSeconds - 6) > .01)
+        throw new Exception("damaged screen segment changed the timeline");
+    var existingMovie = Path.Combine(root, "existingMovie.mp4");
+    File.WriteAllText(existingMovie, "original");
+    try
+    {
+        await ScreenMovie.Export(root, existingMovie, 9);
+        throw new Exception("incomplete export was accepted");
+    }
+    catch (InvalidDataException) { }
+    if (File.ReadAllText(existingMovie) != "original") throw new Exception("earlier export lost");
+    Console.WriteLine("PASS damaged MP4 isolation, recovered duration and original export preserved");
 }
 finally { Directory.Delete(root, true); }

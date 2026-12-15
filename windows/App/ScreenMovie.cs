@@ -10,6 +10,20 @@ namespace PersonalAgent;
 
 sealed record ScreenPart(string File, TimeSpan Start)
 {
+    public async Task<MediaClip?> Open()
+    {
+        try
+        {
+            var file = await StorageFile.GetFileFromPathAsync(File);
+            var clip = await MediaClip.CreateFromFileAsync(file);
+            var format = clip.GetVideoEncodingProperties();
+            if (clip.OriginalDuration > TimeSpan.Zero && format.Width > 0 && format.Height > 0) return clip;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or
+            System.Runtime.InteropServices.COMException or InvalidOperationException or NotSupportedException) { }
+        return null;
+    }
+
     public static IEnumerable<ScreenPart> Scan(string folder)
     {
         if (!Directory.Exists(folder)) yield break;
@@ -26,22 +40,22 @@ readonly record struct MeetingMedia(bool Audio, bool Video, double Duration)
     public static async Task<MeetingMedia> Inspect(string folder, Meeting meeting)
     {
         var audio = AudioPart.Scan(folder).Any();
-        var last = ScreenPart.Scan(folder).MaxBy(part => part.Start);
-        double duration = meeting.Duration;
-        if (!meeting.Finished && last != null)
+        var videos = ScreenPart.Scan(folder);
+        if (meeting.Finished) return new(audio, videos.Any(), meeting.Duration);
+        foreach (var part in videos.OrderByDescending(p => p.Start))
         {
-            var file = await StorageFile.GetFileFromPathAsync(last.File);
-            var video = await file.Properties.GetVideoPropertiesAsync();
-            duration = Math.Max(duration, (last.Start + video.Duration).TotalSeconds);
+            if (await part.Open() is not { } clip) continue;
+            double end = (part.Start + clip.OriginalDuration).TotalSeconds;
+            return new(audio, true, Math.Max(meeting.Duration, end));
         }
-        return new(audio, last != null, duration);
+        return new(audio, false, meeting.Duration);
     }
 }
 
 static class ScreenMovie
 {
     public static async Task<(MediaComposition Composition, uint Width, uint Height)> Timeline(
-        string folder, TimeSpan duration)
+        string folder, TimeSpan duration, Action? skipped = null)
     {
         var parts = ScreenPart.Scan(folder).OrderBy(p => p.Start).ToArray();
         var composition = new MediaComposition();
@@ -54,8 +68,12 @@ static class ScreenMovie
         uint width = 0, height = 0;
         foreach (var part in parts)
         {
-            var file = await StorageFile.GetFileFromPathAsync(part.File);
-            var clip = await MediaClip.CreateFromFileAsync(file);
+            if (await part.Open() is not { } clip)
+            {
+                if (skipped == null) throw new InvalidDataException("录屏分段无法读取，已停止导出。");
+                skipped();
+                continue;
+            }
             var format = clip.GetVideoEncodingProperties();
             width = Math.Max(width, format.Width);
             height = Math.Max(height, format.Height);
@@ -65,7 +83,7 @@ static class ScreenMovie
             if (overlap > TimeSpan.Zero) clip.TrimTimeFromStart = overlap;
             composition.Clips.Add(clip);
         }
-        if (parts.Length > 0) FillTo(duration);
+        if (width > 0) FillTo(duration);
         return (composition, width, height);
     }
 

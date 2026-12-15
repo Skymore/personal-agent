@@ -170,6 +170,8 @@ try
         var mixed = new MeetingMix(folder);
         var buffer = new float[4096];
         long cursor = 0;
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        long allocated = GC.GetAllocatedBytesForCurrentThread();
         while (mixed.Read(buffer, 0, buffer.Length) is int count && count > 0)
         {
             for (int j = 0; j < count; j++, cursor++)
@@ -179,6 +181,7 @@ try
                 if (buffer[j] != expected / 65536f) throw new InvalidOperationException($"mix drift at {cursor}");
             }
         }
+        Console.WriteLine($"1h mix {stopwatch.ElapsedMilliseconds} ms, {(GC.GetAllocatedBytesForCurrentThread() - allocated) / 1024 / 1024} MiB allocated");
         Check(cursor == 3600 * 16000, "full mixed timeline");
         foreach (int block in new[] { 1, 300, 599 })
         {
@@ -189,6 +192,36 @@ try
         Console.WriteLine("PASS 1h C# dual-track mix, 1200 segments, full PCM markers and random seeks");
         return;
     }
+    var damagedFolder = Directory.CreateDirectory(Path.Combine(root, "damaged")).FullName;
+    var damagedSession = new AudioSession(damagedFolder, _ => { });
+    for (int second = 0; second < 3; ++second)
+    {
+        damagedSession.Append("mic", Enumerable.Repeat((short)4096, 16000).ToArray(), second * 16000);
+        damagedSession.Append("system", Enumerable.Repeat((short)8192, 16000).ToArray(), second * 16000);
+        damagedSession.Finish();
+    }
+    var middle = Path.Combine(damagedFolder, "system-16000.wav");
+    File.WriteAllBytes(middle, Enumerable.Repeat((byte)127, 32044).ToArray());
+    int unreadable = 0;
+    var partial = new MeetingMix(damagedFolder, skipped: () => unreadable++);
+    var sample = new float[160];
+    for (int packet = 0; packet < 300; packet++)
+    {
+        float level = packet is >= 100 and < 200 ? .0625f : .1875f;
+        Check(partial.Read(sample, 0, 160) == 160 && sample.All(value => value == level),
+            $"unreadable audio leaked into packet {packet} with level {sample[0]}");
+    }
+    Check(unreadable == 1, "report only once for the damaged WAV");
+    try
+    {
+        new MeetingMix(damagedFolder).Read(new float[48000], 0, 48000);
+        throw new Exception("export accepted an unreadable WAV");
+    }
+    catch (InvalidDataException) { }
+    File.WriteAllBytes(middle, "truncated"u8.ToArray());
+    var afterDamage = new MeetingMix(damagedFolder, start: 2, skipped: () => unreadable++);
+    Check(unreadable == 2 && afterDamage.Read(sample, 0, 160) == 160 && sample.All(v => v == .1875f), "short WAV");
+    Console.WriteLine("PASS damaged WAV isolation, 10 ms render blocks, strict export and resumed dual-track playback");
     var boundaryFolder = Directory.CreateDirectory(Path.Combine(root, "boundary")).FullName;
     var accepted = new List<(long At, short[] Pcm)>();
     var segments = new List<SpeechChunk>();
