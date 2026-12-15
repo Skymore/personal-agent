@@ -102,9 +102,22 @@ struct Clip: Identifiable, Equatable {
     var time: Double { Double(frame) / 16000 }
     var id: String { url.lastPathComponent }
 
+    // Both recorders use a 44-byte PCM header. AVFoundation silently shortens a truncated file.
+    func storedFrames() throws -> Int {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        guard let header = try file.read(upToCount: 44), header.count == 44 else {
+            throw RecognitionError.unreadableClip
+        }
+        let size = header.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 40, as: UInt32.self)) }
+        guard size > 0, size.isMultiple(of: 2), try file.seekToEnd() == UInt64(size) + 44 else {
+            throw RecognitionError.unreadableClip
+        }
+        return Int(size) / 2
+    }
+
     func storedEnd() throws -> Double {
-        let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 44
-        return time + Double(bytes - 44) / 32000
+        time + Double(try storedFrames()) / 16000
     }
 
     init(folder: URL, track: Track, time: Double) {
@@ -236,8 +249,11 @@ struct Library {
                 // Repeated mic toggles can close several short clips inside one system clip.
                 let parts = try clips(meeting.id)
                 for track in Track.allCases {
-                    guard let clip = parts.last(where: { $0.track == track }) else { continue }
-                    meeting.duration = max(meeting.duration, try clip.storedEnd())
+                    for clip in parts.reversed() where clip.track == track {
+                        guard let end = try? clip.storedEnd() else { continue }
+                        meeting.duration = max(meeting.duration, end)
+                        break
+                    }
                 }
             }
             return meeting

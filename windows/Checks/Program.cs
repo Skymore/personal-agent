@@ -459,6 +459,21 @@ try
     Check(parts.Count == 6 && parts.Count(c => c.Track == "mic") == 3, "track segmentation");
     Check(updates.Any(c => !c.Final) && updates.Count(c => c.Final) == 6, "caption stream");
     Check(library.Meetings().Single().Duration == 10, "recover tail");
+    var shortTail = Path.Combine(folder, "system-160000.wav");
+    var fullTail = File.ReadAllBytes(Path.Combine(folder, "system-0.wav"));
+    foreach (int removed in new[] { 1, 16000 })
+    {
+        File.WriteAllBytes(shortTail, fullTail[..^removed]);
+        Check(library.Meetings().Single().Duration == 10, "ignore truncated tail in recovery");
+        try
+        {
+            new MeetingMix(folder, start: 10).Read(sample, 0, sample.Length);
+            throw new Exception("export accepted a truncated WAV");
+        }
+        catch (InvalidDataException) { }
+    }
+    File.Delete(shortTail);
+    Console.WriteLine("PASS ignore incomplete PCM with an intact header in recovery and stop strict exports");
     Check(updates.Where(u => u.Final).All(u => u.Samples.Length == 0 && File.Exists(u.File)), "disk-only queued finals");
     var captions = new List<Cue>();
     string localError = "";
@@ -477,7 +492,10 @@ try
     await timerSpeech.Finish();
     Check(timed.Single() is { Id: "timed", Time: 5.1, End: 5.31, Text: "ok" }, "caption margins");
     Console.WriteLine("PASS local caption timing preserves 100 ms around the signal without changing the file ID");
-    foreach (string mode in new[] { "missing", "interrupt" })
+    var truncated = Path.Combine(root, "short-pcm.wav");
+    var intact = File.ReadAllBytes(Path.Combine(folder, "mic-0.wav"));
+    File.WriteAllBytes(truncated, intact[..^1]);
+    foreach (string mode in new[] { "missing", "truncated", "interrupt" })
     {
         var eventsForWorker = new List<(Cue Cue, bool Final)>();
         var errors = new List<string>();
@@ -485,8 +503,8 @@ try
             (cue, final) => eventsForWorker.Add((cue, final)), errors.Add, mode);
         worker.Submit(new("mic-0.wav", "mic", 0, mic));
         worker.Submit(new("system-0.wav", "system", 0, system));
-        if (mode == "missing")
-            worker.Submit(new("mic-0.wav", "mic", 0, [], Path.Combine(root, "missing.wav")));
+        if (mode != "interrupt")
+            worker.Submit(new("mic-0.wav", "mic", 0, [], mode == "truncated" ? truncated : Path.Combine(root, "missing.wav")));
         worker.Submit(new("system-0.wav", "system", 0, [], Path.Combine(folder, "system-0.wav")));
         await worker.Finish();
         Check(eventsForWorker.Count == 4 && errors.Count == 1, "two previews and two completions");
@@ -494,11 +512,11 @@ try
         {
             var final = pair.Single(e => e.Final);
             Check(pair.Single(e => !e.Final).Cue.Text == "ok" &&
-                final.Cue.Text == (mode == "missing" && final.Cue.Track == "system" ? "ok" : ""),
+                final.Cue.Text == (mode != "interrupt" && final.Cue.Track == "system" ? "ok" : ""),
                 "retire interrupted previews and continue past missing WAV");
         }
     }
-    Console.WriteLine("PASS isolated missing WAV and dual preview cleanup on worker exit");
+    Console.WriteLine("PASS isolated missing or truncated WAV and dual preview cleanup on worker exit");
     var gap = AudioPart.Missing(folder, [
         new("local", 0, 2, "mic", "校正", "corrected"),
         new("remote", 6.1, 6.8, "system", "部分"),

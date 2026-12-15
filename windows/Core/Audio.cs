@@ -22,6 +22,30 @@ public sealed record AudioPart(string File, string Track, long Frame, long End)
         return missing;
     }
 
+    internal bool Complete(WaveFileReader input)
+    {
+        var format = input.WaveFormat;
+        return format.Encoding == WaveFormatEncoding.Pcm && format.SampleRate == AudioSession.Rate &&
+            format.Channels == 1 && format.BitsPerSample == 16 && input.Length > 0 && input.Length == (End - Frame) * 2;
+    }
+
+    public static double RecoveredDuration(string folder)
+    {
+        foreach (var part in Scan(folder).OrderByDescending(p => p.End))
+        {
+            try
+            {
+                using var reader = new WaveFileReader(part.File);
+                if (part.Complete(reader)) return (double)part.End / AudioSession.Rate;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException or UnauthorizedAccessException)
+            {
+                // A broken tail must not hide an earlier completed recording.
+            }
+        }
+        return 0;
+    }
+
     public static IEnumerable<AudioPart> Scan(string folder)
     {
         if (!Directory.Exists(folder)) yield break;
@@ -42,7 +66,11 @@ public sealed record SpeechChunk(string Id, string Track, long Frame, short[] Sa
     public short[] Read()
     {
         if (File == null) return Samples;
-        using var input = new WaveFileReader(File);
+        using var file = System.IO.File.OpenRead(File);
+        using var input = new WaveFileReader(file);
+        // A truncated last sample can otherwise terminate the whole speech worker.
+        if (input.Length <= 0 || input.Length % 2 != 0 || input.Length > file.Length - file.Position)
+            throw new InvalidDataException("音频分段不完整。");
         var bytes = new byte[input.Length];
         input.ReadExactly(bytes);
         return MemoryMarshal.Cast<byte, short>(bytes).ToArray();
@@ -247,10 +275,7 @@ public sealed class MeetingMix : ISampleProvider
             try
             {
                 using var input = new WaveFileReader(part.File);
-                var format = input.WaveFormat;
-                if (format.Encoding != WaveFormatEncoding.Pcm || format.SampleRate != AudioSession.Rate ||
-                    format.Channels != 1 || format.BitsPerSample != 16 || input.Length != (part.End - part.Frame) * 2)
-                    throw new InvalidDataException("音频分段格式不正确。");
+                if (!part.Complete(input)) throw new InvalidDataException("音频分段格式不正确。");
                 int frames = checked((int)(input.Length / 2));
                 if (samples.Length < frames) samples = new short[frames];
                 input.ReadExactly(MemoryMarshal.AsBytes(samples.AsSpan(0, frames)));

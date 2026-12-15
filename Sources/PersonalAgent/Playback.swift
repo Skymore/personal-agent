@@ -73,6 +73,7 @@ private struct AudioSource {
         await withTaskGroup(of: AudioSource?.self) { group in
             for clip in clips {
                 group.addTask {
+                    guard (try? clip.storedFrames()) != nil else { return nil }
                     let file = AVURLAsset(url: clip.url)
                     guard let track = try? await file.loadTracks(withMediaType: .audio).first,
                           let range = try? await track.load(.timeRange), range.duration > .zero else { return nil }

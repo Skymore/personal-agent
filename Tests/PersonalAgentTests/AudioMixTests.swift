@@ -156,3 +156,36 @@ func batchedAudioChecks() async throws {
     }
     print("PASS 139 out-of-order WAVs, three damaged segments and a gap across batch boundaries")
 }
+
+func truncatedWAVChecks() async throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let meeting = Meeting()
+    try db.save(meeting)
+    let folder = db.folder(meeting.id)
+    let good = Clip(folder: folder, track: .mic, time: 0)
+    let bad = Clip(folder: folder, track: .system, time: 2)
+    let audio = AudioChunk.wav(Array(repeating: 2048, count: 16000))
+    try audio.write(to: good.url)
+    let destination = db.root.appending(path: "saved.m4a")
+    let previous = Data("original".utf8)
+    try previous.write(to: destination)
+    for removed in [1, 16000] {
+        // The header still declares a full second. AVFoundation accepts a shortened payload.
+        try audio.dropLast(removed).write(to: bad.url)
+        let mix = try await Playback.mix([good, bad])
+        precondition(mix.skipped == 1 && !mix.dualAudio, "truncated payload accepted")
+        do {
+            _ = try bad.read()
+            preconditionFailure("Whisper accepted a truncated WAV")
+        } catch RecognitionError.unreadableClip {}
+        do {
+            try await db.export(meeting, to: destination)
+            preconditionFailure("export overwrote the original with a shortened recording")
+        } catch RecordingError.incompleteExport {}
+        let saved = try Data(contentsOf: destination)
+        let restored = try db.load()
+        precondition(saved == previous && restored.first?.duration == 1)
+    }
+    print("PASS truncated PCM with intact header skipped in recovery, playback, local speech and strict export")
+}

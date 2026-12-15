@@ -171,7 +171,7 @@ public sealed partial class Library : IDisposable
         {
             var record = JsonSerializer.Deserialize<Meeting>(reader.GetString(0), Json)!;
             if (!record.Finished)
-                record = record with { Duration = AudioPart.Scan(Folder(record.Id)).Select(c => c.End / 16000d).DefaultIfEmpty().Max() };
+                record = record with { Duration = AudioPart.RecoveredDuration(Folder(record.Id)) };
             records.Add(record with { HasNotes = reader.GetBoolean(1) });
         }
         return records;
