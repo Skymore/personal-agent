@@ -110,6 +110,7 @@ struct Checks {
         try await interruptionAndMix()
         print("PASS timeline, search, subtitles, recovery, audio mix and M4A")
         try await whisperSample()
+        if CommandLine.arguments.contains("--hour") { try await hourOfAudio() }
     }
 }
 
@@ -192,4 +193,32 @@ func movieCheck(_ db: Library, _ id: UUID, _ clips: [Clip]) async throws {
     let frames = try await output.loadTracks(withMediaType: .video)
     precondition(!audio.isEmpty && !frames.isEmpty && abs(duration.seconds - 8) < 0.1)
     print("PASS MP4 segments at 1s and 5s with 8s of audio")
+}
+
+// Accelerated media workload, independent of real-time device capture.
+func hourOfAudio() async throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let meeting = Meeting()
+    try db.save(meeting)
+    let frames = (0..<1600).map { Int16(sin(Double($0) * 0.3) * 4000) }
+    let writer = SegmentWriter(folder: db.folder(meeting.id)) { _ in }
+    let start = Date()
+    for n in 0..<36000 {
+        for track in Track.allCases {
+            try writer.append(frames, to: track, at: Double(n) * 0.1)
+        }
+    }
+    try writer.flushAll()
+    let clips = try db.clips(meeting.id)
+    precondition(clips.count == 1200)
+    let recovered = try db.load()
+    precondition(recovered.first?.duration == 3600)
+    let loadStart = Date()
+    let mix = try await Playback.mix(clips)
+    let duration = try await mix.load(.duration)
+    precondition(abs(duration.seconds - 3600) < 0.001)
+    let tracks = try await mix.loadTracks(withMediaType: .audio)
+    precondition(tracks.count == 2)
+    print("PASS 1h synthetic audio: write + recover \(loadStart.timeIntervalSince(start))s, compose \(Date().timeIntervalSince(loadStart))s")
 }

@@ -10,4 +10,4 @@ if [[ -x .build/speech/agent-speech && -f .build/ggml-tiny.bin ]]; then
 fi
 swiftc -parse-as-library Sources/PersonalAgent/{Meeting,Audio,Playback,Whisper,AWS,Video,Store,Windows}.swift \
   Tests/PersonalAgentTests/*.swift -o .build/checks
-.build/checks
+.build/checks "$@"
