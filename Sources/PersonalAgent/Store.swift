@@ -38,7 +38,8 @@ final class Store: ObservableObject {
     @Published var videoSource: SourceChoice?
     @Published var videoBusy = false
     @Published var hasVideo = false
-    @Published var exporting: UUID?
+    @Published private(set) var exporting: UUID?
+    private var exportTask: Task<Void, Never>?
     @Published private(set) var pruning: UUID?
     private var scanning = false
     private var video: ScreenRecorder?
@@ -521,19 +522,18 @@ final class Store: ObservableObject {
         panel.allowedContentTypes = [UTType(filenameExtension: ext) ?? .data]
         panel.nameFieldStringValue = meeting.title.replacingOccurrences(of: "/", with: "-") + "." + ext
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        beginExport(meeting, to: url)
+    }
+
+    func beginExport(_ meeting: Meeting, to url: URL) {
+        guard exporting == nil, pruning != meeting.id else { return }
         exporting = meeting.id
-        Task {
-            defer { exporting = nil }
-            do {
-                if ext == "mp4" {
-                    try await Playback.export(library.clips(meeting.id), to: url, videos: library.videos(meeting.id))
-                } else if ext == "m4a" || ext == "mp3" {
-                    try await Playback.export(library.clips(meeting.id), to: url)
-                } else {
-                    let content = ext == "md" ? meeting.markdown() : meeting.subtitles(vtt: ext == "vtt")
-                    try content.write(to: url, atomically: true, encoding: .utf8)
-                }
-            } catch { self.error = error.localizedDescription }
+        exportTask = Task {
+            defer { exporting = nil; exportTask = nil }
+            do { try await library.export(meeting, to: url) }
+            catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
     }
+
+    func cancelExport() { exportTask?.cancel() }
 }

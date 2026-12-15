@@ -1,5 +1,23 @@
 import AVFoundation
 
+extension Library {
+    func export(_ meeting: Meeting, to url: URL) async throws {
+        try Task.checkCancellation()
+        let ext = url.pathExtension.lowercased()
+        switch ext {
+        case "mp3", "m4a", "mp4":
+            let files = try mediaFiles(meeting.id)
+            let videos = ext == "mp4" ? files.compactMap(VideoPart.init(url:)) : []
+            try await Playback.export(files.compactMap(Clip.init(url:)), to: url, videos: videos)
+        case "md", "srt", "vtt":
+            let content = ext == "md" ? meeting.markdown() : meeting.subtitles(vtt: ext == "vtt")
+            try Task.checkCancellation()
+            try content.write(to: url, atomically: true, encoding: .utf8)
+        default: throw RecordingError.format
+        }
+    }
+}
+
 enum Playback {
     @MainActor
     static func item(for id: UUID, library: Library) async throws -> AVPlayerItem {
@@ -86,13 +104,13 @@ enum Playback {
     }
 
     static func export(_ clips: [Clip], to url: URL, videos: [VideoPart] = [], encoder: URL = MP3.executable) async throws {
-        let movie = url.pathExtension == "mp4"
+        let movie = url.pathExtension.lowercased() == "mp4"
         if movie && videos.isEmpty { throw RecordingError.noVideo }
         let (asset, layout) = try await mix(clips, videos: videos)
         let fm = FileManager.default
         let temporary = url.deletingLastPathComponent().appending(path: "." + UUID().uuidString + "." + url.pathExtension)
         defer { try? fm.removeItem(at: temporary) }
-        if url.pathExtension == "mp3" {
+        if url.pathExtension.lowercased() == "mp3" {
             try await MP3.encode(asset, to: temporary, encoder: encoder)
         } else {
             let preset = movie ? AVAssetExportPreset1920x1080 : AVAssetExportPresetAppleM4A
@@ -101,6 +119,7 @@ enum Playback {
             if movie { session.videoComposition = layout }
             try await session.export(to: temporary, as: movie ? .mp4 : .m4a)
         }
+        try Task.checkCancellation()
         if fm.fileExists(atPath: url.path) {
             _ = try fm.replaceItemAt(url, withItemAt: temporary)
         } else {

@@ -275,7 +275,12 @@ struct LibraryView: View {
         }
         .toolbar {
             if store.exporting != nil {
-                ToolbarItem { ProgressView("导出中").controlSize(.small) }
+                ToolbarItem {
+                    HStack {
+                        ProgressView("导出中").controlSize(.small)
+                        Button("取消导出") { store.cancelExport() }
+                    }
+                }
             }
             ToolbarItem {
                 Button { store.toggleRecording() } label: {

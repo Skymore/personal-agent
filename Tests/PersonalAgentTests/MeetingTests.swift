@@ -122,7 +122,7 @@ func interruptionAndMix() async throws {
     precondition(tracks.count == 2)
     precondition(abs(duration.seconds - 8) < 0.001)
     let output = db.root.appending(path: "result.m4a")
-    try await Playback.export(clips, to: output)
+    try await db.export(m, to: output)
     let length = try await AVURLAsset(url: output).load(.duration)
     precondition(abs(length.seconds - 8) < 0.1)
     let mp3 = db.root.appending(path: "result.mp3")
@@ -262,6 +262,7 @@ struct Checks {
         try recoverUnevenTracks()
         try await interruptionAndMix()
         try await playbackRequests()
+        try await exportRequests()
         try await screenSegmentChecks()
         print("PASS timeline, search, subtitles, recovery, audio mix and M4A")
         try await cloudPipelineChecks()
@@ -444,6 +445,25 @@ func hourOfAudio() async throws {
     }
     print("PASS sample-accurate seeks on both tracks at 0, 6, 1800 and 3599.9 seconds")
     print("PASS 1h synthetic audio: write + recover \(loadStart.timeIntervalSince(start))s, compose \(composeTime)s")
+
+    let destination = db.root.appending(path: "hour.m4a")
+    try Data("original".utf8).write(to: destination)
+    let export = Task { try await db.export(meeting, to: destination) }
+    func encoding() throws -> Bool {
+        try FileManager.default.contentsOfDirectory(atPath: db.root.path)
+            .contains { $0.hasPrefix(".") && $0.hasSuffix(".m4a") }
+    }
+    let deadline = Date().addingTimeInterval(20)
+    while try !encoding() {
+        precondition(Date() < deadline, "no temporary audio output")
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    export.cancel()
+    if case .success = await export.result { preconditionFailure("cancelled export committed") }
+    let preserved = try Data(contentsOf: destination)
+    let leftover = try encoding()
+    precondition(!leftover && preserved == Data("original".utf8))
+    print("PASS cancellation during 1h M4A encoding cleans up temporary output and preserves original")
 }
 
 @MainActor
@@ -531,4 +551,33 @@ func transcriptTimelineChecks() {
         precondition(rows.active(at: Double(i))?.id == String(i))
     }
     print("PASS 10,000-cue timeline, preview ordering, simultaneous speakers and stable translation")
+}
+
+@MainActor
+func exportRequests() async throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let store = Store(library: db)
+    var meeting = Meeting()
+    meeting.upsert(Cue(id: "1", time: 0.5, end: 2, track: .mic, text: "会议", translation: "Meeting"))
+    let url = db.root.appending(path: "captions.VTT")
+    try "existing".write(to: url, atomically: true, encoding: .utf8)
+    store.beginExport(meeting, to: url)
+    precondition(store.exporting == meeting.id)
+    store.cancelExport()
+    while store.exporting != nil { await Task.yield() }
+    let original = try String(contentsOf: url, encoding: .utf8)
+    precondition(original == "existing" && store.error.isEmpty)
+    store.beginExport(meeting, to: url)
+    while store.exporting != nil { await Task.yield() }
+    let captions = try String(contentsOf: url, encoding: .utf8)
+    precondition(captions == meeting.subtitles(vtt: true) && store.error.isEmpty)
+    for ext in ["md", "srt"] {
+        let file = db.root.appending(path: "record." + ext)
+        try await db.export(meeting, to: file)
+        let expected = ext == "md" ? meeting.markdown() : meeting.subtitles(vtt: false)
+        let saved = try String(contentsOf: file, encoding: .utf8)
+        precondition(saved == expected)
+    }
+    print("PASS cancelled export preserves destination and allows another bilingual export")
 }
