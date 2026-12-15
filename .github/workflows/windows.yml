@@ -26,6 +26,9 @@ jobs:
           cache-dependency-path: cloud/go.sum
       - name: Check dual-track audio, SQLite and offline cloud protocol
         run: dotnet run --project windows/Checks -c Release
+      - name: Encode synthetic screen frames
+        timeout-minutes: 2
+        run: dotnet run --project windows/VideoChecks -c Release
       - name: Compile native WinUI app
         run: dotnet publish windows/App -c Release -p:Platform=x64 -r win-x64 --self-contained -o .build/win-x64
       - name: Build local speech and AWS workers
