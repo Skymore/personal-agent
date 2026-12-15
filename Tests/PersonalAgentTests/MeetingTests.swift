@@ -143,16 +143,49 @@ func interruptionAndMix() async throws {
     try await movieCheck(db, m.id, clips)
 }
 
+func speechSamples(_ url: URL) throws -> [Int16] {
+    let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatInt16, interleaved: false)
+    let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
+    try file.read(into: buffer)
+    return Array(UnsafeBufferPointer(start: buffer.int16ChannelData![0], count: Int(buffer.frameLength)))
+}
+
+// Mirror the one-second preview cadence without sleeping between requests.
+func dualTrackInference(_ dir: URL, _ engine: Whisper, _ mic: [Int16]) throws {
+    let system = try speechSamples(dir.appending(path: "test-system.wav"))
+    var config = engine
+    config.language = "auto"
+    let session = try WhisperSession(config)
+    defer { session.close() }
+    var times: [Int] = []
+    for second in 0..<60 {
+        let length = (second % 6 + 1) * 16000
+        let start = ProcessInfo.processInfo.systemUptime
+        for track in Track.allCases {
+            let source = track == .mic ? mic : system
+            var audio = Array(source.prefix(length))
+            audio += Array(repeating: 0, count: length - audio.count)
+            let clip = Clip(folder: dir, track: track, time: Double(second - second % 6))
+            let final = length == 96000
+            let cue = try session.recognize(AudioChunk(clip: clip, samples: audio, final: final))
+            precondition(cue.track == track && cue.end == Double(second + 1))
+            if final {
+                precondition(cue.text.localizedCaseInsensitiveContains(track == .mic ? "meeting" : "budget"), cue.text)
+            }
+        }
+        times.append(Int((ProcessInfo.processInfo.systemUptime - start) * 1000))
+    }
+    let warm = times.dropFirst().sorted()
+    print("PASS 60 synthetic seconds, 120 auto-language requests, 20 distinct-track finals")
+    print("Whisper paired inference in ms: first \(times[0]), warm median \(warm[29]), p95 \(warm[56])")
+}
+
 func whisperSample() async throws {
     let dir = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appending(path: ".build")
     let engine = Whisper(binary: dir.appending(path: "speech/agent-speech"),
                          model: dir.appending(path: "ggml-tiny.bin"), language: "en")
     guard engine.available else { print("SKIP Whisper (run scripts/build.sh first)"); return }
-    let file = try AVAudioFile(forReading: dir.appending(path: "test-speech.wav"),
-                               commonFormat: .pcmFormatInt16, interleaved: false)
-    let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
-    try file.read(into: buffer)
-    let samples = Array(UnsafeBufferPointer(start: buffer.int16ChannelData![0], count: Int(file.length)))
+    let samples = try speechSamples(dir.appending(path: "test-speech.wav"))
     let session = try WhisperSession(engine)
     for n in 1...3 {
         let start = Date()
@@ -161,6 +194,9 @@ func whisperSample() async throws {
         print("Whisper request \(n): \(Int(Date().timeIntervalSince(start) * 1000)) ms")
     }
     session.close()
+    if CommandLine.arguments.contains("--hour") {
+        try dualTrackInference(dir, engine, samples)
+    }
     var replies: [(Cue, Bool)] = []
     let queue = CaptionQueue(whisper: engine) { result, final in
         replies.append((try! result.get(), final))
