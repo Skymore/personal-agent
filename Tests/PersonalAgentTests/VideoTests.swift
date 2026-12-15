@@ -33,4 +33,27 @@ func screenSegmentChecks() async throws {
         precondition(abs(duration.seconds - seconds) < 0.01, "duration \(duration.seconds) expected \(seconds)")
     }
     print("PASS segmented H.264, delayed first frame, static tail and partial-file isolation")
+
+    let still = Meeting()
+    try db.save(still)
+    let slides = ScreenSegments(folder: db.folder(still.id)) { error in preconditionFailure(error.localizedDescription) }
+    try slides.checkpoint(at: 0)
+    try slides.append(image!, at: 1)
+    for second in 2..<75 {
+        try slides.checkpoint(at: Double(second))
+    }
+    await withCheckedContinuation { done in
+        slides.finish(at: 75) { done.resume() }
+    }
+    let saved = try db.videos(still.id)
+    precondition(saved.map(\.time) == [1, 31, 61])
+    for (part, seconds) in zip(saved, [30.0, 30.0, 14.0]) {
+        let asset = AVURLAsset(url: part.url)
+        let duration = try await asset.load(.duration)
+        precondition(abs(duration.seconds - seconds) < 0.01, "static clip duration \(duration.seconds)")
+        let generator = AVAssetImageGenerator(asset: asset)
+        let frame = try await generator.image(at: CMTime(seconds: seconds - 1, preferredTimescale: 600))
+        precondition(frame.image.width == 320 && frame.image.height == 180)
+    }
+    print("PASS 74s static screen with one input frame checkpoints to three decodable MP4s")
 }

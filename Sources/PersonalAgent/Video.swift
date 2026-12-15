@@ -82,6 +82,8 @@ final class ScreenSegments {
     private let failure: (Error) -> Void
     private let pending = DispatchGroup()
     private var current: ScreenSegment?
+    private var lastImage: CVPixelBuffer?
+    private var lastTime = 0.0
 
     init(folder: URL, failure: @escaping (Error) -> Void) {
         self.folder = folder
@@ -92,6 +94,14 @@ final class ScreenSegments {
         if let current, time - current.start >= 30 { close(at: time) }
         if current == nil { current = try ScreenSegment(folder: folder, image: image, start: time) }
         try current?.append(image, at: time)
+        lastImage = image
+        lastTime = time
+    }
+
+    // ScreenCaptureKit may send no complete frames while a slide is unchanged.
+    func checkpoint(at time: Double) throws {
+        guard let current, let lastImage, time - current.start >= 30, time - lastTime >= 1 else { return }
+        try append(lastImage, at: time)
     }
 
     private func close(at end: Double) {
@@ -106,6 +116,7 @@ final class ScreenSegments {
 
     func finish(at time: Double, completion: @escaping () -> Void) {
         close(at: time)
+        lastImage = nil
         pending.notify(queue: .global(qos: .userInitiated), execute: completion)
     }
 }
@@ -175,6 +186,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private var stream: SCStream?
     private let queue = DispatchQueue(label: "agent.screen", qos: .userInitiated)
     private var segments: ScreenSegments?
+    private var checkpointTimer: DispatchSourceTimer?
     private var origin = 0.0
     private let failure: (Error) -> Void
     init(failure: @escaping (Error) -> Void) { self.failure = failure }
@@ -197,9 +209,20 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         self.stream = stream
         try await stream.startCapture()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 30, repeating: 1, leeway: .milliseconds(100))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            do { try self.segments?.checkpoint(at: CACurrentMediaTime() - self.origin) }
+            catch { self.segments = nil; self.failure(error) }
+        }
+        checkpointTimer = timer
+        timer.resume()
     }
 
     func stop() async {
+        checkpointTimer?.cancel()
+        checkpointTimer = nil
         let end = CACurrentMediaTime() - origin
         let last = queue.sync {
             defer { segments = nil }
