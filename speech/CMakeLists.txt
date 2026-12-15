@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.16)
+project(PersonalAgentSpeech LANGUAGES C CXX)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(GGML_METAL_EMBED_LIBRARY ON CACHE BOOL "")
+add_subdirectory(../.build/whisper.cpp whisper EXCLUDE_FROM_ALL)
+add_executable(agent-speech main.cpp)
+target_compile_features(agent-speech PRIVATE cxx_std_17)
+target_link_libraries(agent-speech PRIVATE whisper)

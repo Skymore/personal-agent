@@ -84,7 +84,7 @@ final class Store: ObservableObject {
         let deliver: SpeechStream.Delivery = { [weak self] result, final in
             DispatchQueue.main.async { self?.receive(result, final: final, id: id, options: options) }
         }
-        let queue = options.speech ? nil : CaptionQueue(deliver: deliver)
+        let queue = options.speech || !Whisper.bundled.available ? nil : CaptionQueue(deliver: deliver)
         streams = [:]
         if options.speech {
             for track in Track.allCases {
@@ -116,6 +116,7 @@ final class Store: ObservableObject {
             if !options.speech && !Whisper.bundled.available { error = "未安装 Whisper，本次仅录音。" }
         } catch {
             self.error = error.localizedDescription
+            await queue?.drain()
             try? FileManager.default.removeItem(at: library.folder(id))
         }
     }

@@ -57,7 +57,7 @@ final class SegmentWriter {
         let count = buffers[track]!.count
         if count >= 96000 {
             try flush(track)
-        } else if count - lastPreview[track, default: 0] >= 32000 {
+        } else if count - lastPreview[track, default: 0] >= 16000 {
             emit(chunk(track, final: false))
             lastPreview[track] = count
         }

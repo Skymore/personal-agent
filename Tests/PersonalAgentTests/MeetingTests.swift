@@ -53,7 +53,7 @@ func interruptionAndMix() async throws {
     let clips = try db.clips(m.id)
     precondition(clips.count == 4)
     precondition(clips.filter { $0.track == .mic }.map(\.time) == [0, 5])
-    precondition(chunks.filter { !$0.final && $0.clip.track == .system }.count == 3)
+    precondition(chunks.filter { !$0.final && $0.clip.track == .system }.count == 7)
     let mix = try await Playback.mix(clips)
     let duration = try await mix.load(.duration)
     let tracks = try await mix.loadTracks(withMediaType: .audio)
@@ -66,14 +66,39 @@ func interruptionAndMix() async throws {
     try await movieCheck(db, m.id, clips)
 }
 
-func whisperSample() throws {
+func whisperSample() async throws {
     let dir = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appending(path: ".build")
-    let engine = Whisper(binary: dir.appending(path: "whisper-build/bin/whisper-cli"),
-                         model: dir.appending(path: "ggml-tiny.bin"))
+    let engine = Whisper(binary: dir.appending(path: "speech/agent-speech"),
+                         model: dir.appending(path: "ggml-tiny.bin"), language: "en")
     guard engine.available else { print("SKIP Whisper (run scripts/build.sh first)"); return }
-    let text = try engine.transcribe(dir.appending(path: "whisper.cpp/samples/jfk.wav"))
-    precondition(text.contains("country"))
-    print("PASS Whisper")
+    let file = try AVAudioFile(forReading: dir.appending(path: "test-speech.wav"),
+                               commonFormat: .pcmFormatInt16, interleaved: false)
+    let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
+    try file.read(into: buffer)
+    let samples = Array(UnsafeBufferPointer(start: buffer.int16ChannelData![0], count: Int(file.length)))
+    let session = try WhisperSession(engine)
+    for n in 1...3 {
+        let start = Date()
+        let text = try session.transcribe(samples)
+        precondition(text.localizedCaseInsensitiveContains("meeting"), text)
+        print("Whisper request \(n): \(Int(Date().timeIntervalSince(start) * 1000)) ms")
+    }
+    session.close()
+    var replies: [(Cue, Bool)] = []
+    let queue = CaptionQueue(whisper: engine) { result, final in
+        replies.append((try! result.get(), final))
+    }
+    let clip = Clip(folder: dir, track: .mic, time: 5)
+    queue.submit(AudioChunk(clip: clip, samples: Array(samples.prefix(32000)), final: false))
+    queue.submit(AudioChunk(clip: clip, samples: samples, final: true))
+    queue.submit(AudioChunk(clip: Clip(folder: dir, track: .system, time: 5),
+                            samples: Array(repeating: 0, count: 16000), final: true))
+    await queue.drain()
+    precondition(replies.count == 3 && !replies[0].1 && replies[1].1)
+    precondition(replies[0].0.id == replies[1].0.id && replies[1].0.time == 5)
+    precondition(replies[1].0.text.localizedCaseInsensitiveContains("meeting"))
+    precondition(replies[2].0.text.isEmpty && replies[2].0.track == .system)
+    print("PASS resident Whisper, preview and final, silent track")
 }
 
 @main
@@ -84,7 +109,7 @@ struct Checks {
         searchAndSubtitles()
         try await interruptionAndMix()
         print("PASS timeline, search, subtitles, recovery, audio mix and M4A")
-        try whisperSample()
+        try await whisperSample()
     }
 }
 
