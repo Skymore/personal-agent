@@ -108,6 +108,10 @@ final class Windows {
         }
     }
 
+    func shortcutHint(_ key: String, _ action: String) -> String {
+        unavailable.contains(key) ? action : action + "  ⌃⇧" + key
+    }
+
     private func register() {
         var event = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         let status = InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
@@ -128,13 +132,13 @@ final class Windows {
         for (index, shortcut) in shortcuts.enumerated() {
             var ref: EventHotKeyRef?
             let id = EventHotKeyID(signature: 0x50414754, id: UInt32(index))
-            if RegisterEventHotKey(UInt32(shortcut.1), UInt32(cmdKey | optionKey | controlKey), id,
+            if RegisterEventHotKey(UInt32(shortcut.1), UInt32(controlKey | shiftKey), id,
                                    GetApplicationEventTarget(), 0, &ref) == noErr, let ref {
                 keys.append(ref)
                 if index == 0 { registered = true }
             } else { unavailable.append(shortcut.0) }
         }
-        if !unavailable.isEmpty { store?.error = ui("无法注册 ⌃⌥⌘ 加 ", "Couldn’t register ⌃⌥⌘ with ") + unavailable.joined(separator: ui("、", ", ")) }
+        if !unavailable.isEmpty { store?.error = ui("无法注册 ⌃⇧ 加 ", "Couldn’t register ⌃⇧ with ") + unavailable.joined(separator: ui("、", ", ")) }
     }
 
     private func press(_ id: UInt32) {

@@ -12,7 +12,7 @@ sealed class Desktop : IDisposable
     const int Layered = 0x80000, Tool = 0x80, NoActivate = 0x08000000, Transparent = 0x20;
     const uint Popup = 0x80000000;
     const uint Paint = 0xF, EraseBackground = 0x14, HitTest = 0x84, Hotkey = 0x312;
-    const uint CtrlAltShiftNoRepeat = 0x4007;
+    const uint CtrlAltNoRepeat = 0x4003;
     const uint ExcludeFromCapture = 0x11;
     readonly nint main;
     readonly nint panel;
@@ -30,7 +30,8 @@ sealed class Desktop : IDisposable
 
     public double Scale => GetDpiForWindow(main) / 96d;
     public Tray Tray { get; }
-    public bool CanRestore => registered.Contains('H');
+    public bool HasShortcut(char key) => registered.Contains(key);
+    public bool CanRestore => HasShortcut('H');
     public bool ExclusionRequested { get; }
     public string MissingKeys { get; }
 
@@ -50,7 +51,7 @@ sealed class Desktop : IDisposable
             throw new Win32Exception();
         const string keys = "HRPMBNLV";
         foreach (var key in keys)
-            if (RegisterHotKey(main, key, CtrlAltShiftNoRepeat, key)) registered.Add(key);
+            if (RegisterHotKey(main, key, CtrlAltNoRepeat, key)) registered.Add(key);
         MissingKeys = string.Join(", ", keys.Where(key => !registered.Contains(key)));
         ExclusionRequested = SetWindowDisplayAffinity(panel, ExcludeFromCapture) &
                              SetWindowDisplayAffinity(main, ExcludeFromCapture);

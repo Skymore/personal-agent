@@ -119,6 +119,9 @@ sealed partial class MainWindow : Window
         interfaceChanged.Invoke();
         Content = root;
         ApplyDesktop();
+        foreach (var (control, key) in new (Control, char)[] {
+            (record, 'R'), (pause, 'P'), (mute, 'M'), (mark, 'B'), (screen, 'V'), (note, 'N') })
+            if (desktop.HasShortcut(key)) ToolTipService.SetToolTip(control, $"Ctrl + Alt + {key}");
         record.Click += async (_, _) => await Toggle();
         pause.Click += (_, _) => Shortcut('P');
         screen.Click += async (_, _) => await ToggleScreen();

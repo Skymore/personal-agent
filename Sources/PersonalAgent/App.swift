@@ -187,7 +187,7 @@ struct Preferences: View {
                     .disabled(!Windows.shared.registered)
                 Toggle(ui("隐藏菜单栏图标", "Hide menu bar icon"), isOn: $noMenu)
                 if Windows.shared.registered {
-                    Text(ui("屏幕共享可能显示浮窗。共享敏感内容前请用 ⌃⌥⌘H 隐藏窗口。", "Screen sharing may include floating captions. Press ⌃⌥⌘H to hide windows before sharing sensitive content."))
+                    Text(ui("屏幕共享可能显示浮窗。共享敏感内容前请用 ⌃⇧H 隐藏窗口。", "Screen sharing may include floating captions. Press ⌃⇧H to hide windows before sharing sensitive content."))
                         .font(.callout).foregroundStyle(.secondary)
                 } else {
                     Text(ui("隐藏与恢复快捷键不可用，已保留 Dock 入口。共享前请手动关闭浮窗。", "The hide shortcut is unavailable. The Dock icon will stay visible. Close captions before sharing."))
@@ -209,7 +209,7 @@ struct Preferences: View {
                     }))
                 if !calendarError.isEmpty { Text(calendarError).foregroundStyle(.orange) }
             }
-            Section(ui("全局快捷键 · ⌃⌥⌘", "Global Shortcuts · ⌃⌥⌘")) {
+            Section(ui("全局快捷键 · Control + Shift (⌃⇧)", "Global Shortcuts · Control + Shift (⌃⇧)")) {
                 if !Windows.shared.unavailable.isEmpty {
                     Text(ui("无法注册 ", "Unavailable ") + Windows.shared.unavailable.joined(separator: ui("、", ", "))).foregroundStyle(.orange)
                 }
@@ -294,6 +294,7 @@ struct LibraryView: View {
                     Label(store.liveID == nil ? ui("开始录音", "Start Recording") : ui("结束录音", "Stop Recording"),
                           systemImage: store.liveID == nil ? "record.circle" : "stop.fill")
                 }.disabled(store.busy || store.videoBusy).tint(.red).buttonStyle(.borderedProminent)
+                    .help(Windows.shared.shortcutHint("R", store.liveID == nil ? ui("开始录音", "Start Recording") : ui("结束录音", "Stop Recording")))
             }
         }
         .alert(ui("删除这场会议？", "Delete this meeting?"), isPresented: Binding(
@@ -532,17 +533,19 @@ struct LibraryView: View {
                 Text(clock(store.elapsed)).monospacedDigit().foregroundStyle(store.paused ? Color.orange : .red)
                 Button(store.paused ? ui("继续", "Resume") : ui("暂停", "Pause")) { store.pause() }
                     .disabled(store.busy || store.videoBusy)
+                    .help(Windows.shared.shortcutHint("P", store.paused ? ui("继续", "Resume") : ui("暂停", "Pause")))
                 Button { store.mic() } label: { Image(systemName: store.muted ? "mic.slash" : "mic") }
-                    .help(store.muted ? ui("打开麦克风", "Unmute Microphone") : ui("关闭麦克风", "Mute Microphone"))
+                    .help(Windows.shared.shortcutHint("M", store.muted ? ui("打开麦克风", "Unmute Microphone") : ui("关闭麦克风", "Mute Microphone")))
                     .accessibilityLabel(store.muted ? ui("打开麦克风", "Unmute Microphone") : ui("关闭麦克风", "Mute Microphone"))
                 Button { store.toggleVideo() } label: {
                     Image(systemName: store.videoSource == nil ? "video" : "video.fill")
                 }.disabled(store.paused || store.videoBusy || store.busy)
-                    .help(store.videoSource == nil ? ui("选择录屏范围", "Choose Screen or Window") : ui("停止录屏", "Stop Screen Recording"))
+                    .help(Windows.shared.shortcutHint("V", store.videoSource == nil ? ui("选择录屏范围", "Choose Screen or Window") : ui("停止录屏", "Stop Screen Recording")))
                     .accessibilityLabel(store.videoSource == nil ? ui("选择录屏范围", "Choose Screen or Window") : ui("停止录屏", "Stop Screen Recording"))
                 Button { store.mark() } label: { Image(systemName: "bookmark") }
-                    .help(ui("在当前录制中标记重点", "Bookmark the current recording")).accessibilityLabel(ui("标记重点", "Add Bookmark"))
+                    .help(Windows.shared.shortcutHint("B", ui("在当前录制中标记重点", "Bookmark the current recording"))).accessibilityLabel(ui("标记重点", "Add Bookmark"))
                 Toggle(ui("字幕", "Captions"), isOn: $store.captionVisible).toggleStyle(.switch)
+                    .help(Windows.shared.shortcutHint("L", ui("显示或隐藏字幕", "Show or Hide Captions")))
                 if !store.reconnectableTracks.isEmpty {
                     Button { store.reconnectCaptions() } label: {
                         Label(ui("重连字幕", "Reconnect"), systemImage: "arrow.clockwise").labelStyle(.iconOnly)
@@ -553,6 +556,7 @@ struct LibraryView: View {
             }
             HStack(spacing: 12) {
                 TextField(ui("输入笔记，回车保存到当前录制", "Add a note and press Return"), text: $store.note)
+                    .help(Windows.shared.shortcutHint("N", ui("输入笔记", "Add a Note")))
                     .focused($noteFocused)
                     .onChange(of: store.focusNote, initial: true) {
                         if store.focusNote, let live = store.liveID {

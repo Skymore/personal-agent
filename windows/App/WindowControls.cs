@@ -135,7 +135,7 @@ sealed partial class MainWindow
             foreach (var control in new Control[] { interfaceLanguage, appearance, microphone, captions, mode, through, hide, tray, size, opacity }) panel.Children.Add(control);
             panel.Children.Add(new TextBlock
             {
-                Text = Ui.T("Ctrl + Alt + Shift 加以下字母\nR 录音　P 暂停　M 麦克风　B 重点\nN 笔记　L 字幕　V 录屏　H 隐藏或恢复\n", "Ctrl + Alt + Shift with these keys\nR Record   P Pause   M Mic   B Bookmark\nN Note   L Captions   V Screen   H Hide/show\n") +
+                Text = Ui.T("Ctrl + Alt 加以下字母\nR 录音　P 暂停　M 麦克风　B 重点\nN 笔记　L 字幕　V 录屏　H 隐藏或恢复\n", "Ctrl + Alt with these keys\nR Record   P Pause   M Mic   B Bookmark\nN Note   L Captions   V Screen   H Hide/show\n") +
                     (desktop.MissingKeys.Length == 0 ? "" : Ui.T("未能注册：", "Unavailable shortcuts — ") + desktop.MissingKeys + "\n") +
                     (desktop.ExclusionRequested ? Ui.T("已请求系统排除捕获，请在共享接收端验证。", "Capture exclusion requested. Verify on the receiving screen.") : Ui.T("系统未能排除捕获，共享前请隐藏窗口。", "Capture exclusion unavailable. Hide windows before sharing.")),
                 TextWrapping = TextWrapping.Wrap
