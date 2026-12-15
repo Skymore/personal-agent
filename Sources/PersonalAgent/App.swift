@@ -215,6 +215,7 @@ struct LibraryView: View {
                 query = ""
                 hits = [:]
                 store.selected = source.meetingID
+                store.focusCue = source.cue.id
                 recall = false
                 store.play(at: source.cue.time)
             }
@@ -401,6 +402,7 @@ struct Transcript: View {
     @ObservedObject var store: Store
     let meeting: Meeting
     let matches: [Cue]
+    @State private var summary = AttributedString()
     @State private var editingCue: Cue?
     @State private var hitIndex = 0
     @State private var follow = true
@@ -432,7 +434,19 @@ struct Transcript: View {
                     if store.summarizing.contains(meeting.id) { ProgressView("生成纪要中…") }
                     if !meeting.summary.isEmpty {
                         DisclosureGroup("会议纪要") {
-                            Text(meeting.summary).textSelection(.enabled).padding(.vertical)
+                            ReferenceText(text: summary) { index in
+                                guard meeting.cues.indices.contains(index) else { return }
+                                let cue = meeting.cues[index]
+                                store.focusCue = cue.id
+                                if meeting.mediaRemovedAt == nil { store.play(at: cue.time) }
+                            }
+                            .padding(.vertical)
+                            .onChange(of: meeting.summary, initial: true) {
+                                summary = References.summary(meeting.summary, cues: meeting.cues)
+                            }
+                            .onChange(of: meeting.cues.count) {
+                                summary = References.summary(meeting.summary, cues: meeting.cues)
+                            }
                         }.padding(10)
                     }
                     ForEach(rows) { cue in
@@ -468,6 +482,12 @@ struct Transcript: View {
                 hitIndex = 0
                 follow = matches.isEmpty
                 if let first = matches.first { proxy.scrollTo(first.id, anchor: .center) }
+            }
+            .onChange(of: store.focusCue, initial: true) {
+                guard let id = store.focusCue, meeting.cues.contains(where: { $0.id == id }) else { return }
+                store.focusCue = nil
+                follow = meeting.mediaRemovedAt == nil
+                proxy.scrollTo(id, anchor: .center)
             }
             .onChange(of: focused) {
                 if let focused { follow = false; proxy.scrollTo(focused, anchor: .center) }

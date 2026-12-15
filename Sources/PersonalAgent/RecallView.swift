@@ -52,7 +52,9 @@ struct RecallView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if !answer.isEmpty {
-                        Text(answer).lineSpacing(4).textSelection(.enabled)
+                        ReferenceText(text: References.answer(answer, count: sources.count)) { index in
+                            if sources.indices.contains(index) { open(sources[index]) }
+                        }
                         Divider()
                     }
                     if sources.isEmpty && !working {
@@ -120,5 +122,22 @@ struct RecallView: View {
             do { answer = try await CloudOptions().converse(Recall.prompt(question: question, sources: sources)) }
             catch { self.error = error.localizedDescription }
         }
+    }
+}
+
+struct ReferenceText: View {
+    let text: AttributedString
+    let jump: (Int) -> Void
+
+    var body: some View {
+        Text(text)
+            .lineSpacing(4)
+            .textSelection(.enabled)
+            .environment(\.openURL, OpenURLAction { url in
+                guard url.scheme == "personal-agent", url.host == "source",
+                      let index = Int(url.lastPathComponent) else { return .discarded }
+                jump(index)
+                return .handled
+            })
     }
 }

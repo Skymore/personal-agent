@@ -74,3 +74,36 @@ enum Recall {
         return instruction + "\n问题：" + question + "\n\n" + records.joined(separator: "\n\n")
     }
 }
+
+// Only link literal references that can be resolved in the local record.
+enum References {
+    static func summary(_ text: String, cues: [Cue]) -> AttributedString {
+        var labels: [String: Int] = [:]
+        for index in cues.indices.reversed() {
+            labels[clock(cues[index].time)] = index
+        }
+        return link(text) { labels[$0] }
+    }
+
+    static func answer(_ text: String, count: Int) -> AttributedString {
+        link(text) { token in
+            guard let number = Int(token), number > 0, number <= count else { return nil }
+            return number - 1
+        }
+    }
+
+    private static func link(_ text: String, index: (String) -> Int?) -> AttributedString {
+        var output = AttributedString()
+        var cursor = text.startIndex
+        for match in text.matches(of: #/\[([0-9:]+)\]/#) {
+            guard let target = index(String(match.output.1)) else { continue }
+            output.append(AttributedString(text[cursor..<match.range.lowerBound]))
+            var label = AttributedString(text[match.range])
+            label.link = URL(string: "personal-agent://source/\(target)")
+            output.append(label)
+            cursor = match.range.upperBound
+        }
+        output.append(AttributedString(text[cursor...]))
+        return output
+    }
+}

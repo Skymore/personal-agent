@@ -179,6 +179,7 @@ struct Checks {
         try catalogChecks()
         try speakerChecks()
         try recallChecks()
+        referenceChecks()
         try calendarChecks()
         try await dailyReportChecks()
         try await mediaStorageChecks()
@@ -352,4 +353,19 @@ func playbackRequests() async throws {
     try await Task.sleep(for: .milliseconds(50))
     precondition(!store.loading && store.player.currentItem == nil && !store.playing)
     print("PASS rapid selection, coalesced seeks and cancellation with muted AVPlayer")
+}
+
+func referenceChecks() {
+    let cues = [
+        Cue(id: "note", time: 7.5, end: 7.5, track: nil, text: "标记"),
+        Cue(id: "a", time: 3601.2, end: 3603, track: .mic, text: "确认"),
+        Cue(id: "b", time: 3601.7, end: 3609, track: .system, text: "收到")
+    ]
+    let input = "决定 [01:00:01]。未知 [02:00:30]，笔记 [00:00:07]。"
+    let summary = References.summary(input, cues: cues)
+    precondition(String(summary.characters) == input)
+    precondition(summary.runs.compactMap { $0.link?.lastPathComponent } == ["1", "0"])
+    let answer = References.answer("已确认 [2][1]，不明 [0] [3] https://example.org", count: 2)
+    precondition(answer.runs.compactMap { $0.link?.lastPathComponent } == ["1", "0"])
+    print("PASS summary timestamps and source links resolve only to known local evidence")
 }
