@@ -100,6 +100,7 @@ struct LibraryView: View {
     @State private var hits: [UUID: [Cue]] = [:]
     @State private var term = ""
     @State private var editing = false
+    @State private var daily = false
     @State private var title = ""
     @State private var project = ""
 
@@ -117,6 +118,11 @@ struct LibraryView: View {
                 Section("记录库") {
                     Label("全部会议", systemImage: "waveform").tag("all")
                     Label("含重点和笔记", systemImage: "bookmark").tag("notes")
+                }
+                Section("回顾") {
+                    Button { daily = true } label: {
+                        Label("每日总结", systemImage: "calendar")
+                    }.buttonStyle(.plain)
                 }
                 Section("项目") {
                     ForEach(Set(store.meetings.map(\.project)).sorted(), id: \.self) { name in
@@ -235,6 +241,16 @@ struct LibraryView: View {
                     Label(store.liveID == nil ? "开始录音" : "结束录音",
                           systemImage: store.liveID == nil ? "record.circle" : "stop.fill")
                 }.disabled(store.busy || store.videoBusy).tint(.red).buttonStyle(.borderedProminent)
+            }
+        }
+        .sheet(isPresented: $daily) {
+            ReportView(store: store) { id in
+                category = "all"
+                term = ""
+                query = ""
+                hits = [:]
+                store.selected = id
+                daily = false
             }
         }
         .sheet(isPresented: $store.picking) { VideoPicker(store: store) }

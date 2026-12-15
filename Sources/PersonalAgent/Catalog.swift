@@ -44,6 +44,7 @@ final class Catalog {
         try execute("""
             PRAGMA journal_mode=WAL;
             PRAGMA foreign_keys=ON;
+            CREATE TABLE IF NOT EXISTS reports(day TEXT PRIMARY KEY, payload TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS meetings(id TEXT PRIMARY KEY, metadata TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS cues(
               meeting TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
@@ -88,6 +89,17 @@ final class Catalog {
             try? execute("ROLLBACK")
             throw error
         }
+    }
+
+    func save(_ report: DailyReport) throws {
+        let json = String(decoding: try encoder.encode(report), as: UTF8.self)
+        try write("INSERT OR REPLACE INTO reports(day,payload) VALUES(?,?)", [report.day, json])
+    }
+
+    func report(day: String) throws -> DailyReport? {
+        try query("SELECT payload FROM reports WHERE day=?", [day]) {
+            try decoder.decode(DailyReport.self, from: $0.data(0))
+        }.first
     }
 
     func save(_ meeting: Meeting) throws {

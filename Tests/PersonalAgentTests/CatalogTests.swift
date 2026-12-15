@@ -38,3 +38,43 @@ func catalogChecks() throws {
     precondition(removed.isEmpty)
     print("PASS SQLite import, lazy transcripts, updates, literal multilingual FTS and index deletion")
 }
+
+func dailyReportChecks() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let db = try Library(root: root).catalog
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+    let date = calendar.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 23, minute: 58))!
+    var first = Meeting(created: date, title: "Project Alpha", project: "Alpha", finished: true, summary: "Shipped")
+    first.upsert(Cue(id: "1", time: 0, end: 1, track: .mic, text: "not in prompt"))
+    var second = Meeting(created: date.addingTimeInterval(30), title: "Next", project: "Alpha", finished: true)
+    second.upsert(Cue(id: "2", time: 1, end: 2, track: nil, text: "Keep testing"))
+    let noProject = Meeting(created: date, title: "Other", finished: true, summary: "Other topic")
+    let tomorrow = Meeting(created: date.addingTimeInterval(300), title: "Other day", summary: "Tomorrow")
+    let live = Meeting(created: date, title: "Active", summary: "In progress")
+    let all = [tomorrow, second, first, noProject, live]
+    for record in all {
+        try db.save(record)
+        for cue in record.cues { try db.save(cue, in: record.id) }
+    }
+    let day = DailyReport.key(date, calendar: calendar)
+    precondition(day == "2026-12-15")
+    let sources = DailyReport.sources(on: date, meetings: all, excluding: live.id, calendar: calendar)
+    precondition(sources.count == 3)
+    let report = try await DailyReport.make(day: day, meetings: sources, root: root) { prompt in
+        precondition(!prompt.contains("not in prompt") && !prompt.contains("In progress"))
+        if prompt.contains("Shipped") {
+            precondition(prompt.contains("Keep testing") && !prompt.contains("Other topic"))
+            return "Alpha report"
+        }
+        precondition(prompt.contains("Other topic"))
+        return "Other report"
+    }
+    precondition(report.projects.first?.meetings == [first.id, second.id])
+    precondition(report.markdown.contains("## 未分类") && report.markdown.contains("Alpha report"))
+    try db.save(report)
+    let loaded = try Catalog(reading: root).report(day: day)
+    precondition(loaded == report)
+    print("PASS local date, project grouping, source selection and daily report persistence")
+}
