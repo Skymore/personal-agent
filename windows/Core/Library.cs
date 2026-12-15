@@ -1,0 +1,111 @@
+using Microsoft.Data.Sqlite;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace PersonalAgent.Core;
+
+public sealed record Meeting(string Id, double Created, string Title, string Project = "",
+    double Duration = 0, bool Finished = false, string Summary = "")
+{
+    public Cue[] Cues { get; init; } = [];
+    [JsonExtensionData] public Dictionary<string, JsonElement>? Other { get; init; }
+    public static Meeting New(DateTimeOffset now) =>
+        new(Guid.NewGuid().ToString().ToUpperInvariant(), now.ToUnixTimeMilliseconds() / 1000d - 978307200,
+            now.LocalDateTime.ToString("g"));
+    public override string ToString() => Title;
+}
+
+public sealed record Cue(string Id, double Time, double End, string? Track, string Text,
+    string? Translation = null, string? Speaker = null)
+{
+    [JsonIgnore] public string Label => Track switch
+    {
+        "mic" => "我", "system" => Speaker is null ? "系统" : $"发言人 {Speaker}", _ => "笔记"
+    };
+    public override string ToString() =>
+        $"{TimeSpan.FromSeconds(Time):hh\\:mm\\:ss}   {Label}   {Text}" + (Translation is null ? "" : "\n" + Translation);
+}
+
+public sealed class Library : IDisposable
+{
+    static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    readonly SqliteConnection db;
+    public string Root { get; }
+    public string Folder(string id) => Path.Combine(Root, id);
+
+    public Library(string root)
+    {
+        Root = root;
+        Directory.CreateDirectory(root);
+        db = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(root, "Meetings.sqlite"), Pooling = false
+        }.ToString());
+        db.Open();
+        using var schema = new StreamReader(typeof(Library).Assembly.GetManifestResourceStream("catalog.sql")!);
+        using var init = Command(schema.ReadToEnd() + "\nPRAGMA user_version=1;");
+        init.ExecuteNonQuery();
+    }
+
+    SqliteCommand Command(string sql, params object[] args)
+    {
+        var command = db.CreateCommand();
+        command.CommandText = sql;
+        for (int i = 0; i < args.Length; i++) command.Parameters.AddWithValue($"$p{i}", args[i]);
+        return command;
+    }
+
+    public void Save(Meeting record)
+    {
+        Directory.CreateDirectory(Folder(record.Id));
+        using var cmd = Command("""
+            INSERT INTO meetings VALUES($p0,$p1)
+            ON CONFLICT(id) DO UPDATE SET metadata=excluded.metadata
+            """, record.Id, JsonSerializer.Serialize(record, Json));
+        cmd.ExecuteNonQuery();
+    }
+
+    public void Save(string id, Cue cue)
+    {
+        using var cmd = Command("""
+            INSERT INTO cues(meeting,id,start,payload,body,note) VALUES($p0,$p1,$p2,$p3,$p4,$p5)
+            ON CONFLICT(meeting,id) DO UPDATE SET start=excluded.start, payload=excluded.payload,
+                body=excluded.body,note=excluded.note
+            """, id, cue.Id, cue.Time, JsonSerializer.Serialize(cue, Json),
+            string.Join("\n", cue.Text, cue.Translation, cue.Speaker), cue.Track is null ? 1 : 0);
+        cmd.ExecuteNonQuery();
+    }
+
+    public List<Meeting> Meetings(string query = "")
+    {
+        using var command = Command("""
+            SELECT metadata FROM meetings WHERE $p0=''
+                OR instr(lower(json_extract(metadata, '$.title')),lower($p0))>0
+                OR instr(lower(json_extract(metadata, '$.project')),lower($p0))>0
+                OR instr(lower(json_extract(metadata, '$.summary')),lower($p0))>0
+                OR id IN (SELECT meeting FROM cues WHERE instr(lower(body),lower($p0))>0)
+            ORDER BY json_extract(metadata, '$.created') DESC
+            """, query.Trim());
+        using var reader = command.ExecuteReader();
+        var records = new List<Meeting>();
+        while (reader.Read())
+        {
+            var record = JsonSerializer.Deserialize<Meeting>(reader.GetString(0), Json)!;
+            if (!record.Finished)
+                record = record with { Duration = AudioPart.Scan(Folder(record.Id)).Select(c => c.End / 16000d).DefaultIfEmpty().Max() };
+            records.Add(record);
+        }
+        return records;
+    }
+
+    public List<Cue> Transcript(string id)
+    {
+        using var cmd = Command("SELECT payload FROM cues WHERE meeting=$p0 ORDER BY start,rowid", id);
+        using var reader = cmd.ExecuteReader();
+        var rows = new List<Cue>();
+        while (reader.Read()) rows.Add(JsonSerializer.Deserialize<Cue>(reader.GetString(0), Json)!);
+        return rows;
+    }
+
+    public void Dispose() => db.Dispose();
+}

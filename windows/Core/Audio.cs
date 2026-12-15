@@ -1,0 +1,147 @@
+using NAudio.Wave;
+using System.Buffers.Binary;
+using System.Runtime.InteropServices;
+
+namespace PersonalAgent.Core;
+
+public sealed record AudioPart(string File, string Track, long Frame, long End)
+{
+    public static IEnumerable<AudioPart> Scan(string folder)
+    {
+        foreach (var file in Directory.EnumerateFiles(folder, "*.wav"))
+        {
+            var parts = Path.GetFileNameWithoutExtension(file).Split('-');
+            if (parts.Length != 2 || parts[0] is not ("mic" or "system") || !long.TryParse(parts[1], out var start))
+                continue;
+            yield return new(file, parts[0], start, start + (new FileInfo(file).Length - 44) / 2);
+        }
+    }
+}
+
+public sealed record SpeechChunk(string Id, string Track, long Frame, short[] Samples, bool Final);
+
+public sealed class AudioSession(string directory, Action<SpeechChunk> caption)
+{
+    public const int Rate = 16000;
+    readonly Dictionary<string, Segment> segments = new()
+    {
+        ["mic"] = new Segment(), ["system"] = new Segment()
+    };
+    long offset;
+    long? pausedAt;
+    public bool Paused => pausedAt.HasValue;
+    public bool Muted { get; private set; }
+    public long Position(long frame) => (pausedAt ?? frame) - offset;
+
+    sealed class Segment
+    {
+        internal readonly List<short> Samples = new(Rate * 6);
+        internal long Start;
+        internal int Preview;
+    }
+
+    // All frame offsets are monotonic from the session start, including paused time.
+    public void Append(string track, ReadOnlySpan<short> samples, long start)
+    {
+        if (Paused || (track == "mic" && Muted) || samples.IsEmpty) return;
+        var segment = segments[track];
+        long at = Math.Max(0, Position(start));
+        if (at - segment.Start - segment.Samples.Count > Rate / 4) Flush(track);
+        while (!samples.IsEmpty)
+        {
+            if (segment.Samples.Count == 0) segment.Start = Math.Max(at, segment.Start);
+            int take = Math.Min(samples.Length, Rate * 6 - segment.Samples.Count);
+            segment.Samples.AddRange(samples[..take]);
+            samples = samples[take..];
+            at += take;
+            if (segment.Samples.Count == Rate * 6) Flush(track);
+            else if (segment.Samples.Count - segment.Preview >= Rate)
+            {
+                segment.Preview = segment.Samples.Count;
+                caption(new($"{track}-{segment.Start}.wav", track, segment.Start, segment.Samples.ToArray(), false));
+            }
+        }
+    }
+
+    public void TogglePause(long frame)
+    {
+        if (pausedAt.HasValue) { offset += frame - pausedAt.Value; pausedAt = null; }
+        else { pausedAt = frame; Finish(); }
+    }
+
+    public void ToggleMic()
+    {
+        Muted = !Muted;
+        Flush("mic");
+    }
+
+    public void Finish()
+    {
+        Flush("mic");
+        Flush("system");
+    }
+
+    void Flush(string track)
+    {
+        var part = segments[track];
+        if (part.Samples.Count == 0) return;
+        var id = $"{track}-{part.Start}.wav";
+        var path = Path.Combine(directory, id);
+        var samples = part.Samples.ToArray();
+        using (var file = File.Create(path + ".pending"))
+        using (var writer = new BinaryWriter(file))
+        {
+            int bytes = samples.Length * 2;
+            writer.Write("RIFF"u8); writer.Write(bytes + 36);
+            writer.Write("WAVEfmt "u8); writer.Write(16);
+            writer.Write((short)1); writer.Write((short)1);
+            writer.Write(Rate); writer.Write(Rate * 2);
+            writer.Write((short)2); writer.Write((short)16);
+            writer.Write("data"u8); writer.Write(bytes);
+            writer.Write(MemoryMarshal.AsBytes(samples.AsSpan()));
+        }
+        File.Move(path + ".pending", path, true);
+        caption(new(id, track, part.Start, samples, true));
+        part.Start += samples.Length;
+        part.Samples.Clear();
+        part.Preview = 0;
+    }
+}
+
+// Read only intersecting segments, preserving silence when one track is muted.
+public sealed class MeetingMix : ISampleProvider
+{
+    readonly AudioPart[] parts;
+    long position;
+    public long Frames { get; }
+    public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(AudioSession.Rate, 1);
+
+    public MeetingMix(string folder, double start = 0)
+    {
+        parts = AudioPart.Scan(folder).OrderBy(c => c.Frame).ToArray();
+        Frames = parts.Select(c => c.End).DefaultIfEmpty().Max();
+        position = Math.Clamp((long)(start * AudioSession.Rate), 0, Frames);
+    }
+
+    public int Read(float[] buffer, int offset, int count)
+    {
+        count = (int)Math.Min(count, Frames - position);
+        if (count == 0) return 0;
+        Array.Clear(buffer, offset, count);
+        foreach (var part in parts)
+        {
+            if (part.Frame >= position + count) break;
+            if (part.End <= position) continue;
+            long start = Math.Max(part.Frame, position);
+            int length = (int)(Math.Min(part.End, position + count) - start);
+            using var file = File.OpenRead(part.File);
+            file.Position = 44 + 2 * (start - part.Frame);
+            var bytes = new byte[length * 2];
+            file.ReadExactly(bytes);
+            for (int i = 0; i < length; i++)
+                buffer[offset + start - position + i] += BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(i * 2)) / 65536f;
+        }
+        position += count;
+        return count;
+    }
+}

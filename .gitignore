@@ -13,3 +13,8 @@ xcuserdata/
 *.log
 *.pem
 *.key
+windows/**/bin/
+windows/**/obj/
+windows/.vs/
+*.user
+*.mp3

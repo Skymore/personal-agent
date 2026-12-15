@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .build
+cp shared/catalog.sql .build/
 swift build
 (cd cloud && go test ./...)
 if [[ -x .build/speech/agent-speech && -f .build/ggml-tiny.bin ]]; then
