@@ -133,6 +133,8 @@ struct Checks {
             let writer = SegmentWriter(folder: library.folder(record.id)) { _ in }
             try writer.append(Array(repeating: 4096, count: 16000), to: .system, at: 0)
             try writer.flushAll()
+            try library.catalog.save(Cue(id: "system-0.wav", time: 0.1, end: 0.5, track: .system, text: "测试",
+                                         speakerName: "Taylor"), in: record.id)
             record.summary = "来自 Swift"
             try library.save(record)
             try library.catalog.save(Cue(id: "note", time: 0.5, end: 0.5, track: nil, text: "确认"), in: record.id)
@@ -142,6 +144,7 @@ struct Checks {
         try convertCaptureBuffers()
         searchAndSubtitles()
         try catalogChecks()
+        try speakerChecks()
         try recallChecks()
         try calendarChecks()
         try await dailyReportChecks()

@@ -16,9 +16,9 @@ public sealed record Meeting(string Id, double Created, string Title, string Pro
 }
 
 public sealed record Cue(string Id, double Time, double End, string? Track, string Text,
-    string? Translation = null, string? Speaker = null)
+    string? Translation = null, string? Speaker = null, string? SpeakerName = null)
 {
-    [JsonIgnore] public string Label => Track switch
+    [JsonIgnore] public string Label => SpeakerName ?? Track switch
     {
         "mic" => "我", "system" => Speaker is null ? "系统" : $"发言人 {Speaker}", _ => "笔记"
     };
@@ -72,7 +72,7 @@ public sealed class Library : IDisposable
             ON CONFLICT(meeting,id) DO UPDATE SET start=excluded.start, payload=excluded.payload,
                 body=excluded.body,note=excluded.note
             """, id, cue.Id, cue.Time, JsonSerializer.Serialize(cue, Json),
-            string.Join("\n", cue.Text, cue.Translation, cue.Speaker), cue.Track is null ? 1 : 0);
+            string.Join("\n", cue.Text, cue.Translation, cue.Speaker, cue.SpeakerName), cue.Track is null ? 1 : 0);
         cmd.ExecuteNonQuery();
     }
 

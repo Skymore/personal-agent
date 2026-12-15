@@ -84,10 +84,11 @@ final class SegmentWriter {
 }
 
 enum RecordingError: LocalizedError {
-    case microphone, display, format, empty, noVideo, video
+    case microphone, disconnected, display, format, empty, noVideo, video
     var errorDescription: String? {
         switch self {
         case .microphone: return "请在系统设置中允许麦克风访问。"
+        case .disconnected: return "所选麦克风未连接，请在通用设置中重新选择。"
         case .display: return "未找到可采集的显示器，请检查屏幕与系统音频录制权限。"
         case .format: return "无法转换音频格式。"
         case .video: return "视频编码失败，音轨继续单独保存。"
@@ -124,6 +125,10 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         let config = SCStreamConfiguration()
         config.capturesAudio = true
         config.captureMicrophone = true
+        if let id = UserDefaults.standard.string(forKey: "microphoneID"), !id.isEmpty {
+            guard AVCaptureDevice(uniqueID: id)?.isConnected == true else { throw RecordingError.disconnected }
+            config.microphoneCaptureDeviceID = id
+        }
         config.excludesCurrentProcessAudio = true
         config.sampleRate = 48000
         config.channelCount = 2

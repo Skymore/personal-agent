@@ -48,3 +48,62 @@ struct MeetingEditor: View {
         }
     }
 }
+
+struct CueEditor: View {
+    let store: Store
+    let meeting: UUID
+    let original: Cue
+    @Environment(\.dismiss) private var dismiss
+    @State private var text: String
+    @State private var translation: String
+    @State private var speakerName: String
+    @State private var sameSpeaker = false
+    @State private var error = ""
+
+    init(store: Store, meeting: UUID, original: Cue) {
+        self.store = store
+        self.meeting = meeting
+        self.original = original
+        _text = State(initialValue: original.text)
+        _translation = State(initialValue: original.translation ?? "")
+        _speakerName = State(initialValue: original.speakerName ?? "")
+    }
+
+    var body: some View {
+        Form {
+            Text(original.label + " · " + clock(original.time)).font(.headline)
+            if original.track == .system {
+                TextField("发言人", text: $speakerName, prompt: Text("留空恢复原标签"))
+                if original.speakerSession != nil {
+                    Toggle("将姓名应用于同一识别流中相同编号的发言", isOn: $sameSpeaker)
+                    Text("暂停后编号可能变化，其他识别流不受影响。").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            TextField(original.track == nil ? "笔记" : "原文", text: $text, axis: .vertical).lineLimit(2...6)
+            if original.track != nil {
+                TextField("译文", text: $translation, axis: .vertical).lineLimit(2...6)
+            }
+            Text("修改会同步更新检索和导出。已生成的纪要与日报保持原样。")
+                .font(.caption).foregroundStyle(.secondary)
+            if !error.isEmpty { Text(error).foregroundStyle(.orange) }
+            HStack {
+                Button("取消") { dismiss() }
+                Button("保存") {
+                    var cue = original
+                    cue.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let name = speakerName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    cue.speakerName = name.isEmpty ? nil : name
+                    let value = translation.trimmingCharacters(in: .whitespacesAndNewlines)
+                    cue.translation = value.isEmpty ? nil : value
+                    do {
+                        try store.correct(cue, original: original, in: meeting, sameSpeaker: sameSpeaker)
+                        dismiss()
+                    } catch { self.error = error.localizedDescription }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(24).frame(width: 480)
+    }
+}

@@ -46,6 +46,7 @@ if (args.Length == 2 && args[0] == "--exchange")
         Check(record.Summary == "来自 Swift", "metadata from Swift");
         var transcript = exchange.Transcript(record.Id);
         Check(transcript.Last().Text == "确认", "note from Swift");
+        Check(transcript[1].Label == "Taylor" && exchange.Meetings("Taylor").Count == 1, "speaker name from Swift");
         var samples = new float[16000];
         var mix = new MeetingMix(exchange.Folder(record.Id));
         Check(mix.Read(samples, 0, samples.Length) == 16000 && samples[0] == 0.1875f, "Swift and C# audio");

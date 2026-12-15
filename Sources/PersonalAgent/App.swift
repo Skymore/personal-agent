@@ -59,6 +59,31 @@ struct WindowReader: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
+struct MicrophonePicker: View {
+    @AppStorage("microphoneID") private var selected = ""
+    @State private var devices: [AVCaptureDevice] = []
+
+    private func refresh() {
+        devices = AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external],
+                                                  mediaType: .audio, position: .unspecified).devices
+    }
+
+    var body: some View {
+        Picker("麦克风", selection: $selected) {
+            Text("系统默认").tag("")
+            ForEach(devices, id: \.uniqueID) { device in
+                Text(device.localizedName).tag(device.uniqueID)
+            }
+            if !selected.isEmpty && !devices.contains(where: { $0.uniqueID == selected }) {
+                Text("所选设备未连接").tag(selected)
+            }
+        }
+        .onAppear(perform: refresh)
+        .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasConnectedNotification)) { _ in refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification)) { _ in refresh() }
+    }
+}
+
 struct Preferences: View {
     @AppStorage("clickThrough") var clickThrough = false
     @AppStorage("noDock") var noDock = false
@@ -71,12 +96,15 @@ struct Preferences: View {
 
     var body: some View {
         Form {
-            Section("字幕") {
+            Section("音频 · 下次录制生效") {
+                MicrophonePicker()
                 Picker("识别语言", selection: $language) {
                     Text("自动检测").tag("auto")
                     Text("中文").tag("zh")
                     Text("English").tag("en")
                 }
+            }
+            Section("字幕") {
                 Slider(value: $size, in: 14...32, step: 1) { Text("字号  \(Int(size))") }
                 Slider(value: $opacity, in: 0.1...1) { Text("背景透明度") }
                 Toggle("鼠标穿透", isOn: $clickThrough)
@@ -358,6 +386,7 @@ struct Transcript: View {
     @ObservedObject var store: Store
     let meeting: Meeting
     let matches: [Cue]
+    @State private var editingCue: Cue?
     @State private var hitIndex = 0
     @State private var follow = true
     var focused: String? { matches.indices.contains(hitIndex) ? matches[hitIndex].id : nil }
@@ -405,8 +434,20 @@ struct Transcript: View {
                                             (active == cue.id ? Color.accentColor.opacity(0.12) : .clear),
                                             in: RoundedRectangle(cornerRadius: 9))
                         }.buttonStyle(.plain).id(cue.id)
+                        .contextMenu {
+                            if !live {
+                                Button(cue.track == nil ? "编辑笔记…" : "校正逐字稿…") { editingCue = cue }
+                            }
+                            Button("复制文字") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(cue.text, forType: .string)
+                            }
+                        }
                     }
                 }.padding(12)
+            }
+            .sheet(item: $editingCue) { cue in
+                CueEditor(store: store, meeting: meeting.id, original: cue)
             }
             .onChange(of: matches, initial: true) {
                 hitIndex = 0

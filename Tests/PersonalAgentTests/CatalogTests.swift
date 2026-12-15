@@ -173,3 +173,34 @@ func mediaStorageChecks() async throws {
     precondition(references == nil && remaining == other && hits.isEmpty)
     print("PASS default retention, oldest-first media cap, note retention and derived report removal")
 }
+
+func speakerChecks() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let db = try Catalog(root: root)
+    var meeting = Meeting()
+    try db.save(meeting)
+    let session = UUID().uuidString
+    var first = Cue(id: session + "-0", time: 0, end: 1, track: .system, text: "旧版文字", speaker: "0")
+    let same = Cue(id: session + "-1", time: 1, end: 2, track: .system, text: "另句话", translation: "another", speaker: "0")
+    let other = Cue(id: session + "-2", time: 2, end: 3, track: .system, text: "其他发言", speaker: "1")
+    let resumed = Cue(id: UUID().uuidString + "-0", time: 3, end: 4, track: .system, text: "恢复发言", speaker: "0")
+    for row in [first, same, other, resumed] { try db.save(row, in: meeting.id) }
+    first.speakerName = "Taylor"
+    first.text = "校正文字"
+    try db.correct(first, in: meeting.id, sameSpeaker: true)
+    let rows = try db.cues(meeting.id)
+    precondition(rows[0] == first && rows[1].label == "Taylor" && rows[1].translation == "another")
+    precondition(rows[2] == other && rows[3] == resumed)
+    meeting.cues = rows
+    precondition(meeting.subtitles(vtt: true).contains("Taylor · 校正文字"))
+    let names = try db.search("Taylor")
+    let old = try db.search("旧版文字")
+    precondition(names.count == 2 && old.isEmpty)
+    first.speakerName = nil
+    try db.correct(first, in: meeting.id, sameSpeaker: false)
+    let reset = try db.cue(first.id, in: meeting.id)
+    let remaining = try db.search("Taylor")
+    precondition(reset?.label == "发言人 0" && remaining.count == 1)
+    print("PASS speaker correction, stream boundaries, search index and export")
+}

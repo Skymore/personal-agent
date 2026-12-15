@@ -97,6 +97,29 @@ final class Catalog {
             """, [meeting.uuidString, cue.id, String(cue.time), json, cue.searchText, cue.track == nil ? "1" : "0"])
     }
 
+    func cue(_ key: String, in meeting: UUID) throws -> Cue? {
+        try query("SELECT payload FROM cues WHERE meeting=? AND id=?", [meeting.uuidString, key]) {
+            try decoder.decode(Cue.self, from: $0.data(0))
+        }.first
+    }
+
+    func correct(_ cue: Cue, in meeting: UUID, sameSpeaker: Bool) throws {
+        guard sameSpeaker, let session = cue.speakerSession else {
+            return try save(cue, in: meeting)
+        }
+        try execute("BEGIN")
+        do {
+            for var row in try cues(meeting) where row.speakerSession == session && row.speaker == cue.speaker {
+                row.speakerName = cue.speakerName
+                try save(row.id == cue.id ? cue : row, in: meeting)
+            }
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
     func remove(_ id: UUID) throws {
         try execute("BEGIN")
         do {

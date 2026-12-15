@@ -13,8 +13,15 @@ struct Cue: Identifiable, Codable, Equatable {
     var text: String
     var translation: String?
     var speaker: String?
-    var searchText: String { [text, translation, speaker].compactMap { $0 }.joined(separator: "\n") }
+    var speakerName: String?
+    // Transcribe restarts speaker numbering with every new stream.
+    var speakerSession: UUID? {
+        guard track == .system, speaker != nil else { return nil }
+        return UUID(uuidString: String(id.prefix(36)))
+    }
+    var searchText: String { [text, translation, speaker, speakerName].compactMap { $0 }.joined(separator: "\n") }
     var label: String {
+        if let speakerName { return speakerName }
         if track == .system, let speaker { return "发言人 " + speaker }
         return track?.label ?? "笔记"
     }
