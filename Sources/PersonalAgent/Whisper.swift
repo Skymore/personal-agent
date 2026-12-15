@@ -31,6 +31,7 @@ enum RecognitionError: LocalizedError {
 // The caption queue is the only client. Requests and replies are both length-prefixed.
 final class WhisperSession {
     private let process = Process()
+    private let exited = DispatchSemaphore(value: 0)
     private let input = Pipe()
     private let output = Pipe()
 
@@ -40,6 +41,8 @@ final class WhisperSession {
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
+        // Reading disk-backed finals can resume on another thread after reporting progress.
+        process.terminationHandler = { [exited] _ in exited.signal() }
         try process.run()
     }
 
@@ -71,7 +74,7 @@ final class WhisperSession {
 
     func close() {
         try? input.fileHandleForWriting.close()
-        process.waitUntilExit()
+        exited.wait()
     }
 }
 

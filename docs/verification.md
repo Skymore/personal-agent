@@ -15,6 +15,8 @@
 - 构建本地识别程序后，使用 macOS 合成英文语音，检查同一模型连续处理三次的结果、临时和定稿字幕的关联、无声轨及结束时队列排空。两端另用模拟识别进程分别检查单个 WAV 不可读时继续识别下一段，以及识别进程退出后清除两条音轨的临时文字。补全测试混合了丢失的分段、已定稿分段、只覆盖部分时段的云端字幕和笔记，验证仅补全缺失分段。再次检查时使用不存在的识别程序路径，确保只剩静音和已有字幕时不会重复加载模型。
 - Go 测试覆盖 PCM 分包和合成 Transcribe 事件。离线断言自动识别请求仅启用中英多语言识别，固定语言仅设置对应语言代码。覆盖两条音轨各三种语言选项。Mac 和 Windows 检查程序分别启动本地模拟进程，验证识别参数、PCM、暂停后的字幕偏移、临时字幕与定稿的 ID 和 Converse 管道，不联网调用 AWS。Mac 还检查系统声音长时间中断后的新时间基准，Windows 另测模拟翻译和纪要解析。两端测试同一段识别结果中两位发言人的分句及预览中断。用合成的 Bedrock 消息检查截断、上下文超限、过滤、空回复与正常结束，并验证模拟进程返回不完整内容后原有纪要仍保存在 SQLite。两端模拟同时提交两轨各 20 条翻译，检查每轨有序、轨间并发、取消和笔记排除。
 
+Mac 的辅助进程测试会连续模拟 12 组并行的双轨文字请求，检查取消正在运行的请求、关闭应用时保留原有纪要，以及本地补全结束后退出 Whisper。在优化构建中曾观测到子进程已结束、父进程仍停在 `waitUntilExit` 的情况。云端与 Whisper 进程现使用终止回调通知调用者。
+
 ## 仍需真机验证
 
 - [ ] 首次打开设置时检查麦克风和屏幕录制状态，分别允许和拒绝，返回应用后再次检查。确认仅授权时没有新会议或媒体文件。麦克风使用 [AVCaptureDevice.authorizationStatus](https://developer.apple.com/documentation/avfoundation/avcapturedevice/authorizationstatus%28for%3A%29)，屏幕权限使用 [CGPreflightScreenCaptureAccess](https://developer.apple.com/documentation/coregraphics/cgpreflightscreencaptureaccess%28%29) 和 [CGRequestScreenCaptureAccess](https://developer.apple.com/documentation/coregraphics/cgrequestscreencaptureaccess%28%29)。离线仅用合成错误检查拒绝提示与其他错误的区分。

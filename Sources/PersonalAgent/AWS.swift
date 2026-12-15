@@ -1,5 +1,18 @@
 import Foundation
 
+private extension Process {
+    // The task reading stdout may run on a different thread from the process launcher.
+    func startCloudWorker() throws -> AsyncStream<Int32> {
+        let (exits, signal) = AsyncStream<Int32>.makeStream()
+        terminationHandler = { child in
+            signal.yield(child.terminationStatus)
+            signal.finish()
+        }
+        try run()
+        return exits
+    }
+}
+
 struct CloudOptions {
     var executable = Bundle.main.executableURL!.deletingLastPathComponent().appending(path: "agent-cloud")
     var region = UserDefaults.standard.string(forKey: "region") ?? "us-west-2"
@@ -26,19 +39,20 @@ struct CloudOptions {
         let input = Pipe(), output = Pipe()
         tool.standardInput = input
         tool.standardOutput = output
-        try tool.run()
+        let exits = try tool.startCloudWorker()
         return try await withTaskCancellationHandler {
             let result = await Task.detached(priority: .utility) {
-                defer { tool.waitUntilExit() }
                 do {
                     defer { try? input.fileHandleForWriting.close() }
                     try input.fileHandleForWriting.write(contentsOf: Data(prompt.utf8))
                 }
-                return output.fileHandleForReading.readDataToEndOfFile()
+                let response = output.fileHandleForReading.readDataToEndOfFile()
+                var statuses = exits.makeAsyncIterator()
+                return (response, await statuses.next())
             }.result
             try Task.checkCancellation()
-            let response = try result.get()
-            switch tool.terminationStatus {
+            let (response, status) = try result.get()
+            switch status {
             case 0: break
             case 3: throw CloudError.truncated
             case 4: throw CloudError.noAnswer
@@ -123,7 +137,7 @@ final class SpeechStream {
         let input = Pipe(), output = Pipe()
         tool.standardInput = input
         tool.standardOutput = output
-        try tool.run()
+        let exits = try tool.startCloudWorker()
         handle = input.fileHandleForWriting
         readers.enter()
         Task.detached { [self] in
@@ -147,8 +161,8 @@ final class SpeechStream {
                     deliver(.success(cue), row.final)
                     if row.final { index += 1 }
                 }
-                tool.waitUntilExit()
-                if tool.terminationStatus != 0 { throw CloudError.speech }
+                var statuses = exits.makeAsyncIterator()
+                if await statuses.next() != 0 { throw CloudError.speech }
             } catch { deliver(.failure(CloudError.speech), true) }
         }
     }

@@ -62,8 +62,12 @@ func cloudPipelineChecks() async throws {
         precondition(cue.text == "系统声音" && cue.speaker == "0" && cue.track == .system)
         precondition(results.contains { !$0.1 && $0.0.id == cue.id && $0.0.text == "draft" })
     }
-    let reply = try await options.converse("会议内容")
-    precondition(reply == "模拟结果")
+    for _ in 0..<12 {
+        async let mic = options.converse("会议内容")
+        async let system = options.converse("会议内容")
+        let pair = try await (mic, system)
+        precondition(pair.0 == "模拟结果" && pair.1 == "模拟结果")
+    }
     print("PASS offline AWS worker pipes, PCM, gaps, resume, partial IDs and Converse")
 }
 
