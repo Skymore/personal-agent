@@ -19,6 +19,7 @@ cmake -S speech -B .build/speech -A x64 -DGGML_NATIVE=OFF
 cmake --build .build/speech --config Release --target agent-speech --parallel 4
 Copy-Item .build/speech/Release/agent-speech.exe $destination
 Copy-Item .build/whisper.cpp/LICENSE "$destination/whisper.cpp-LICENSE"
+dotnet run --project windows/Checks -c Release -- --native-speech "$destination/agent-speech.exe" .build/whisper.cpp/models/for-tests-ggml-tiny.bin
 if (!$WorkersOnly) {
     if (!(Test-Path .build/ggml-tiny.bin)) {
         Invoke-WebRequest -Uri 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin' -OutFile .build/ggml-tiny.bin.part

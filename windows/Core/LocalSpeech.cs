@@ -52,11 +52,13 @@ public sealed class LocalSpeech
     {
         using var process = new Process
         {
-            StartInfo = new ProcessStartInfo(executable)
+            StartInfo = new ProcessStartInfo(Path.GetFullPath(executable))
             {
                 UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardInput = true, RedirectStandardOutput = true,
-                ArgumentList = { model, language }
+                // Keep the Unicode installation path out of the native worker's narrow argv.
+                WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(model)),
+                ArgumentList = { Path.GetFileName(model), language }
             }
         };
         process.Start();

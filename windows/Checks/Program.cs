@@ -5,6 +5,37 @@ static void Check(bool pass, string name)
     if (!pass) throw new InvalidOperationException(name);
 }
 
+if (args is ["--native-speech", var binary, var testModel])
+{
+    var dir = Directory.CreateTempSubdirectory("会议 音频 é ");
+    try
+    {
+        var model = Path.Combine(dir.FullName, "ggml-tiny.bin");
+        File.Copy(testModel, model);
+        var installed = Path.Combine(dir.FullName, Path.GetFileName(binary));
+        File.Copy(binary, installed);
+        var messages = new List<Cue>();
+        var errors = new List<string>();
+        var engine = new LocalSpeech(installed, model, (cue, final) =>
+        {
+            if (final) messages.Add(cue);
+        }, errors.Add, "en");
+        // Include CR, LF and Ctrl-Z in actual PCM. A text-mode Windows pipe mangles these bytes.
+        short[] signal = Enumerable.Range(0, 16000).Select(i => (short)(i % 2 == 0 ? 0x1a0a : 0x0a0d)).ToArray();
+        var recording = new AudioSession(dir.FullName, engine.Submit);
+        recording.Append("mic", signal, 0);
+        recording.Append("system", signal, 16000);
+        recording.Finish();
+        await engine.Finish().WaitAsync(TimeSpan.FromSeconds(60));
+        Check(errors.Count == 0, string.Join(", ", errors));
+        Check(messages.Count == 2 && messages[0] is { Track: "mic", Time: 0, End: 1 } &&
+            messages[1] is { Track: "system", Time: 1, End: 2 }, "native WAV messages");
+        Console.WriteLine("PASS native Whisper worker, Unicode installation path and binary PCM from both tracks");
+    }
+    finally { dir.Delete(true); }
+    return;
+}
+
 // Run this executable as a synthetic agent-cloud to exercise the actual pipes and arguments.
 if (args.Length > 0 && args[0] == "-language")
 {
