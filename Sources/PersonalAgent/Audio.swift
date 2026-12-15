@@ -138,22 +138,22 @@ enum RecordingError: LocalizedError {
     case microphone, disconnected, display, format, empty, noVideo, video, unreadableMedia, incompleteExport
     static func startMessage(_ error: Error) -> String {
         if (error as? SCStreamError)?.code == .userDeclined {
-            return "无法记录系统声音。请在「设置 → 通用 → 录制权限」中检查屏幕与系统音频录制权限。"
+            return ui("无法记录系统声音。请在「设置 → 通用 → 录制权限」中检查屏幕与系统音频录制权限。", "Can’t record system audio. Check Screen & System Audio Recording under Settings → General → Recording Permissions.")
         }
         return error.localizedDescription
     }
 
     var errorDescription: String? {
         switch self {
-        case .microphone: return "请在「设置 → 通用 → 录制权限」中检查麦克风权限。"
-        case .disconnected: return "所选麦克风未连接，请在通用设置中重新选择。"
-        case .display: return "未找到可采集的显示器，请检查屏幕与系统音频录制权限。"
-        case .format: return "无法转换音频格式。"
-        case .video: return "视频编码失败，音轨继续单独保存。"
-        case .noVideo: return "这条记录没有录屏。"
-        case .unreadableMedia: return "这条记录的音视频分段均无法读取。"
-        case .incompleteExport: return "部分音视频分段无法读取，已停止导出。原有文件未改动。"
-        case .empty: return "这条记录没有可播放的音频。"
+        case .microphone: return ui("请在「设置 → 通用 → 录制权限」中检查麦克风权限。", "Check microphone access under Settings → General → Recording Permissions.")
+        case .disconnected: return ui("所选麦克风未连接，请在通用设置中重新选择。", "The selected microphone is disconnected. Choose another in General settings.")
+        case .display: return ui("未找到可采集的显示器，请检查屏幕与系统音频录制权限。", "No display available. Check Screen & System Audio Recording permissions.")
+        case .format: return ui("无法转换音频格式。", "Can’t convert the audio format.")
+        case .video: return ui("视频编码失败，音轨继续单独保存。", "Video encoding failed. Audio recording continues.")
+        case .noVideo: return ui("这条记录没有录屏。", "This meeting has no screen recording.")
+        case .unreadableMedia: return ui("这条记录的音视频分段均无法读取。", "None of the media segments could be read.")
+        case .incompleteExport: return ui("部分音视频分段无法读取，已停止导出。原有文件未改动。", "Export stopped because some media segments are unreadable. Existing files are unchanged.")
+        case .empty: return ui("这条记录没有可播放的音频。", "No playable audio in this meeting.")
         }
     }
 }
@@ -163,11 +163,11 @@ enum InputLevel: Equatable {
 
     var label: String {
         switch self {
-        case .waiting: return "等待音频数据"
-        case .paused: return "已暂停"
-        case .muted: return "已关闭"
-        case .signal(0): return "静音"
-        case .signal(let value): return "音量 \(value) / 6"
+        case .waiting: return ui("等待音频数据", "Waiting for audio")
+        case .paused: return ui("已暂停", "Paused")
+        case .muted: return ui("已关闭", "Off")
+        case .signal(0): return ui("静音", "Silent")
+        case .signal(let value): return ui("音量 \(value) / 6", "Level \(value) of 6")
         }
     }
 }

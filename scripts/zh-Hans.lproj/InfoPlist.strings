@@ -1,0 +1,4 @@
+"NSCalendarsFullAccessUsageDescription" = "在录音结束后查找同时段的日程，关联标题和参会人。不会修改日历。";
+"NSMicrophoneUsageDescription" = "在你开始录音后单独记录你的声音并生成字幕。";
+"NSAudioCaptureUsageDescription" = "录制会议中的系统声音并生成字幕。";
+"NSScreenCaptureUsageDescription" = "采集会议系统声音，按需录制选定的显示器或窗口。";

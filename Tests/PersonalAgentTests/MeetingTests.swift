@@ -9,6 +9,24 @@ func sandbox() throws -> Library {
     return Library(root: root)
 }
 
+func interfaceOptions() {
+    precondition(InterfaceLanguage.system.resolved(preferred: ["fr", "zh-Hant", "en-US"]) == .chinese)
+    precondition(InterfaceLanguage.system.resolved(preferred: ["en-GB", "zh-Hans"]) == .english)
+    precondition(InterfaceLanguage.english.resolved(preferred: ["zh-CN"]) == .english)
+    precondition(Appearance.system.native == nil)
+    precondition(Appearance.dark.native?.name == .darkAqua && Appearance.light.native?.name == .aqua)
+    let cue = Cue(id: "test", time: 0, end: 1, track: .system, text: "原文", translation: "Original", speaker: "2")
+    let meeting = Meeting(cues: [cue])
+    Interface.shared.language = .english
+    precondition(cue.label == "Speaker 2" && Track.mic.label == "Me")
+    precondition(meeting.subtitles(vtt: true).contains("Speaker 2 · 原文\nOriginal"))
+    precondition(RecordingError.microphone.localizedDescription.contains("microphone"))
+    Interface.shared.language = .chinese
+    precondition(cue.label == "发言人 2" && Track.mic.label == "我")
+    precondition(meeting.subtitles(vtt: true).contains("发言人 2 · 原文\nOriginal"))
+    print("PASS interface language and appearance, bilingual subtitle content preserved")
+}
+
 func recordingPermissionMessages() {
     let declined = NSError(domain: SCStreamError.errorDomain, code: SCStreamError.Code.userDeclined.rawValue)
     precondition(RecordingError.startMessage(declined).contains("屏幕与系统音频录制权限"))
@@ -250,6 +268,7 @@ func whisperSample() async throws {
 struct Checks {
     static func main() async throws {
         signal(SIGPIPE, SIG_IGN)
+        Interface.shared.language = .chinese
         if CommandLine.arguments.dropFirst().first == "--silent" {
             let destination = URL(fileURLWithPath: CommandLine.arguments.last!)
             if destination.deletingLastPathComponent().lastPathComponent == "flush" {
@@ -305,6 +324,7 @@ struct Checks {
             try library.catalog.save(Cue(id: "note", time: 0.5, end: 0.5, track: nil, text: "确认"), in: record.id)
             return
         }
+        interfaceOptions()
         recordingPermissionMessages()
         pauseAndResume()
         try convertCaptureBuffers()

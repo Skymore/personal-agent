@@ -27,7 +27,7 @@ struct DailyReport: Codable, Equatable {
 
     static func make(day: String, meetings: [Meeting], root: URL,
                      complete: (String) async throws -> String) async throws -> DailyReport {
-        let groups = Dictionary(grouping: meetings) { $0.project.isEmpty ? "未分类" : $0.project }
+        let groups = Dictionary(grouping: meetings) { $0.project.isEmpty ? ui("未分类", "Unassigned") : $0.project }
         var projects: [ProjectDay] = []
         let reader = try Catalog(reading: root)
         for name in groups.keys.sorted() {
@@ -51,6 +51,6 @@ struct DailyReport: Codable, Equatable {
     }
 
     var markdown: String {
-        (["# " + day + " 工作总结"] + projects.map { "## " + $0.name + "\n\n" + $0.text }).joined(separator: "\n\n")
+        (["# " + day + ui(" 工作总结", " Daily Report")] + projects.map { "## " + $0.name + "\n\n" + $0.text }).joined(separator: "\n\n")
     }
 }

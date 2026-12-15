@@ -1,0 +1,4 @@
+"NSCalendarsFullAccessUsageDescription" = "Match recordings to calendar events and attendees when recording ends. Your calendar is never modified.";
+"NSMicrophoneUsageDescription" = "Record your voice on a separate track and generate captions when you start recording.";
+"NSAudioCaptureUsageDescription" = "Record system audio and generate meeting captions.";
+"NSScreenCaptureUsageDescription" = "Capture system audio and optionally record a screen or window you select.";

@@ -12,6 +12,7 @@ struct PersonalAgent: App {
     var body: some Scene {
         Window("Personal Agent", id: "library") {
             LibraryView(store: store)
+                .environment(\.locale, Interface.shared.locale)
                 .frame(minWidth: 890, minHeight: 540)
                 .background(WindowReader())
                 .onAppear { lifecycle.store = store; Windows.shared.install(store) }
@@ -24,34 +25,35 @@ struct PersonalAgent: App {
                 Text(store.recordingStatus)
                 Divider()
             }
-            Button("打开记录库") { Windows.shared.show() }
-            Button(store.liveID == nil ? "开始录音" : "停止录音") { store.toggleRecording() }.disabled(store.busy || store.videoBusy)
+            Button(ui("打开记录库", "Open Library")) { Windows.shared.show() }
+            Button(store.liveID == nil ? ui("开始录音", "Start Recording") : ui("停止录音", "Stop Recording")) { store.toggleRecording() }.disabled(store.busy || store.videoBusy)
             if store.liveID != nil {
-                Button(store.paused ? "继续" : "暂停") { store.pause() }
+                Button(store.paused ? ui("继续", "Resume") : ui("暂停", "Pause")) { store.pause() }
                     .disabled(store.busy || store.videoBusy)
-                Button(store.muted ? "打开麦克风" : "关闭麦克风") { store.mic() }
+                Button(store.muted ? ui("打开麦克风", "Unmute Microphone") : ui("关闭麦克风", "Mute Microphone")) { store.mic() }
                     .disabled(store.busy)
-                Button(store.videoSource == nil ? "选择录屏范围…" : "停止录屏") { store.toggleVideo() }
+                Button(store.videoSource == nil ? ui("选择录屏范围…", "Choose Screen or Window…") : ui("停止录屏", "Stop Screen Recording")) { store.toggleVideo() }
                     .disabled(store.busy || store.videoBusy || store.paused || store.picking)
-                Button("标记重点") { store.mark() }.disabled(store.busy)
-                Toggle("显示字幕", isOn: $store.captionVisible)
+                Button(ui("标记重点", "Add Bookmark")) { store.mark() }.disabled(store.busy)
+                Toggle(ui("显示字幕", "Show Captions"), isOn: $store.captionVisible)
                 if !store.reconnectableTracks.isEmpty {
-                    Button("重连异常字幕音轨") { store.reconnectCaptions() }
+                    Button(ui("重连异常字幕音轨", "Reconnect Failed Caption Tracks")) { store.reconnectCaptions() }
                 }
             }
             Divider()
-            SettingsLink { Text("设置…") }
-            Button("退出") { NSApp.terminate(nil) }.disabled(store.liveID != nil)
+            SettingsLink { Text(ui("设置…", "Settings…")) }
+            Button(ui("退出", "Quit")) { NSApp.terminate(nil) }.disabled(store.liveID != nil)
         } label: {
             Image(systemName: store.liveID == nil ? "waveform" : "record.circle.fill")
         }
 
         Settings {
             TabView {
-                Preferences().tabItem { Label("通用", systemImage: "gear") }
-                StoragePreferences().tabItem { Label("存储", systemImage: "internaldrive") }
-                CloudPreferences().tabItem { Label("云服务", systemImage: "cloud") }
+                Preferences().tabItem { Label(ui("通用", "General"), systemImage: "gear") }
+                StoragePreferences().tabItem { Label(ui("存储", "Storage"), systemImage: "internaldrive") }
+                CloudPreferences().tabItem { Label(ui("云服务", "Cloud"), systemImage: "cloud") }
             }.padding()
+                .environment(\.locale, Interface.shared.locale)
         }
     }
 }
@@ -80,13 +82,13 @@ struct MicrophonePicker: View {
     }
 
     var body: some View {
-        Picker("麦克风", selection: $selected) {
-            Text("系统默认").tag("")
+        Picker(ui("麦克风", "Microphone"), selection: $selected) {
+            Text(ui("系统默认", "System Default")).tag("")
             ForEach(devices, id: \.uniqueID) { device in
                 Text(device.localizedName).tag(device.uniqueID)
             }
             if !selected.isEmpty && !devices.contains(where: { $0.uniqueID == selected }) {
-                Text("所选设备未连接").tag(selected)
+                Text(ui("所选设备未连接", "Selected device disconnected")).tag(selected)
             }
         }
         .onAppear(perform: refresh)
@@ -106,41 +108,41 @@ struct RecordingPermissions: View {
     }
 
     private var allowed: some View {
-        Label("已允许", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        Label(ui("已允许", "Allowed"), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
     }
 
     var body: some View {
-        Section("录制权限") {
-            LabeledContent("麦克风") {
+        Section(ui("录制权限", "Recording Permissions")) {
+            LabeledContent(ui("麦克风", "Microphone")) {
                 switch microphone {
                 case .authorized: allowed
                 case .notDetermined:
-                    Button("请求麦克风权限") {
+                    Button(ui("请求麦克风权限", "Request Microphone Access")) {
                         Task {
                             _ = await AVCaptureDevice.requestAccess(for: .audio)
                             refresh()
                         }
                     }
-                case .restricted: Text("系统限制访问").foregroundStyle(.orange)
-                default: Text("未允许").foregroundStyle(.orange)
+                case .restricted: Text(ui("系统限制访问", "Restricted")).foregroundStyle(.orange)
+                default: Text(ui("未允许", "Not allowed")).foregroundStyle(.orange)
                 }
             }
-            LabeledContent("屏幕与系统音频录制") {
+            LabeledContent(ui("屏幕与系统音频录制", "Screen & System Audio Recording")) {
                 if screen { allowed }
-                else if requestedScreen { Text("未允许").foregroundStyle(.orange) }
+                else if requestedScreen { Text(ui("未允许", "Not allowed")).foregroundStyle(.orange) }
                 else {
-                    Button("请求录制权限") {
+                    Button(ui("请求录制权限", "Request Recording Access")) {
                         requestedScreen = true
                         screen = CGRequestScreenCaptureAccess()
                     }
                 }
             }
-            Text("录制系统声音需要第二项权限。只有手动选择录屏范围后才保存画面。请求权限不会开始录制。")
+            Text(ui("录制系统声音需要第二项权限。只有手动选择录屏范围后才保存画面。请求权限不会开始录制。", "System audio requires screen recording access. Video is saved only after you choose a screen or window. Requesting access won’t start recording."))
                 .font(.callout).foregroundStyle(.secondary)
             if microphone == .denied || (requestedScreen && !screen) {
-                Text("在「系统设置 → 隐私与安全性」中允许 Personal Agent 访问对应项目。请按系统提示重新打开应用。")
+                Text(ui("在「系统设置 → 隐私与安全性」中允许 Personal Agent 访问对应项目。请按系统提示重新打开应用。", "Allow Personal Agent in System Settings → Privacy & Security. Reopen the app if prompted."))
                     .font(.callout)
-                Button("打开系统设置") {
+                Button(ui("打开系统设置", "Open System Settings")) {
                     if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.systempreferences") {
                         NSWorkspace.shared.open(url)
                     }
@@ -164,35 +166,36 @@ struct Preferences: View {
 
     var body: some View {
         Form {
-            Section("音频 · 下次录制生效") {
+            InterfacePreferences()
+            Section(ui("音频 · 下次录制生效", "Audio · Next recording")) {
                 MicrophonePicker()
-                Picker("识别语言", selection: $language) {
-                    Text("自动检测").tag("auto")
-                    Text("中文").tag("zh")
+                Picker(ui("识别语言", "Spoken Language"), selection: $language) {
+                    Text(ui("自动检测", "Auto-Detect")).tag("auto")
+                    Text(ui("中文", "Chinese")).tag("zh")
                     Text("English").tag("en")
                 }
             }
             RecordingPermissions()
-            Section("字幕") {
-                Slider(value: $size, in: 14...32, step: 1) { Text("字号  \(Int(size))") }
-                Slider(value: $opacity, in: 0.1...1) { Text("背景透明度") }
-                Toggle("鼠标穿透", isOn: $clickThrough)
+            Section(ui("字幕", "Captions")) {
+                Slider(value: $size, in: 14...32, step: 1) { Text(ui("字号  \(Int(size))", "Text Size  \(Int(size))")) }
+                Slider(value: $opacity, in: 0.1...1) { Text(ui("背景透明度", "Background Opacity")) }
+                Toggle(ui("鼠标穿透", "Click through captions"), isOn: $clickThrough)
             }
-            Section("窗口") {
-                Toggle("隐藏 Dock 图标", isOn: Binding(
+            Section(ui("窗口", "Windows")) {
+                Toggle(ui("隐藏 Dock 图标", "Hide Dock icon"), isOn: Binding(
                     get: { Windows.shared.registered && noDock }, set: { noDock = $0 }))
                     .disabled(!Windows.shared.registered)
-                Toggle("隐藏菜单栏图标", isOn: $noMenu)
+                Toggle(ui("隐藏菜单栏图标", "Hide menu bar icon"), isOn: $noMenu)
                 if Windows.shared.registered {
-                    Text("屏幕共享可能显示浮窗。共享敏感内容前请用 ⌃⌥⌘H 隐藏窗口。")
+                    Text(ui("屏幕共享可能显示浮窗。共享敏感内容前请用 ⌃⌥⌘H 隐藏窗口。", "Screen sharing may include floating captions. Press ⌃⌥⌘H to hide windows before sharing sensitive content."))
                         .font(.callout).foregroundStyle(.secondary)
                 } else {
-                    Text("隐藏与恢复快捷键不可用，已保留 Dock 入口。共享前请手动关闭浮窗。")
+                    Text(ui("隐藏与恢复快捷键不可用，已保留 Dock 入口。共享前请手动关闭浮窗。", "The hide shortcut is unavailable. The Dock icon will stay visible. Close captions before sharing."))
                         .font(.callout).foregroundStyle(.orange)
                 }
             }
-            Section("系统日历") {
-                Toggle("结束录音时关联唯一重叠的日程", isOn: Binding(
+            Section(ui("系统日历", "Calendar")) {
+                Toggle(ui("结束录音时关联唯一重叠的日程", "Link a calendar event when exactly one overlaps the recording"), isOn: Binding(
                     get: { calendarEnabled && SystemCalendar.allowed },
                     set: { enabled in
                         calendarError = ""
@@ -200,19 +203,19 @@ struct Preferences: View {
                         Task {
                             do {
                                 calendarEnabled = try await SystemCalendar.request()
-                                if !calendarEnabled { calendarError = "请在系统设置中允许访问日历。" }
+                                if !calendarEnabled { calendarError = ui("请在系统设置中允许访问日历。", "Allow calendar access in System Settings.") }
                             } catch { calendarError = error.localizedDescription }
                         }
                     }))
                 if !calendarError.isEmpty { Text(calendarError).foregroundStyle(.orange) }
             }
-            Section("全局快捷键 · ⌃⌥⌘") {
+            Section(ui("全局快捷键 · ⌃⌥⌘", "Global Shortcuts · ⌃⌥⌘")) {
                 if !Windows.shared.unavailable.isEmpty {
-                    Text("无法注册 " + Windows.shared.unavailable.joined(separator: "、")).foregroundStyle(.orange)
+                    Text(ui("无法注册 ", "Unavailable ") + Windows.shared.unavailable.joined(separator: ui("、", ", "))).foregroundStyle(.orange)
                 }
-                Text("R 录音／停止　P 暂停／继续　M 麦克风\nV 录屏　B 标记　N 笔记　L 字幕　H 隐藏／恢复")
+                Text(ui("R 录音／停止　P 暂停／继续　M 麦克风\nV 录屏　B 标记　N 笔记　L 字幕　H 隐藏／恢复", "R Record/stop   P Pause/resume   M Microphone\nV Screen   B Bookmark   N Note   L Captions   H Hide/show"))
             }
-        }.formStyle(.grouped).frame(width: 460, height: 540)
+        }.formStyle(.grouped).frame(width: 510, height: 580)
             .onChange(of: noDock) { Windows.shared.update() }
             .onChange(of: clickThrough) { Windows.shared.update() }
     }
@@ -281,25 +284,26 @@ struct LibraryView: View {
             if store.exporting != nil {
                 ToolbarItem {
                     HStack {
-                        ProgressView("导出中").controlSize(.small)
-                        Button("取消导出") { store.cancelExport() }
+                        ProgressView(ui("导出中", "Exporting")).controlSize(.small)
+                        Button(ui("取消导出", "Cancel Export")) { store.cancelExport() }
                     }
                 }
             }
             ToolbarItem {
                 Button { store.toggleRecording() } label: {
-                    Label(store.liveID == nil ? "开始录音" : "结束录音",
+                    Label(store.liveID == nil ? ui("开始录音", "Start Recording") : ui("结束录音", "Stop Recording"),
                           systemImage: store.liveID == nil ? "record.circle" : "stop.fill")
                 }.disabled(store.busy || store.videoBusy).tint(.red).buttonStyle(.borderedProminent)
             }
         }
-        .alert("删除这场会议？", isPresented: Binding(
+        .alert(ui("删除这场会议？", "Delete this meeting?"), isPresented: Binding(
             get: { removal != nil }, set: { if !$0 { removal = nil } }),
             presenting: removal) { record in
-            Button("取消", role: .cancel) {}
-            Button("删除会议", role: .destructive) { store.discard(record.id) }
+            Button(ui("取消", "Cancel"), role: .cancel) {}
+            Button(ui("删除会议", "Delete Meeting"), role: .destructive) { store.discard(record.id) }
         } message: { record in
-            Text("「" + record.title + "」的媒体目录将移入废纸篓。逐字稿、笔记、纪要及引用本场会议的日报和历史问答将从记录库永久删除。")
+            Text(ui("「\(record.title)」的媒体目录将移入废纸篓。逐字稿、笔记、纪要及引用本场会议的日报和历史问答将从记录库永久删除。",
+                    "Media for “\(record.title)” will move to Trash. The transcript, notes, summary and any reports and answers citing this meeting will be permanently deleted."))
         }
         .sheet(isPresented: $recall) {
             RecallView(meetings: store.meetings.filter { $0.id != store.liveID }) { source in
@@ -323,26 +327,26 @@ struct LibraryView: View {
 
     private var sidebar: some View {
         List(selection: $category) {
-            Section("记录库") {
-                Label("全部会议", systemImage: "waveform").tag("all")
-                Label("含重点和笔记", systemImage: "bookmark").tag("notes")
+            Section(ui("记录库", "Library")) {
+                Label(ui("全部会议", "All Meetings"), systemImage: "waveform").badge(store.meetings.count).tag("all")
+                Label(ui("重点与笔记", "Bookmarks & Notes"), systemImage: "bookmark").tag("notes")
             }
-            Section("回顾") {
+            Section(ui("回顾", "Review")) {
                 Button { recall = true } label: {
-                    Label("跨会议问答", systemImage: "text.bubble")
+                    Label(ui("跨会议问答", "Ask Meetings"), systemImage: "text.bubble")
                 }.buttonStyle(.plain)
                 Button { daily = true } label: {
-                    Label("每日总结", systemImage: "calendar")
+                    Label(ui("每日总结", "Daily Report"), systemImage: "calendar")
                 }.buttonStyle(.plain)
             }
-            Section("项目") {
+            Section(ui("项目", "Projects")) {
                 ForEach(Set(store.meetings.map(\.project)).sorted(), id: \.self) { name in
-                    Label(name.isEmpty ? "未分类" : name, systemImage: "folder").tag("p:" + name)
+                    Label(name.isEmpty ? ui("未分类", "Unassigned") : name, systemImage: "folder").tag("p:" + name)
                 }
             }
-        }.navigationSplitViewColumnWidth(min: 145, ideal: 175)
+        }.navigationSplitViewColumnWidth(min: 160, ideal: 185)
             .safeAreaInset(edge: .bottom) {
-                SettingsLink { Label("设置", systemImage: "gearshape") }
+                SettingsLink { Label(ui("设置", "Settings"), systemImage: "gearshape") }
                     .buttonStyle(.plain).padding().frame(maxWidth: .infinity, alignment: .leading)
             }
     }
@@ -352,22 +356,25 @@ struct LibraryView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(meeting.title).font(.headline).lineLimit(1)
                 HStack {
-                    Text(meeting.created, style: .date)
+                    Text(meeting.created, format: .dateTime.year().month(.abbreviated).day()).lineLimit(1)
                     Spacer()
-                    if store.liveID == meeting.id { Text("录制中").foregroundStyle(.red) }
-                    else { Text(clock(meeting.duration)).monospacedDigit() }
+                    if store.liveID == meeting.id {
+                        Label(store.paused ? ui("已暂停", "Paused") : ui("录制中", "Recording"),
+                              systemImage: store.paused ? "pause.circle.fill" : "record.circle.fill")
+                            .foregroundStyle(store.paused ? Color.orange : .red)
+                    } else { Text(clock(meeting.duration)).monospacedDigit() }
                 }.font(.caption).foregroundStyle(.secondary)
                 if let match = hits[meeting.id]?.first {
                     Text(clock(match.time) + " · " + (match.text.localizedCaseInsensitiveContains(term)
                         ? match.text : match.translation ?? match.text))
                         .lineLimit(2).foregroundStyle(.secondary)
                 } else {
-                    Text(meeting.preview ?? (meeting.finished ? "音频" : "录制片段"))
+                    Text(meeting.preview ?? (meeting.finished ? ui("音频", "Audio") : ui("录制片段", "Partial recording")))
                         .lineLimit(2).foregroundStyle(.secondary)
                 }
             }.padding(.vertical, 6).tag(meeting.id)
-        }.navigationSplitViewColumnWidth(min: 210, ideal: 255)
-            .searchable(text: $query, prompt: "搜索标题、项目或逐字稿")
+        }.navigationSplitViewColumnWidth(min: 210, ideal: 260)
+            .searchable(text: $query, prompt: Text(ui("搜索标题、项目或逐字稿", "Search meetings, projects, transcripts")))
     }
 
     private var detail: some View {
@@ -376,7 +383,7 @@ struct LibraryView: View {
                 HStack {
                     Text(store.error).foregroundStyle(.orange).textSelection(.enabled)
                     Spacer()
-                    Button("关闭") { store.error = "" }
+                    Button(ui("关闭", "Dismiss")) { store.error = "" }
                 }.padding()
             }
             if store.liveID != nil { controls }
@@ -390,18 +397,35 @@ struct LibraryView: View {
                 }
                 Divider()
                 if store.readingTranscript {
-                    ProgressView("正在读取逐字稿…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                    ProgressView(ui("正在读取逐字稿…", "Loading transcript…")).frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     Transcript(store: store, meeting: meeting, results: TranscriptMatches(term: term, ids: hits[meeting.id]?.ids ?? []))
                         .id(meeting.id)
                 }
+            } else if !term.isEmpty || (category != nil && category != "all" && results.isEmpty) {
+                ContentUnavailableView {
+                    Label(ui("没有匹配的会议", "No matching meetings"), systemImage: "magnifyingglass")
+                } description: {
+                    Text(ui("试试其他关键词，或清除筛选查看全部会议。", "Try another keyword or clear filters to see all meetings."))
+                } actions: {
+                    Button(ui("清除筛选", "Clear Filters")) {
+                        if let id = store.liveID ?? store.meetings.first?.id { showMeeting(id) }
+                        else { category = "all"; query = ""; term = ""; hits = [:] }
+                    }
+                }
+            } else if !store.meetings.isEmpty {
+                ContentUnavailableView(ui("选择一场会议", "Select a meeting"), systemImage: "sidebar.left")
             } else {
                 ContentUnavailableView {
-                    Label("开始一场会议", systemImage: "waveform")
+                    Label(ui("开始一场会议", "Start a meeting"), systemImage: "waveform")
                 } description: {
-                    Text("按 ⌃⌥⌘R 记录系统声音和麦克风。\n录制前请先征得与会者同意。")
+                    Text(ui("分别记录系统声音和麦克风，实时生成字幕。\n录制前请先征得与会者同意。",
+                            "Record system audio and your microphone on separate tracks with live captions.\nAsk everyone for permission before recording."))
                 } actions: {
-                    SettingsLink { Label("检查录制权限和麦克风", systemImage: "gearshape") }
+                    Button { store.toggleRecording() } label: {
+                        Label(ui("开始录音", "Start Recording"), systemImage: "record.circle")
+                    }.buttonStyle(.borderedProminent).disabled(store.busy || store.videoBusy || store.liveID != nil)
+                    SettingsLink { Label(ui("检查录制权限和麦克风", "Check Permissions and Microphone"), systemImage: "gearshape") }
                 }
             }
         }
@@ -412,63 +436,69 @@ struct LibraryView: View {
             HStack {
                 Text(meeting.title).font(.title2.bold()).lineLimit(2)
                 Button { editing = meeting } label: {
-                    Image(systemName: "pencil")
+                    Label(ui("编辑会议信息", "Edit Meeting"), systemImage: "pencil").labelStyle(.iconOnly)
                 }.buttonStyle(.plain)
                 Spacer()
                 Menu {
-                    Button("在 Finder 中打开") { store.reveal() }
+                    Button(ui("在 Finder 中打开", "Show in Finder")) { store.reveal() }
                     if meeting.id != store.liveID {
                         if store.media?.clips.isEmpty == false && meeting.mediaRemovedAt == nil {
-                            Button("用本地 Whisper 补全缺失字幕") { store.fillCaptions(meeting.id) }
+                            Button(ui("用本地 Whisper 补全缺失字幕", "Fill Missing Captions with Local Whisper")) { store.fillCaptions(meeting.id) }
                                 .disabled(store.liveID != nil || store.busy || store.repairing != nil ||
                                           store.finalizing.contains(meeting.id) || store.pruning == meeting.id)
                         }
-                        Button("用 \(provider.rawValue) 生成纪要并发送逐字稿与笔记") { store.summarize(meeting.id) }
+                        Button(ui("用 \(provider.rawValue) 生成纪要并发送逐字稿与笔记", "Send Transcript and Notes to \(provider.rawValue) for a Summary")) { store.summarize(meeting.id) }
                             .disabled(meeting.cues.isEmpty || store.summaryTasks[meeting.id] != nil || store.repairing == meeting.id || store.finalizing.contains(meeting.id))
                         ForEach(store.media?.formats ?? PlaybackFiles.textFormats, id: \.self) { ext in
-                            Button("导出 " + ext.uppercased()) { store.export(ext) }
+                            Button(ui("导出 ", "Export ") + ext.uppercased()) { store.export(ext) }
                                 .disabled(store.exporting != nil || store.pruning == meeting.id ||
                                           (["md", "srt", "vtt"].contains(ext) && (store.readingTranscript || store.finalizing.contains(meeting.id)
                                            || store.repairing == meeting.id || store.translations[meeting.id] != nil)))
                         }
                         Divider()
-                        Button("删除会议…", role: .destructive) { removal = meeting }
+                        Button(ui("删除会议…", "Delete Meeting…"), role: .destructive) { removal = meeting }
                             .disabled(store.exporting == meeting.id || store.pruning == meeting.id || store.repairing == meeting.id || store.finalizing.contains(meeting.id))
                     }
-                } label: { Image(systemName: "ellipsis.circle") }.fixedSize()
+                } label: {
+                    Label(ui("会议操作", "Meeting Actions"), systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                }.fixedSize()
             }
-            Text(meeting.created.formatted() + "   ·   " + (meeting.project.isEmpty ? "未分类" : meeting.project))
-                .foregroundStyle(.secondary)
+            HStack(spacing: 14) {
+                Label {
+                    Text(meeting.created, format: .dateTime.year().month().day().hour().minute())
+                } icon: { Image(systemName: "calendar") }
+                Label(meeting.project.isEmpty ? ui("未分类", "Unassigned") : meeting.project, systemImage: "folder")
+            }.font(.callout).lineLimit(1).foregroundStyle(.secondary)
             if let event = meeting.calendarLink {
                 Label(event.title, systemImage: "calendar").font(.callout)
                 if !event.attendees.isEmpty {
-                    Text(event.attendees.joined(separator: "、")).lineLimit(2).foregroundStyle(.secondary)
+                    Text(event.attendees.joined(separator: ui("、", ", "))).lineLimit(2).foregroundStyle(.secondary)
                 }
             }
             if let task = store.summaryTasks[meeting.id] {
                 HStack {
-                    ProgressView("正在生成纪要…").controlSize(.small)
-                    Button("停止生成") { task.cancel() }
+                    ProgressView(ui("正在生成纪要…", "Generating summary…")).controlSize(.small)
+                    Button(ui("停止生成", "Stop Generating")) { task.cancel() }
                 }
             }
             if store.finalizing.contains(meeting.id) {
-                ProgressView("正在保存剩余字幕…").controlSize(.small)
+                ProgressView(ui("正在保存剩余字幕…", "Saving final captions…")).controlSize(.small)
             } else if meeting.id != store.liveID && store.translations[meeting.id] != nil {
                 HStack {
-                    ProgressView("正在翻译剩余字幕…").controlSize(.small)
-                    Button("停止翻译") { store.stopTranslation(meeting.id) }
+                    ProgressView(ui("正在翻译剩余字幕…", "Translating final captions…")).controlSize(.small)
+                    Button(ui("停止翻译", "Stop Translating")) { store.stopTranslation(meeting.id) }
                 }
             } else if store.repairing == meeting.id {
                 HStack {
-                    ProgressView("本地补全字幕", value: store.repairProgress)
-                    Button("停止") { store.cancelRepair() }
+                    ProgressView(ui("本地补全字幕", "Filling captions locally"), value: store.repairProgress)
+                    Button(ui("停止", "Stop")) { store.cancelRepair() }
                 }
             }
             if meeting.mediaRemovedAt != nil || meeting.id == store.pruning {
-                Label("已按存储设置清理媒体，文字记录仍可使用。", systemImage: "doc.text")
+                Label(ui("已按存储设置清理媒体，文字记录仍可使用。", "Storage settings removed the media. Text is still available."), systemImage: "doc.text")
                     .font(.callout).foregroundStyle(.secondary)
             } else if meeting.id != store.liveID && store.media?.playable == false {
-                Label("未找到可播放的音视频，仍可查看和导出文字。", systemImage: "doc.text")
+                Label(ui("未找到可播放的音视频，仍可查看和导出文字。", "Media unavailable. You can still read and export text."), systemImage: "doc.text")
                     .font(.callout).foregroundStyle(.secondary)
             } else if meeting.id != store.liveID {
                 HStack {
@@ -476,16 +506,16 @@ struct LibraryView: View {
                         if store.loading { ProgressView().controlSize(.small).frame(width: 20) }
                         else { Image(systemName: store.playing ? "pause.fill" : "play.fill").frame(width: 20) }
                     }
-                    .help(store.loading ? "取消加载" : store.playing ? "暂停播放" : "开始播放")
+                    .help(store.loading ? ui("取消加载", "Cancel Loading") : store.playing ? ui("暂停播放", "Pause Playback") : ui("开始播放", "Play"))
                     SeekBar(store: store, duration: meeting.duration).id(meeting.id)
                     if store.dualAudio {
-                        Picker("回放音轨", selection: $store.solo) {
-                            Text("混合").tag(nil as Track?)
-                            Text("麦克风").tag(Track.mic as Track?)
-                            Text("系统声音").tag(Track.system as Track?)
+                        Picker(ui("回放音轨", "Playback Track"), selection: $store.solo) {
+                            Text(ui("混合", "Mix")).tag(nil as Track?)
+                            Text(ui("麦克风", "Microphone")).tag(Track.mic as Track?)
+                            Text(ui("系统声音", "System Audio")).tag(Track.system as Track?)
                         }
                         .pickerStyle(.menu).labelsHidden().fixedSize()
-                        .help("仅切换回放音轨，导出仍为混合声音")
+                        .help(ui("仅切换回放音轨，导出仍为混合声音", "Choose what to hear during playback. Exports always include both tracks."))
                     }
                 }
             }
@@ -497,30 +527,32 @@ struct LibraryView: View {
             HStack {
                 if let live = store.liveID, store.selected != live {
                     Button { showMeeting(live) } label: { Image(systemName: "arrow.uturn.backward") }
-                        .help("返回正在录制的会议").accessibilityLabel("返回正在录制的会议")
+                        .help(ui("返回正在录制的会议", "Return to Recording")).accessibilityLabel(ui("返回正在录制的会议", "Return to Recording"))
                 }
                 Text(clock(store.elapsed)).monospacedDigit().foregroundStyle(store.paused ? Color.orange : .red)
-                Button(store.paused ? "继续" : "暂停") { store.pause() }
+                Button(store.paused ? ui("继续", "Resume") : ui("暂停", "Pause")) { store.pause() }
                     .disabled(store.busy || store.videoBusy)
                 Button { store.mic() } label: { Image(systemName: store.muted ? "mic.slash" : "mic") }
-                    .help(store.muted ? "打开麦克风" : "关闭麦克风")
-                    .accessibilityLabel(store.muted ? "打开麦克风" : "关闭麦克风")
+                    .help(store.muted ? ui("打开麦克风", "Unmute Microphone") : ui("关闭麦克风", "Mute Microphone"))
+                    .accessibilityLabel(store.muted ? ui("打开麦克风", "Unmute Microphone") : ui("关闭麦克风", "Mute Microphone"))
                 Button { store.toggleVideo() } label: {
                     Image(systemName: store.videoSource == nil ? "video" : "video.fill")
                 }.disabled(store.paused || store.videoBusy || store.busy)
-                    .help(store.videoSource == nil ? "选择录屏范围" : "停止录屏")
-                    .accessibilityLabel(store.videoSource == nil ? "选择录屏范围" : "停止录屏")
+                    .help(store.videoSource == nil ? ui("选择录屏范围", "Choose Screen or Window") : ui("停止录屏", "Stop Screen Recording"))
+                    .accessibilityLabel(store.videoSource == nil ? ui("选择录屏范围", "Choose Screen or Window") : ui("停止录屏", "Stop Screen Recording"))
                 Button { store.mark() } label: { Image(systemName: "bookmark") }
-                    .help("在当前录制中标记重点").accessibilityLabel("标记重点")
-                Toggle("字幕", isOn: $store.captionVisible).toggleStyle(.switch)
+                    .help(ui("在当前录制中标记重点", "Bookmark the current recording")).accessibilityLabel(ui("标记重点", "Add Bookmark"))
+                Toggle(ui("字幕", "Captions"), isOn: $store.captionVisible).toggleStyle(.switch)
                 if !store.reconnectableTracks.isEmpty {
-                    Button("重连字幕") { store.reconnectCaptions() }
-                        .help("仅为异常音轨重新连接云端，从下一包音频继续识别")
+                    Button { store.reconnectCaptions() } label: {
+                        Label(ui("重连字幕", "Reconnect"), systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                    }
+                        .help(ui("仅为异常音轨重新连接云端，从下一包音频继续识别", "Resume cloud captions for failed tracks with the next audio packet"))
                 }
                 Spacer()
             }
             HStack(spacing: 12) {
-                TextField("输入笔记，回车保存到当前录制", text: $store.note)
+                TextField(ui("输入笔记，回车保存到当前录制", "Add a note and press Return"), text: $store.note)
                     .focused($noteFocused)
                     .onChange(of: store.focusNote, initial: true) {
                         if store.focusNote, let live = store.liveID {
@@ -549,6 +581,7 @@ struct Transcript: View {
     @State private var editingCue: Cue?
     @State private var focused: String?
     @State private var follow = true
+    @State private var location = ScrollPosition()
 
     var live: Bool { store.liveID == meeting.id }
     var body: some View {
@@ -560,20 +593,20 @@ struct Transcript: View {
             if !matches.isEmpty {
                 let hitIndex = matches.firstIndex { $0 == focused } ?? 0
                 HStack {
-                    Text("匹配 \(hitIndex + 1) / \(matches.count)").monospacedDigit()
+                    Text(ui("匹配 \(hitIndex + 1) / \(matches.count)", "Match \(hitIndex + 1) of \(matches.count)")).monospacedDigit()
                     Spacer()
                     Button { focused = matches[(hitIndex + matches.count - 1) % matches.count] } label: {
                         Image(systemName: "chevron.up")
-                    }.help("上一个匹配")
+                    }.help(ui("上一个匹配", "Previous Match"))
                     Button { focused = matches[(hitIndex + 1) % matches.count] } label: {
                         Image(systemName: "chevron.down")
-                    }.help("下一个匹配")
+                    }.help(ui("下一个匹配", "Next Match"))
                 }.padding(.horizontal).padding(.vertical, 6).background(.bar)
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     if !meeting.summary.isEmpty {
-                        DisclosureGroup("会议纪要") {
+                        DisclosureGroup(ui("会议纪要", "Meeting Summary")) {
                             ReferenceText(text: summary) { index in
                                 guard meeting.cues.indices.contains(index) else { return }
                                 let cue = meeting.cues[index]
@@ -593,27 +626,45 @@ struct Transcript: View {
                         Button { if !live && meeting.mediaRemovedAt == nil { follow = true; store.play(at: cue.time) } } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
-                                    Text(cue.label).bold()
-                                    Text(clock(cue.time)).monospacedDigit()
-                                }.font(.caption).foregroundStyle(cue.track == nil ? Color.orange : Color.secondary)
+                                    Image(systemName: cue.track == .mic ? "mic.fill" : cue.track == .system ? "speaker.wave.2.fill" : "bookmark.fill")
+                                        .foregroundStyle(cue.track == nil ? Color.orange : Color.accentColor)
+                                        .accessibilityHidden(true)
+                                    Text(cue.label).fontWeight(.semibold).lineLimit(1)
+                                    Text(clock(cue.time)).monospacedDigit().foregroundStyle(.secondary)
+                                }.font(.callout)
                                 Text(cue.text).font(.body).lineSpacing(4)
                                 if let translation = cue.translation { Text(translation).foregroundStyle(.secondary) }
                             }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
                                 .background(focused == cue.id ? Color.yellow.opacity(0.18) :
                                             (active == cue.id ? Color.accentColor.opacity(0.12) : .clear),
                                             in: RoundedRectangle(cornerRadius: 9))
-                        }.buttonStyle(.plain).id(cue.id)
+                        }.buttonStyle(.plain)
                         .contextMenu {
                             if !live {
-                                Button(cue.track == nil ? "编辑笔记…" : "校正逐字稿…") { editingCue = cue }
+                                Button(cue.track == nil ? ui("编辑笔记…", "Edit Note…") : ui("校正逐字稿…", "Edit Transcript…")) { editingCue = cue }
                             }
-                            Button("复制文字") {
+                            Button(ui("复制文字", "Copy Text")) {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(cue.text, forType: .string)
                             }
                         }
                     }
                 }.padding(12)
+            }
+            .scrollPosition($location)
+            // Keep live updates at the edge without resolving IDs through every previous row.
+            .defaultScrollAnchor(live && follow ? .bottom : nil, for: .sizeChanges)
+            .overlay {
+                if rows.isEmpty && meeting.summary.isEmpty {
+                    ContentUnavailableView {
+                        Label(live ? ui("等待语音…", "Waiting for speech…") : ui("暂无逐字稿", "No transcript"),
+                              systemImage: "captions.bubble")
+                    } description: {
+                        if live {
+                            Text(ui("说话时字幕会显示在这里，也可以随时添加笔记。", "Captions appear here as people speak. Add a note at any time."))
+                        }
+                    }
+                }
             }
             .sheet(item: $editingCue) { cue in
                 CueEditor(store: store, meeting: meeting.id, original: cue)
@@ -622,7 +673,7 @@ struct Transcript: View {
                 focused = updated.selection(after: previous, focused: focused)
                 if focused == nil {
                     follow = true
-                    if live, let active { proxy.scrollTo(active, anchor: .bottom) }
+                    if live { location.scrollTo(edge: .bottom) }
                 }
             }
             .onChange(of: store.focusCue, initial: true) {
@@ -636,13 +687,14 @@ struct Transcript: View {
             }
             .onScrollPhaseChange { _, phase in if phase == .interacting { follow = false } }
             .onChange(of: current) {
-                if follow, let active { proxy.scrollTo(active, anchor: live ? .bottom : .center) }
+                if !live, follow, let active { proxy.scrollTo(active, anchor: .center) }
             }
             .overlay(alignment: .bottomTrailing) {
                 if !follow {
-                    Button(live ? "回到实时" : "跟随播放") {
+                    Button(live ? ui("回到实时", "Jump to Live") : ui("跟随播放", "Follow Playback")) {
                         follow = true
-                        if let active { proxy.scrollTo(active) }
+                        if live { location.scrollTo(edge: .bottom) }
+                        else if let active { proxy.scrollTo(active, anchor: .center) }
                     }.padding()
                 }
             }
@@ -665,28 +717,28 @@ struct CloudPreferences: View {
 
     var body: some View {
         Form {
-            Section("实时字幕 · 从下一场录音起生效") {
-                Toggle("云端语音识别", isOn: $speech)
+            Section(ui("实时字幕 · 从下一场录音起生效", "Live Captions · Next recording")) {
+                Toggle(ui("云端语音识别", "Use cloud speech recognition"), isOn: $speech)
                 if speech {
-                    Picker("识别服务", selection: $speechProvider) {
+                    Picker(ui("识别服务", "Speech Service"), selection: $speechProvider) {
                         Text("Amazon Transcribe").tag(SpeechProvider.transcribe)
                         Text("AssemblyAI").tag(SpeechProvider.assemblyAI)
                     }.pickerStyle(.segmented)
                     if speechProvider == .assemblyAI { ServiceKeyEditor(service: .assemblyAI) }
-                    Text("麦克风与系统声音分两条流发送到 \(speechProvider.rawValue)，分别计费。自动检测支持普通话和英语切换。")
+                    Text(ui("麦克风与系统声音分两条流发送到 \(speechProvider.rawValue)，分别计费。自动检测支持普通话和英语切换。", "\(speechProvider.rawValue) receives two separately billed streams for microphone and system audio. Auto-detect supports Mandarin and English."))
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
-                    Text("使用本机 Whisper，音频保留在本机。").font(.caption).foregroundStyle(.secondary)
+                    Text(ui("使用本机 Whisper，音频保留在本机。", "Whisper processes audio on this Mac.")).font(.caption).foregroundStyle(.secondary)
                 }
             }
             if (speech && speechProvider == .transcribe) || provider == .bedrock {
                 Section("AWS") {
-                    TextField("区域", text: $region)
+                    TextField(ui("区域", "Region"), text: $region)
                     TextField("AWS Profile", text: $profile, prompt: Text("default"))
                 }
             }
-            Section("文字服务") {
-                Picker("服务", selection: $provider) {
+            Section(ui("文字服务", "Text Services")) {
+                Picker(ui("服务", "Service"), selection: $provider) {
                     Text("Amazon Bedrock").tag(TextProvider.bedrock)
                     Text("OpenAI").tag(TextProvider.openAI)
                 }.pickerStyle(.segmented)
@@ -695,26 +747,26 @@ struct CloudPreferences: View {
                         summarize = false
                     }
                 if provider == .bedrock {
-                    TextField("Bedrock 模型 ID", text: $model)
-                    Text("凭据来自本机 AWS 配置。").font(.caption).foregroundStyle(.secondary)
+                    TextField(ui("Bedrock 模型 ID", "Bedrock Model ID"), text: $model)
+                    Text(ui("凭据来自本机 AWS 配置。", "Credentials come from your local AWS configuration.")).font(.caption).foregroundStyle(.secondary)
                 } else {
-                    TextField("OpenAI 模型 ID", text: $openAIModel)
+                    TextField(ui("OpenAI 模型 ID", "OpenAI Model ID"), text: $openAIModel)
                     ServiceKeyEditor(service: .openAI)
                 }
-                Text("切换服务后需重新开启自动翻译和纪要。录制中的会议继续使用原服务。")
+                Text(ui("切换服务后需重新开启自动翻译和纪要。录制中的会议继续使用原服务。", "After switching services, turn translation and summaries back on as needed. The current recording keeps its original service."))
                     .font(.caption).foregroundStyle(.secondary)
-                Toggle("翻译定稿字幕", isOn: $translate)
-                TextField("目标语言", text: $target)
-                Picker("悬浮字幕", selection: $captionMode) {
-                    Text("原文").tag("source")
-                    Text("双语").tag("both")
-                    Text("译文").tag("target")
+                Toggle(ui("翻译定稿字幕", "Translate final captions"), isOn: $translate)
+                TextField(ui("目标语言", "Target Language"), text: $target)
+                Picker(ui("悬浮字幕", "Floating Captions"), selection: $captionMode) {
+                    Text(ui("原文", "Original")).tag("source")
+                    Text(ui("双语", "Both")).tag("both")
+                    Text(ui("译文", "Translation")).tag("target")
                 }
-                Toggle("结束后生成纪要、标题和项目", isOn: $summarize)
-                Text("翻译向 \(provider.rawValue) 发送定稿文字，纪要发送逐字稿和笔记。按用量计费。")
+                Toggle(ui("结束后生成纪要、标题和项目", "Generate summary, title and project after recording"), isOn: $summarize)
+                Text(ui("翻译向 \(provider.rawValue) 发送定稿文字，纪要发送逐字稿和笔记。按用量计费。", "\(provider.rawValue) receives final captions for translation and transcripts and notes for summaries. Usage charges apply."))
                     .font(.caption).foregroundStyle(.secondary)
             }
-        }.formStyle(.grouped).frame(width: 490, height: 580)
+        }.formStyle(.grouped).frame(width: 510, height: 580)
     }
 }
 
@@ -727,15 +779,15 @@ private struct ServiceKeyEditor: View {
 
     var body: some View {
         HStack {
-            SecureField("\(service.rawValue) 密钥", text: $key, prompt: Text("输入新密钥以更新"))
-            Button("存入钥匙串") { update(remove: false) }
+            SecureField(ui("\(service.rawValue) 密钥", "\(service.rawValue) Key"), text: $key, prompt: Text(ui("输入新密钥以更新", "Enter a new key")))
+            Button(ui("存入钥匙串", "Save to Keychain")) { update(remove: false) }
                 .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            Button("删除…") { removing = true }
+            Button(ui("删除…", "Remove…")) { removing = true }
         }
         .disabled(updating)
-        .alert("从钥匙串删除 \(service.rawValue) 密钥？", isPresented: $removing) {
-            Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) { update(remove: true) }
+        .alert(ui("从钥匙串删除 \(service.rawValue) 密钥？", "Remove the \(service.rawValue) key from Keychain?"), isPresented: $removing) {
+            Button(ui("取消", "Cancel"), role: .cancel) {}
+            Button(ui("删除", "Remove"), role: .destructive) { update(remove: true) }
         }
         if !message.isEmpty { Text(message).font(.caption) }
     }
@@ -749,7 +801,7 @@ private struct ServiceKeyEditor: View {
                 if remove { try await service.remove() }
                 else { try await service.save(value) }
                 key = ""
-                message = remove ? "密钥已删除。" : "密钥已存入本机钥匙串。"
+                message = remove ? ui("密钥已删除。", "Key removed.") : ui("密钥已存入本机钥匙串。", "Key saved to Keychain on this Mac.")
             } catch { message = error.localizedDescription }
         }
     }
@@ -758,6 +810,11 @@ private struct ServiceKeyEditor: View {
 @MainActor
 final class Lifecycle: NSObject, NSApplicationDelegate {
     weak var store: Store?
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        let mode = UserDefaults.standard.string(forKey: "appearance") ?? ""
+        NSApp.appearance = Appearance(rawValue: mode)?.native
+    }
 
     func applicationDidUnhide(_ notification: Notification) { Windows.shared.update() }
 
@@ -773,11 +830,11 @@ final class Lifecycle: NSObject, NSApplicationDelegate {
         if !work.isEmpty {
             let alert = NSAlert()
             alert.window.sharingType = .none
-            alert.messageText = "还有任务未完成，确定退出吗？"
-            alert.informativeText = "正在" + work.joined(separator: "、")
-                + "。退出时会停止录制并保存录音和剩余字幕。其他未完成的任务将取消，已有结果会保留。"
-            alert.addButton(withTitle: "继续使用")
-            alert.addButton(withTitle: "停止并退出")
+            alert.messageText = ui("还有任务未完成，确定退出吗？", "Quit while tasks are running?")
+            alert.informativeText = ui("正在", "In progress — ") + work.joined(separator: ui("、", ", "))
+                + ui("。退出时会停止录制并保存录音和剩余字幕。其他未完成的任务将取消，已有结果会保留。", ". Quitting stops recording and saves audio and remaining captions. Other tasks are canceled. Saved results are kept.")
+            alert.addButton(withTitle: ui("继续使用", "Keep Working"))
+            alert.addButton(withTitle: ui("停止并退出", "Stop and Quit"))
             guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
         }
         Task {
@@ -800,7 +857,7 @@ private struct VideoPoster: View {
                 if let frame {
                     Image(decorative: frame, scale: 1).resizable().scaledToFit()
                 }
-                Label("从录屏开始播放 · " + clock(part.time), systemImage: "play.fill")
+                Label(ui("从录屏开始播放 · ", "Play from screen recording · ") + clock(part.time), systemImage: "play.fill")
                     .monospacedDigit().foregroundStyle(.white)
                     .padding(.horizontal, 14).padding(.vertical, 9)
                     .background(.black.opacity(0.72), in: Capsule())
@@ -830,7 +887,7 @@ struct SeekBar: View {
                 target = nil
             }
         })
-        .accessibilityLabel("播放进度")
+        .accessibilityLabel(ui("播放进度", "Playback Position"))
         .disabled(duration <= 0)
         Text(clock(duration)).monospacedDigit().foregroundStyle(.secondary)
     }

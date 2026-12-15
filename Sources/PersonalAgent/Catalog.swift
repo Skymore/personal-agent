@@ -4,7 +4,7 @@ import SQLite3
 struct CatalogError: LocalizedError {
     let errorDescription: String?
     init(_ db: OpaquePointer?) {
-        errorDescription = "记录库 · " + String(cString: sqlite3_errmsg(db))
+        errorDescription = ui("记录库 · ", "Library · ") + String(cString: sqlite3_errmsg(db))
     }
 }
 

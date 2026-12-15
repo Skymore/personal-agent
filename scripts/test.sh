@@ -38,6 +38,6 @@ if [[ -x .build/speech/agent-speech && -f .build/ggml-tiny.bin ]]; then
     make_sample test-system 'The budget for the project is ready for review.'
   fi
 fi
-swiftc "${flags[@]}" -target "$(uname -m)-apple-macosx15.0" -parse-as-library Sources/PersonalAgent/{Meeting,MediaStorage,Recall,CalendarLink,Reports,Catalog,Audio,MP3,Playback,Whisper,TextProvider,AWS,Video,Store,Windows}.swift \
+swiftc "${flags[@]}" -target "$(uname -m)-apple-macosx15.0" -parse-as-library Sources/PersonalAgent/{Interface,Meeting,MediaStorage,Recall,CalendarLink,Reports,Catalog,Audio,MP3,Playback,Whisper,TextProvider,AWS,Video,Store,Windows}.swift \
   Tests/PersonalAgentTests/*.swift -o "$checks"
 LAME="$(command -v lame)" "$checks" "$@"

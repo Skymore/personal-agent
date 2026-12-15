@@ -85,10 +85,10 @@ final class Store: ObservableObject {
     var live: Meeting? { meetings.first { $0.id == liveID } }
     var captionWarning: String? {
         guard liveID != nil, !captionFailures.isEmpty else { return nil }
-        if reconnecting.count == captionFailures.count { return "字幕重连中" }
-        if captionFailures.count == 1, captionFailures[.mic] != nil { return "麦克风字幕异常" }
-        if captionFailures.count == 1, captionFailures[.system] != nil { return "系统字幕异常" }
-        return "字幕异常"
+        if reconnecting.count == captionFailures.count { return ui("字幕重连中", "Reconnecting captions") }
+        if captionFailures.count == 1, captionFailures[.mic] != nil { return ui("麦克风字幕异常", "Microphone captions unavailable") }
+        if captionFailures.count == 1, captionFailures[.system] != nil { return ui("系统字幕异常", "System captions unavailable") }
+        return ui("字幕异常", "Captions unavailable")
     }
 
     var reconnectableTracks: [Track] {
@@ -106,10 +106,10 @@ final class Store: ObservableObject {
     }
 
     var recordingStatus: String {
-        var fields = [paused ? "已暂停" : "录音中", clock(elapsed)]
-        if muted { fields.append("麦克风已关闭") }
+        var fields = [paused ? ui("已暂停", "Paused") : ui("录音中", "Recording"), clock(elapsed)]
+        if muted { fields.append(ui("麦克风已关闭", "Microphone muted")) }
         if let captionWarning { fields.append(captionWarning) }
-        if videoSource != nil { fields.append(paused ? "录屏暂停" : "录屏中") }
+        if videoSource != nil { fields.append(paused ? ui("录屏暂停", "Screen recording paused") : ui("录屏中", "Recording screen")) }
         return fields.joined(separator: " · ")
     }
 
@@ -250,12 +250,12 @@ final class Store: ObservableObject {
 
     var unfinishedWork: [String] {
         var work: [String] = []
-        if liveID != nil || busy { work.append("录制") }
-        if !finalizing.isEmpty { work.append("保存字幕") }
-        if !translations.isEmpty { work.append("翻译") }
-        if !summaryTasks.isEmpty { work.append("生成纪要") }
-        if repairing != nil { work.append("补全字幕") }
-        if exporting != nil { work.append("导出") }
+        if liveID != nil || busy { work.append(ui("录制", "recording")) }
+        if !finalizing.isEmpty { work.append(ui("保存字幕", "saving captions")) }
+        if !translations.isEmpty { work.append(ui("翻译", "translation")) }
+        if !summaryTasks.isEmpty { work.append(ui("生成纪要", "summarization")) }
+        if repairing != nil { work.append(ui("补全字幕", "caption repair")) }
+        if exporting != nil { work.append(ui("导出", "export")) }
         return work
     }
 
@@ -344,7 +344,7 @@ final class Store: ObservableObject {
             RunLoop.main.add(clockTimer, forMode: .common)
             timer = clockTimer
             if !options.speech && !Whisper.bundled.available {
-                error = "未安装 Whisper，本次仅录音。"
+                error = ui("未安装 Whisper，本次仅录音。", "Whisper isn’t installed. Recording without captions.")
                 captionFailures[nil] = error
             }
         } catch {
@@ -361,7 +361,7 @@ final class Store: ObservableObject {
             try? await Task.sleep(for: .milliseconds(50))
         }
         guard liveID == id, !busy else { return }
-        error = "录音中断 · " + reason.localizedDescription
+        error = ui("录音中断 · ", "Recording interrupted · ") + reason.localizedDescription
         toggleRecording()
     }
 
@@ -456,7 +456,7 @@ final class Store: ObservableObject {
     func fillCaptions(_ id: UUID) {
         guard liveID == nil, !busy, repairing == nil, !finalizing.contains(id), id != pruning else { return }
         let whisper = Whisper.bundled
-        guard whisper.available else { error = "未安装本地 Whisper。"; return }
+        guard whisper.available else { error = ui("未安装本地 Whisper。", "Local Whisper isn’t installed."); return }
         repairing = id
         repairProgress = 0
         repairTask = Task(priority: .utility) {
@@ -499,7 +499,7 @@ final class Store: ObservableObject {
                         if record.title == record.defaultTitle {
                             record.title = lines[0]
                         }
-                        if record.project.isEmpty && lines[1] != "未分类" { record.project = lines[1] }
+                        if record.project.isEmpty && lines[1] != ui("未分类", "Unassigned") { record.project = lines[1] }
                         record.summary = lines[2]
                     } else { record.summary = text }
                 }
@@ -580,7 +580,7 @@ final class Store: ObservableObject {
         muted.toggle()
     }
 
-    func mark(_ text: String = "重点") {
+    func mark(_ text: String = ui("重点", "Bookmark")) {
         guard let id = liveID, let time = recorder?.elapsed else { return }
         saveCue(Cue(id: UUID().uuidString, time: time, end: time, track: nil, text: text), in: id)
     }
@@ -599,7 +599,7 @@ final class Store: ObservableObject {
             guard item.status == .failed else { return }
             Task { @MainActor in
                 guard let self, self.player.currentItem === item else { return }
-                self.error = item.error?.localizedDescription ?? "无法播放这条记录。"
+                self.error = item.error?.localizedDescription ?? ui("无法播放这条记录。", "Can’t play this meeting.")
                 self.resetPlayer()
             }
         }
@@ -656,7 +656,7 @@ final class Store: ObservableObject {
                     guard let media, media.playable, let record = self.current else { return }
                     let mix = try await Playback.mix(media.clips, videos: media.videos, duration: record.duration)
                     try Task.checkCancellation()
-                    if mix.skipped > 0 { error = "回放已跳过 \(mix.skipped) 个无法读取的音视频分段，保留原时间位置。" }
+                    if mix.skipped > 0 { error = ui("回放已跳过 \(mix.skipped) 个无法读取的音视频分段，保留原时间位置。", "Skipped unreadable media segments (\(mix.skipped)). Timestamps are unchanged.") }
                     playback = mix
                     if !mix.dualAudio { solo = nil }
                     installPlayback(mix.item(solo: solo))

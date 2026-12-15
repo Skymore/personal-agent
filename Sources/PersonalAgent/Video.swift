@@ -33,7 +33,7 @@ struct SourceChoice: Identifiable {
         let pid = ProcessInfo.processInfo.processIdentifier
         let excluded = content.applications.filter { $0.processID == pid }
         var sources = content.displays.enumerated().map { index, screen in
-            SourceChoice(id: "d\(screen.displayID)", title: "显示器 \(index + 1) · \(screen.width) × \(screen.height)",
+            SourceChoice(id: "d\(screen.displayID)", title: ui("显示器 \(index + 1) · \(screen.width) × \(screen.height)", "Display \(index + 1) · \(screen.width) × \(screen.height)"),
                          filter: SCContentFilter(display: screen, excludingApplications: excluded, exceptingWindows: []),
                          display: true)
         }
@@ -54,8 +54,8 @@ struct VideoPicker: View {
     @State private var error = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("选择录屏范围").font(.title2.bold())
-            Text("视频仅采集所选画面，系统声音仍来自所有应用。").foregroundStyle(.secondary)
+            Text(ui("选择录屏范围", "Choose Screen or Window")).font(.title2.bold())
+            Text(ui("视频仅采集所选画面，系统声音仍来自所有应用。", "Only the selected screen or window is recorded. System audio includes all apps.")).foregroundStyle(.secondary)
             if !error.isEmpty { Text(error).foregroundStyle(.orange) }
             List(sources) { source in
                 Button {
@@ -67,7 +67,7 @@ struct VideoPicker: View {
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
-            Button("取消") { store.picking = false }.keyboardShortcut(.cancelAction)
+            Button(ui("取消", "Cancel")) { store.picking = false }.keyboardShortcut(.cancelAction)
         }.padding(20).frame(width: 500, height: 430)
             .task {
                 do { sources = try await SourceChoice.available() }

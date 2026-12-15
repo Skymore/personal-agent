@@ -91,24 +91,24 @@ enum CloudError: LocalizedError {
     case missingKey(ServiceKey), keychain(ServiceKey), assemblyAuth, openAI, openAIAuth, openAILimit
     var errorDescription: String? {
         switch self {
-        case .backlog: return "云端识别积压，已停止发送此音轨。录音继续保存，可在会后用本地模型补全。"
-        case .speech(let service): return "\(service.rawValue) 连接失败，请检查配置和网络。已采集的录音仍保存在本机。"
-        case .awsConfig: return "无法加载 AWS 配置，请检查区域、Profile 名称和本机配置文件。"
-        case .awsAuth: return "AWS 拒绝访问，请检查所选配置的凭证是否过期，以及服务权限。"
-        case .bedrockLimit: return "已达到 Amazon Bedrock 用量或请求速率限制。"
-        case .bedrockTimeout: return "Amazon Bedrock 请求超时，请检查网络。"
-        case .speechLimit(let service): return "已达到 \(service.rawValue) 并发或用量限制。录音继续保存，可在会后用本地模型补全。"
-        case .speechTimeout(let service): return "\(service.rawValue) 连接超时。录音继续保存，可在会后用本地模型补全。"
-        case .bedrock: return "Bedrock 请求失败，请检查 AWS 配置及模型权限。"
-        case .truncated: return "已达到模型的上下文或输出上限。本次结果未保存，请选择支持更长内容的模型。"
-        case .noAnswer: return "模型未返回可用的完整文字。本次结果未保存。"
-        case .model(let provider): return "请先设置 \(provider.rawValue) 模型 ID。"
-        case .missingKey(let key): return "请先在「设置 → 云服务」中保存 \(key.rawValue) API 密钥。"
-        case .keychain(let key): return "无法访问钥匙串中的 \(key.rawValue) 密钥，请检查钥匙串权限。"
-        case .assemblyAuth: return "AssemblyAI 拒绝访问，请检查 API 密钥及账户状态。"
-        case .openAI: return "OpenAI 请求失败，请检查模型 ID 和网络。"
-        case .openAIAuth: return "OpenAI 拒绝访问，请检查 API 密钥和模型权限。"
-        case .openAILimit: return "已达到 OpenAI 用量或请求速率限制。"
+        case .backlog: return ui("云端识别积压，已停止发送此音轨。录音继续保存，可在会后用本地模型补全。", "Cloud transcription fell behind and stopped for this track. Recording continues. Fill missing captions locally after the meeting.")
+        case .speech(let service): return ui("\(service.rawValue) 连接失败，请检查配置和网络。已采集的录音仍保存在本机。", "Can’t connect to \(service.rawValue). Check your configuration and network. Recorded audio remains on this Mac.")
+        case .awsConfig: return ui("无法加载 AWS 配置，请检查区域、Profile 名称和本机配置文件。", "Can’t load AWS configuration. Check the region, profile name and local files.")
+        case .awsAuth: return ui("AWS 拒绝访问，请检查所选配置的凭证是否过期，以及服务权限。", "AWS denied access. Check credentials and permissions for the selected profile.")
+        case .bedrockLimit: return ui("已达到 Amazon Bedrock 用量或请求速率限制。", "Amazon Bedrock quota or rate limit reached.")
+        case .bedrockTimeout: return ui("Amazon Bedrock 请求超时，请检查网络。", "Amazon Bedrock timed out. Check your connection.")
+        case .speechLimit(let service): return ui("已达到 \(service.rawValue) 并发或用量限制。录音继续保存，可在会后用本地模型补全。", "\(service.rawValue) usage or concurrency limit reached. Recording continues. Fill missing captions locally after the meeting.")
+        case .speechTimeout(let service): return ui("\(service.rawValue) 连接超时。录音继续保存，可在会后用本地模型补全。", "\(service.rawValue) timed out. Recording continues. Fill missing captions locally after the meeting.")
+        case .bedrock: return ui("Bedrock 请求失败，请检查 AWS 配置及模型权限。", "Bedrock request failed. Check AWS configuration and model access.")
+        case .truncated: return ui("已达到模型的上下文或输出上限。本次结果未保存，请选择支持更长内容的模型。", "The model reached its context or output limit. No result was saved. Choose a model that supports longer requests.")
+        case .noAnswer: return ui("模型未返回可用的完整文字。本次结果未保存。", "No complete text returned. No result was saved.")
+        case .model(let provider): return ui("请先设置 \(provider.rawValue) 模型 ID。", "Set a \(provider.rawValue) model ID first.")
+        case .missingKey(let key): return ui("请先在「设置 → 云服务」中保存 \(key.rawValue) API 密钥。", "Save your \(key.rawValue) API key in Settings → Cloud.")
+        case .keychain(let key): return ui("无法访问钥匙串中的 \(key.rawValue) 密钥，请检查钥匙串权限。", "Can’t read the \(key.rawValue) key. Check Keychain permissions.")
+        case .assemblyAuth: return ui("AssemblyAI 拒绝访问，请检查 API 密钥及账户状态。", "AssemblyAI denied access. Check your API key and account.")
+        case .openAI: return ui("OpenAI 请求失败，请检查模型 ID 和网络。", "OpenAI request failed. Check the model ID and network.")
+        case .openAIAuth: return ui("OpenAI 拒绝访问，请检查 API 密钥和模型权限。", "OpenAI denied access. Check the API key and model access.")
+        case .openAILimit: return ui("已达到 OpenAI 用量或请求速率限制。", "OpenAI quota or rate limit reached.")
         }
     }
 }

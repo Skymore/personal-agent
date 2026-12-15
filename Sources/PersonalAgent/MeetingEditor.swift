@@ -9,27 +9,27 @@ struct MeetingEditor: View {
 
     var body: some View {
         Form {
-            TextField("标题", text: $meeting.title)
-            TextField("项目", text: $meeting.project)
+            TextField(ui("标题", "Title"), text: $meeting.title)
+            TextField(ui("项目", "Projects"), text: $meeting.project)
             if !candidates.isEmpty || meeting.calendarLink != nil {
-                Picker("日历关联", selection: Binding(
+                Picker(ui("日历关联", "Calendar Event"), selection: Binding(
                     get: { meeting.calendarLink?.id },
                     set: { id in meeting.link(candidates.first { $0.id == id }) })) {
-                    Text("不关联").tag(nil as String?)
+                    Text(ui("不关联", "None")).tag(nil as String?)
                     ForEach(candidates) { event in
                         Text(event.start.formatted(date: .omitted, time: .shortened) + " · " + event.title)
                             .tag(Optional(event.id))
                     }
                 }
                 if let selected = meeting.calendarLink {
-                    Text(selected.attendees.joined(separator: "、")).foregroundStyle(.secondary)
+                    Text(selected.attendees.joined(separator: ui("、", ", "))).foregroundStyle(.secondary)
                 }
             } else if enabled && meeting.finished {
-                Text("没有找到重叠的日程").font(.caption).foregroundStyle(.secondary)
+                Text(ui("没有找到重叠的日程", "No overlapping events")).font(.caption).foregroundStyle(.secondary)
             }
             HStack {
-                Button("取消") { dismiss() }
-                Button("保存") {
+                Button(ui("取消", "Cancel")) { dismiss() }
+                Button(ui("保存", "Save")) {
                     store.rename(meeting.id, title: meeting.title, project: meeting.project, event: meeting.calendarLink)
                     dismiss()
                 }.keyboardShortcut(.defaultAction)
@@ -74,23 +74,23 @@ struct CueEditor: View {
         Form {
             Text(original.label + " · " + clock(original.time)).font(.headline)
             if original.track == .system {
-                TextField("发言人", text: $speakerName, prompt: Text("留空恢复原标签"))
+                TextField(ui("发言人", "Speaker"), text: $speakerName, prompt: Text(ui("留空恢复原标签", "Leave blank to reset")))
                 if original.speakerSession != nil {
-                    Toggle("将姓名应用于同一识别流中相同编号的发言", isOn: $sameSpeaker)
-                    Text("暂停后编号可能变化，其他识别流不受影响。").font(.caption).foregroundStyle(.secondary)
+                    Toggle(ui("将姓名应用于同一识别流中相同编号的发言", "Apply to the same speaker number in this stream"), isOn: $sameSpeaker)
+                    Text(ui("暂停后编号可能变化，其他识别流不受影响。", "Speaker numbers can change after a pause. Other streams are unaffected.")).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            TextField(original.track == nil ? "笔记" : "原文", text: $text, axis: .vertical).lineLimit(2...6)
+            TextField(original.track == nil ? ui("笔记", "Note") : ui("原文", "Original"), text: $text, axis: .vertical).lineLimit(2...6)
             if original.track != nil {
-                TextField("译文", text: $translation, axis: .vertical).lineLimit(2...6)
+                TextField(ui("译文", "Translation"), text: $translation, axis: .vertical).lineLimit(2...6)
             }
-            Text("修改会同步更新检索和导出。已生成的纪要与日报保持原样。")
+            Text(ui("修改会同步更新检索和导出。已生成的纪要与日报保持原样。", "Edits update search and exports. Existing summaries and reports stay unchanged."))
                 .font(.caption).foregroundStyle(.secondary)
             if !error.isEmpty { Text(error).foregroundStyle(.orange) }
             HStack {
-                if saving { ProgressView("正在保存…").controlSize(.small) }
-                Button("取消") { dismiss() }
-                Button("保存") {
+                if saving { ProgressView(ui("正在保存…", "Saving…")).controlSize(.small) }
+                Button(ui("取消", "Cancel")) { dismiss() }
+                Button(ui("保存", "Save")) {
                     var cue = original
                     cue.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
                     let name = speakerName.trimmingCharacters(in: .whitespacesAndNewlines)

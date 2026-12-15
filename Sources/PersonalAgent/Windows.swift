@@ -122,7 +122,7 @@ final class Windows {
                          ("B", kVK_ANSI_B), ("L", kVK_ANSI_L), ("V", kVK_ANSI_V), ("N", kVK_ANSI_N)]
         guard status == noErr else {
             unavailable = shortcuts.map { $0.0 }
-            store?.error = "快捷键注册失败"
+            store?.error = ui("快捷键注册失败", "Shortcut unavailable")
             return
         }
         for (index, shortcut) in shortcuts.enumerated() {
@@ -134,7 +134,7 @@ final class Windows {
                 if index == 0 { registered = true }
             } else { unavailable.append(shortcut.0) }
         }
-        if !unavailable.isEmpty { store?.error = "无法注册 ⌃⌥⌘ 加 " + unavailable.joined(separator: "、") }
+        if !unavailable.isEmpty { store?.error = ui("无法注册 ⌃⌥⌘ 加 ", "Couldn’t register ⌃⌥⌘ with ") + unavailable.joined(separator: ui("、", ", ")) }
     }
 
     private func press(_ id: UInt32) {
@@ -160,7 +160,7 @@ struct InputGauge: View {
     let level: InputLevel
 
     var body: some View {
-        let title = (track == .mic ? "麦克风" : "系统声音") + " · " + level.label
+        let title = (track == .mic ? ui("麦克风", "Microphone") : ui("系统声音", "System Audio")) + " · " + level.label
         HStack(spacing: 4) {
             Image(systemName: track == .mic ? (level == .muted ? "mic.slash.fill" : "mic.fill") : "speaker.wave.2.fill")
                 .frame(width: 15)
@@ -206,6 +206,7 @@ struct LiveMeters: View {
 
 struct CaptionPanel: View {
     @ObservedObject var store: Store
+    @Environment(\.colorScheme) private var scheme
     @AppStorage("captionMode") var mode = "both"
     @AppStorage("opacity") var opacity = 0.82
     @AppStorage("size") var size = 20.0
@@ -215,7 +216,7 @@ struct CaptionPanel: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Circle().fill(store.paused ? .orange : .red).frame(width: 7, height: 7)
-                Text(store.paused ? "已暂停" : clock(store.elapsed)).monospacedDigit()
+                Text(store.paused ? ui("已暂停", "Paused") : clock(store.elapsed)).monospacedDigit()
                 if let meters = store.meters {
                     LiveMeters(meters: meters, paused: store.paused, muted: store.muted)
                 }
@@ -225,19 +226,22 @@ struct CaptionPanel: View {
                 } else { Text("Personal Agent").foregroundStyle(.secondary) }
             }.font(.caption)
             if latest.isEmpty {
-                Text(store.captionWarning == nil ? "等待语音…" : "请在记录库查看详情").foregroundStyle(.secondary)
+                Text(store.captionWarning == nil ? ui("等待语音…", "Waiting for speech…") : ui("请在记录库查看详情", "See the library for details")).foregroundStyle(.secondary)
             }
             if !latest.isEmpty {
                 CaptionLines(cues: latest, mode: mode, size: size)
             }
         }
         .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .foregroundStyle(.white).background(.black.opacity(opacity), in: RoundedRectangle(cornerRadius: 16))
-        .preferredColorScheme(.dark)
+        .foregroundStyle(.primary)
+        .background((scheme == .dark ? Color.black : .white).opacity(opacity), in: RoundedRectangle(cornerRadius: 16))
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.separator) }
     }
 }
 
 struct CaptionLines: View {
+    @Environment(\.colorScheme) private var scheme
+    private var accent: Color { scheme == .dark ? .mint : Color(red: 0, green: 0.31, blue: 0.32) }
     let cues: [Cue]
     let mode: String
     let size: CGFloat
@@ -255,12 +259,12 @@ struct CaptionLines: View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(cues.suffix(count)) { cue in
                 HStack(alignment: .firstTextBaseline) {
-                    Text(cue.label).font(.caption).foregroundStyle(.mint)
+                    Text(cue.label).font(.caption).foregroundStyle(accent)
                         .lineLimit(1).frame(maxWidth: 92, alignment: .leading)
                     VStack(alignment: .leading, spacing: 2) {
                         if mode != "target" || cue.translation == nil { Text(cue.text) }
                         if mode != "source", let translation = cue.translation {
-                            Text(translation).foregroundStyle(.mint)
+                            Text(translation).foregroundStyle(accent)
                         }
                     }
                     .font(.system(size: size)).lineLimit(limit).truncationMode(.head)

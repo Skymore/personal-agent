@@ -2,7 +2,7 @@ import Foundation
 
 enum Track: String, Codable, CaseIterable {
     case mic, system
-    var label: String { self == .mic ? "我" : "系统" }
+    var label: String { self == .mic ? ui("我", "Me") : ui("系统", "System") }
 }
 
 struct Cue: Identifiable, Codable, Equatable {
@@ -22,8 +22,8 @@ struct Cue: Identifiable, Codable, Equatable {
     var searchText: String { [text, translation, speaker, speakerName].compactMap { $0 }.joined(separator: "\n") }
     var label: String {
         if let speakerName { return speakerName }
-        if track == .system, let speaker { return "发言人 " + speaker }
-        return track?.label ?? "笔记"
+        if track == .system, let speaker { return ui("发言人 ", "Speaker ") + speaker }
+        return track?.label ?? ui("笔记", "Note")
     }
 }
 

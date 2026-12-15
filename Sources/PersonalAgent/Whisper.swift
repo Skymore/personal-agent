@@ -22,9 +22,9 @@ enum RecognitionError: LocalizedError {
     case failed, unreadableClip, partialRepair
     var errorDescription: String? {
         switch self {
-        case .failed: return "Whisper 识别失败，录音继续保存。"
-        case .partialRepair: return "已跳过无法读取的音频分段，其他分段的字幕补全已完成。"
-        case .unreadableClip: return "无法读取一个音频分段，已跳过该段字幕。"
+        case .failed: return ui("Whisper 识别失败，录音继续保存。", "Whisper transcription failed. Recording continues.")
+        case .partialRepair: return ui("已跳过无法读取的音频分段，其他分段的字幕补全已完成。", "Skipped unreadable segments. Other captions are complete.")
+        case .unreadableClip: return ui("无法读取一个音频分段，已跳过该段字幕。", "Skipped captions for an unreadable audio segment.")
         }
     }
 }

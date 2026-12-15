@@ -29,10 +29,10 @@ struct RecallView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label("跨会议问答", systemImage: "text.bubble").font(.title2.bold())
+                Label(ui("跨会议问答", "Ask Meetings"), systemImage: "text.bubble").font(.title2.bold())
                 Spacer()
                 if !history.isEmpty {
-                    Menu("历史问答") {
+                    Menu(ui("历史问答", "Previous Questions")) {
                         ForEach(history) { saved in
                             Button(saved.created.formatted(date: .numeric, time: .shortened) + " · " +
                                    String(saved.question.prefix(40))) { restore(saved) }
@@ -42,29 +42,29 @@ struct RecallView: View {
                 if selectedAnswer != nil {
                     Button(role: .destructive) { deleting = true } label: {
                         Image(systemName: "trash")
-                    }.help("删除这条问答")
+                    }.help(ui("删除这条问答", "Delete this answer"))
                 }
-                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(ui("完成", "Done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             HStack {
-                Picker("项目", selection: $project) {
-                    Text("全部项目").tag(nil as String?)
+                Picker(ui("项目", "Projects"), selection: $project) {
+                    Text(ui("全部项目", "All Projects")).tag(nil as String?)
                     ForEach(Set(meetings.map(\.project)).sorted(), id: \.self) { name in
-                        Text(name.isEmpty ? "未分类" : name).tag(Optional(name))
+                        Text(name.isEmpty ? ui("未分类", "Unassigned") : name).tag(Optional(name))
                     }
                 }
-                Picker("时间", selection: $scope) {
-                    Text("全部时间").tag(0)
-                    Text("今天").tag(1)
-                    Text("近 7 天").tag(7)
-                    Text("近 30 天").tag(30)
+                Picker(ui("时间", "Date Range"), selection: $scope) {
+                    Text(ui("全部时间", "All Time")).tag(0)
+                    Text(ui("今天", "Today")).tag(1)
+                    Text(ui("近 7 天", "Last 7 Days")).tag(7)
+                    Text(ui("近 30 天", "Last 30 Days")).tag(30)
                 }
             }.disabled(working)
             HStack {
-                TextField("例如，为什么决定使用 SQLite？", text: Binding(
+                TextField(ui("例如，为什么决定使用 SQLite？", "Why did we choose SQLite?"), text: Binding(
                     get: { question }, set: { question = $0; clear() }))
                     .textFieldStyle(.roundedBorder).onSubmit { search() }
-                Button("本地查找") { search() }.disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button(ui("本地查找", "Search Locally")) { search() }.disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.disabled(working)
             if !error.isEmpty { Text(error).foregroundStyle(.orange).textSelection(.enabled) }
             Divider()
@@ -77,9 +77,9 @@ struct RecallView: View {
                         Divider()
                     }
                     if sources.isEmpty && !working {
-                        ContentUnavailableView(searched ? "未找到匹配的字幕或笔记" : "先在本地查找资料",
+                        ContentUnavailableView(searched ? ui("未找到匹配的字幕或笔记", "No matching captions or notes") : ui("先在本地查找资料", "Search your meetings first"),
                             systemImage: "text.magnifyingglass",
-                            description: Text(searched ? "试试项目中的具体人名或关键词。" : "可以直接回放原话，也可以将检索到的片段发送给 \(provider.rawValue)。"))
+                            description: Text(searched ? ui("试试项目中的具体人名或关键词。", "Try a name or a specific keyword from the project.") : ui("可以直接回放原话，也可以将检索到的片段发送给 \(provider.rawValue)。", "Replay the original audio or send selected excerpts to \(provider.rawValue).")))
                     }
                     ForEach(Array(sources.enumerated()), id: \.element.id) { index, source in
                         Button { open(source) } label: {
@@ -95,12 +95,12 @@ struct RecallView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack {
-                Text(selectedAnswer == nil ? "只发送问题与所列片段。按用量计费。回答与来源索引保存在本机。" :
-                     "显示已保存的回答。来源展示当前逐字稿，校正后可能与原回答有出入。")
+                Text(selectedAnswer == nil ? ui("只发送问题与所列片段。按用量计费。回答与来源索引保存在本机。", "Only the question and listed excerpts are sent. Usage charges apply. Answers and source links are saved locally.") :
+                     ui("显示已保存的回答。来源展示当前逐字稿，校正后可能与原回答有出入。", "Saved answer. Sources show the latest transcript and may reflect later edits."))
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 if working { ProgressView().controlSize(.small) }
-                Button("发送给 \(provider.rawValue) 回答") { ask() }.buttonStyle(.borderedProminent)
+                Button(ui("发送给 \(provider.rawValue) 回答", "Ask \(provider.rawValue)")) { ask() }.buttonStyle(.borderedProminent)
                     .disabled(sources.isEmpty || working || selectedAnswer != nil)
             }
         }.frame(width: 630, height: 520).padding(24)
@@ -110,10 +110,10 @@ struct RecallView: View {
             }
             .onDisappear { job?.cancel() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in job?.cancel() }
-            .alert("删除这条问答？", isPresented: $deleting) {
-                Button("取消", role: .cancel) {}
-                Button("删除", role: .destructive) { removeAnswer() }
-            } message: { Text("将永久删除问题和回答。来源会议及逐字稿会保留。") }
+            .alert(ui("删除这条问答？", "Delete this question and answer?"), isPresented: $deleting) {
+                Button(ui("取消", "Cancel"), role: .cancel) {}
+                Button(ui("删除", "Remove"), role: .destructive) { removeAnswer() }
+            } message: { Text(ui("将永久删除问题和回答。来源会议及逐字稿会保留。", "The question and answer will be permanently deleted. Source meetings and transcripts will be kept.")) }
             .onChange(of: project) { clear() }
             .onChange(of: scope) { clear() }
     }
@@ -125,7 +125,7 @@ struct RecallView: View {
             question = entry.question
             answer = entry.text
             selectedAnswer = entry.id
-        } catch { self.error = "无法读取这条回答的来源会议。" }
+        } catch { self.error = ui("无法读取这条回答的来源会议。", "Couldn’t load the source meetings for this answer.") }
     }
 
     private func removeAnswer() {
