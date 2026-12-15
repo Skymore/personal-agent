@@ -297,8 +297,8 @@ public sealed class MeetingMix : ISampleProvider
 
     public int Read(float[] buffer, int offset, int count)
     {
-        // End the stream normally so Media Foundation can finish and release the temporary file.
-        if (Cancellation.IsCancellationRequested) return 0;
+        // An empty Media Foundation sink cannot finalize (MF_E_SINK_NO_SAMPLES_PROCESSED).
+        if (position > 0 && Cancellation.IsCancellationRequested) return 0;
         count = (int)Math.Min(count, Frames - position);
         if (count == 0) return 0;
         Array.Clear(buffer, offset, count);

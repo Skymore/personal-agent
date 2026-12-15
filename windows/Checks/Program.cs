@@ -672,8 +672,8 @@ try
     Console.WriteLine("PASS Markdown, bilingual SRT/VTT and export replacement");
     using var stopMix = new CancellationTokenSource();
     var cancellingMix = new MeetingMix(folder) { Cancellation = stopMix.Token };
-    Check(cancellingMix.Read(sample, 0, 160) == 160, "initial export block");
     stopMix.Cancel();
+    Check(cancellingMix.Read(sample, 0, 160) == 160, "first block for encoder finalization");
     Check(cancellingMix.Read(sample, 0, 160) == 0, "stop encoder at next block");
     try { Export.Save(meeting, rows, folder, mp3, stopMix.Token); throw new Exception("cancel ignored"); }
     catch (OperationCanceledException) { Check(File.ReadAllText(mp3) == "previous", "cancel before encoding"); }
