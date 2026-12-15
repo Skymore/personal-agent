@@ -86,6 +86,10 @@ sealed partial class MainWindow
                     (desktop.ExclusionRequested ? "已请求系统排除捕获，请在共享接收端验证。" : "系统未能排除捕获，共享前请隐藏窗口。"),
                 TextWrapping = TextWrapping.Wrap
             });
+            var calendar = new CheckBox { Content = "关联经典版 Outlook 日历", IsChecked = preferences.Calendar };
+            panel.Children.Add(calendar);
+            panel.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
+                Text = "结束录制或编辑会议时，只读已打开的经典版 Outlook 默认日历。唯一匹配时关联标题和参会人，多个匹配可手动选择。" });
             var config = preferences.Cloud;
             var region = new TextBox { Header = "AWS 区域", Text = config.Region };
             var profile = new TextBox { Header = "本机 AWS Profile（留空使用默认值）", Text = config.Profile };
@@ -106,6 +110,7 @@ sealed partial class MainWindow
                 PrimaryButtonText = "保存", CloseButtonText = "取消"
             };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            preferences.Calendar = calendar.IsChecked == true;
             preferences.Captions = captions.IsChecked == true;
             preferences.ClickThrough = through.IsChecked == true;
             preferences.HideTaskbar = hide.IsChecked == true;

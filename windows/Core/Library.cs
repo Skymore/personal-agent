@@ -4,16 +4,14 @@ using System.Text.Json.Serialization;
 
 namespace PersonalAgent.Core;
 
-public sealed record Meeting(string Id, double Created, string Title, string Project = "",
+public sealed partial record Meeting(string Id, double Created, string Title, string Project = "",
     double Duration = 0, bool Finished = false, string Summary = "")
 {
     public Cue[] Cues { get; init; } = [];
     [JsonExtensionData] public Dictionary<string, JsonElement>? Other { get; init; }
     public static Meeting New(DateTimeOffset now) =>
-        new(Guid.NewGuid().ToString().ToUpperInvariant(), now.ToUnixTimeMilliseconds() / 1000d - 978307200,
+        new(Guid.NewGuid().ToString().ToUpperInvariant(), CalendarLink.Timestamp(now),
             now.LocalDateTime.ToString("g"));
-    [JsonIgnore] public DateTime LocalDate =>
-        DateTimeOffset.FromUnixTimeMilliseconds((long)((Created + 978307200) * 1000)).LocalDateTime;
     public override string ToString() => Title;
 }
 
@@ -59,6 +57,12 @@ public sealed partial class Library : IDisposable
         return command;
     }
 
+    public Meeting? Get(string id)
+    {
+        using var cmd = Command("SELECT metadata FROM meetings WHERE id=$p0", id);
+        return cmd.ExecuteScalar() is string json ? JsonSerializer.Deserialize<Meeting>(json, Json) : null;
+    }
+
     public void Save(Meeting record)
     {
         Directory.CreateDirectory(Folder(record.Id));
@@ -88,7 +92,8 @@ public sealed partial class Library : IDisposable
                 OR instr(lower(json_extract(metadata, '$.title')),lower($p0))>0
                 OR instr(lower(json_extract(metadata, '$.project')),lower($p0))>0
                 OR instr(lower(json_extract(metadata, '$.summary')),lower($p0))>0
-                OR instr(lower(json_extract(metadata, '$.calendarLink.attendees')),lower($p0))>0
+                OR instr(lower(json_extract(metadata, '$.calendarLink.title')),lower($p0))>0
+                OR EXISTS(SELECT 1 FROM json_each(metadata, '$.calendarLink.attendees') WHERE instr(lower(value),lower($p0))>0)
                 OR id IN (SELECT meeting {MatchRows(query)})
             ORDER BY json_extract(metadata, '$.created') DESC
             """, query);

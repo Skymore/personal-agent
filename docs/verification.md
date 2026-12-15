@@ -29,7 +29,7 @@
 ## 记录库、回顾与日历
 
 - 使用临时 SQLite 目录检查早期记录导入、逐条更新、分词检索、短关键词与标点、索引清除和只读查询。测试结束后移除临时目录。
-- 使用合成的日程检查时间边界、重复候选、手改标题及参会人搜索，不访问本机日历。
+- 使用合成的日程检查时间边界、重复候选、手改标题及参会人搜索，不访问本机日历。Windows 和 Mac 互读日历标题、起始时间和姓名。Windows 真机还需验证已运行的经典版 Outlook、禁用访问、跨时区和重复日程。重复日程的筛选顺序见 [Microsoft Outlook Items.IncludeRecurrences](https://learn.microsoft.com/en-us/office/vba/api/outlook.items.includerecurrences)。
 - 使用模拟模型检查本地日期、项目分组、优先复用纪要和日报回读。跨会议问答检查同名字幕的跨会议隔离、项目权重、检索范围和引用时间戳。
 
 ## Windows 合成视频

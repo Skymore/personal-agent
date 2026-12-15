@@ -84,8 +84,8 @@ sealed partial class MainWindow
             if (cues.Count == 0) return;
             status.Text = "Bedrock 正在整理会议…";
             var result = await service.Summarize(record, cues);
-            if (closed) return;
-            library.Save(result);
+            if (closed || library.Get(record.Id) is not { } latest) return;
+            library.Save(latest.WithMinutes(result));
             if (active == null)
             {
                 Load();
@@ -109,7 +109,7 @@ sealed partial class MainWindow
                     MaxHeight = 420,
                     Content = new TextBlock { IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap,
                         Text = (meeting.Summary.Length == 0 ? "尚未生成纪要。" : meeting.Summary) +
-                            "\n\n点击生成将向 Bedrock 发送逐字稿和笔记，并更新标题、项目和纪要。按 AWS 用量计费。" }
+                            "\n\n点击生成将向 Bedrock 发送逐字稿和笔记，并更新纪要、默认标题与空白项目。按 AWS 用量计费。" }
                 },
                 PrimaryButtonText = "发送并生成", IsPrimaryButtonEnabled = rows.Count > 0
             };

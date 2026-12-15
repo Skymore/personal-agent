@@ -158,6 +158,7 @@ struct Checks {
             let library = Library(root: URL(fileURLWithPath: CommandLine.arguments[2]))
             var record = try library.load().first!
             precondition(record.created.timeIntervalSince1970 == 1800000000 && record.title == "跨平台")
+            precondition(record.calendarLink?.attendees == ["周明"] && record.calendarLink?.start == record.created)
             let lines = try library.catalog.cues(record.id)
             precondition(lines.first?.text == "Test note")
             let history = try library.catalog.answers()

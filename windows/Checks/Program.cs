@@ -34,7 +34,7 @@ if (args.Length == 2 && args[0] == "--exchange")
     if (exchange.Meetings().Count == 0)
     {
         var record = Meeting.New(DateTimeOffset.FromUnixTimeSeconds(1800000000)) with { Title = "跨平台", Duration = 1, Finished = true };
-        exchange.Save(record);
+        exchange.Save(record with { CalendarLink = new("test", "合成日程", record.Created, record.Created + 60, ["周明"]) });
         exchange.Save(record.Id, new Cue("mic-0.wav", 0, 1, "mic", "Test note"));
         exchange.Save(SavedAnswer.New("测试问题", "来自 C# [1]", exchange.FindEvidence(["note"], [record])));
         var capture = new AudioSession(exchange.Folder(record.Id), _ => {});
@@ -45,6 +45,7 @@ if (args.Length == 2 && args[0] == "--exchange")
     {
         var record = exchange.Meetings("Swift").Single();
         Check(record.Summary == "来自 Swift", "metadata from Swift");
+        Check(record.CalendarLink?.Attendees.Single() == "周明", "calendar round trip");
         var transcript = exchange.Transcript(record.Id);
         Check(transcript.Last().Text == "确认", "note from Swift");
         Check(transcript[1].Label == "Taylor" && exchange.Meetings("Taylor").Count == 1, "speaker name from Swift");
@@ -111,6 +112,20 @@ try
     library.RemoveAnswer(entry.Id);
     Check(read.Answers().Count == 0 && read.Meetings("SQLite").Count == 2, "forget answer without deleting meeting");
     Console.WriteLine("PASS trigram search, cross-meeting ranking and saved references");
+    var ended = meeting with { Finished = true, Duration = 10, EndedAt = meeting.Created + 60 };
+    var item = new CalendarLink("one", "合成日程", ended.Created + 30, ended.Created + 70, ["周明"]);
+    var before = item with { Id = "before", Start = ended.Created - 30, End = ended.Created };
+    var after = item with { Id = "after", Start = ended.Created + 60 };
+    var matches = CalendarLink.Overlaps(ended, [before, item, after]);
+    var linked = ended.LinkUnique(matches);
+    Check(linked.Title == item.Title && linked.Link(null).Title == ended.DefaultTitle, "calendar overlap including pause");
+    Check(ended.LinkUnique([item, before]).CalendarLink == null, "ambiguous events");
+    var edited = (linked with { Title = "自定", Project = "自定项目" }).WithMinutes(other with { Summary = "回答" });
+    Check(edited.Title == "自定" && edited.Project == "自定项目" && edited.Summary == "回答", "preserve edits");
+    library.Save(edited);
+    Check(read.Meetings("周明").Single().Id == meeting.Id && read.Get(meeting.Id)?.CalendarLink?.Title == "合成日程",
+        "attendee lookup");
+    Console.WriteLine("PASS calendar overlap, pause, ambiguity, custom titles and attendees");
     Cue[] rows = [
         new("b", 5, 5, null, "重点"),
         new("c", 3601.456, 3601.9996, "system", "讨论 Swift", Translation: "Discuss Swift", SpeakerName: "Taylor")

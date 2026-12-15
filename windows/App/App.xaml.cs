@@ -82,7 +82,7 @@ sealed partial class MainWindow : Window
         context.Children.Add(preview);
         context.Children.Add(picture);
         context.Children.Add(transport);
-        FrameworkElement[] layout = [title, controls, status, context, transcript, note];
+        FrameworkElement[] layout = [MeetingHeader(), controls, status, context, transcript, note];
         for (int i = 0; i < layout.Length; i++)
         {
             Grid.SetRow(layout[i], i);
@@ -107,7 +107,7 @@ sealed partial class MainWindow : Window
         search.TextChanged += (_, _) => Load();
         meetings.SelectionChanged += (_, _) =>
         {
-            title.Text = Selected?.Title ?? "个人会议助手";
+            UpdateHeader();
             rows.Clear();
             if (Selected != null) foreach (var cue in library.Transcript(Selected.Id)) rows.Add(cue);
             ResetPlayback();
@@ -201,6 +201,7 @@ sealed partial class MainWindow : Window
             }
             return;
         }
+        var ended = CalendarLink.Timestamp(DateTimeOffset.Now);
         stopping = true;
         timer.Stop();
         Refresh();
@@ -210,7 +211,7 @@ sealed partial class MainWindow : Window
             var finishVideo = CloseScreen(false);
             try { capture?.Dispose(); }
             finally { await Task.WhenAll(FinishSpeech(), finishVideo); }
-            active = active with { Finished = true, Duration = capture?.Seconds ?? 0 };
+            active = active with { Finished = true, Duration = capture?.Seconds ?? 0, EndedAt = ended };
             library.Save(active);
             status.Text = "已保存";
         }
@@ -225,7 +226,7 @@ sealed partial class MainWindow : Window
         Load(id);
         Refresh();
         if (quitting) Close();
-        else if (finished.Finished && cloud?.Settings.Summarize == true) _ = Summarize(finished, cloud);
+        else if (finished.Finished) _ = AfterRecording(finished, cloud);
     }
 
     void AddNote(string text)

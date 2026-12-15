@@ -8,6 +8,7 @@ sealed class Preferences
         "PersonalAgent", "settings.json");
 
     public PersonalAgent.Core.CloudSettings Cloud { get; set; } = new();
+    public bool Calendar { get; set; }
     public bool Captions { get; set; } = true;
     public bool ClickThrough { get; set; }
     public bool HideTaskbar { get; set; }
