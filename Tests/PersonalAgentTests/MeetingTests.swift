@@ -345,6 +345,8 @@ struct Checks {
         await translationQueueChecks()
         try await interruptedWhisper()
         try await repairWithDamagedWAV()
+        try await cancelBusyRepair("stall-input")
+        try await cancelBusyRepair("stall-reply")
         try await whisperSample()
         if CommandLine.arguments.contains("--hour") {
             try await hourOfAudio()
@@ -829,11 +831,18 @@ func quietTimeline() async throws {
 // The child reads three synthetic requests. In interruption mode it exits during the third reply.
 func mockSpeechWorker() throws {
     let input = FileHandle.standardInput, output = FileHandle.standardOutput
+    func stall() throws {
+        let folder = URL(fileURLWithPath: CommandLine.arguments[1]).deletingLastPathComponent()
+        try Data().write(to: folder.appending(path: "waiting"))
+        sleep(4)
+    }
+    if CommandLine.arguments.last == "stall-input" { try stall(); return }
     for request in 1...3 {
         guard let header = try input.read(upToCount: 4), header.count == 4 else { return }
         let size = Int(header.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) })
         let samples = try input.read(upToCount: size)
         precondition(samples?.count == size)
+        if CommandLine.arguments.last == "stall-reply" { try stall() }
         if request == 3 && CommandLine.arguments.last == "interrupt" { return }
         try output.write(contentsOf: Data([2, 0, 0, 0, 111, 107]))
     }
@@ -933,4 +942,34 @@ func spokenBoundary(_ dir: URL, _ engine: Whisper, _ first: [Int16]) throws {
                  results[1].text.localizedCaseInsensitiveContains("budget") &&
                  results[1].text.localizedCaseInsensitiveContains("review"), results.map(\.text).joined(separator: " | "))
     print("PASS real local Whisper keeps the second synthetic sentence across the six-second boundary")
+}
+
+@MainActor
+func cancelBusyRepair(_ mode: String) async throws {
+    let db = try sandbox()
+    defer { try? FileManager.default.removeItem(at: db.root) }
+    let meeting = Meeting(finished: true)
+    try db.save(meeting)
+    let clip = Clip(folder: db.folder(meeting.id), track: .mic, time: 0)
+    try AudioChunk.wav(Array(repeating: 1024, count: mode == "stall-input" ? 96000 : 160)).write(to: clip.url)
+    let worker = Whisper(binary: Bundle.main.executableURL!, model: db.root.appending(path: "mock-speech"), language: mode)
+    let waiting = db.root.appending(path: "waiting")
+    let repair = Task {
+        try await OfflineCaptions.fill(meeting.id, library: db, whisper: worker) { _, _ in
+            preconditionFailure("published a cancelled repair")
+        }
+    }
+    for _ in 0..<500 where !FileManager.default.fileExists(atPath: waiting.path) {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    precondition(FileManager.default.fileExists(atPath: waiting.path))
+    let start = ContinuousClock.now
+    repair.cancel()
+    do {
+        try await repair.value
+        preconditionFailure("expected repair cancellation")
+    } catch is CancellationError {}
+    let elapsed = start.duration(to: .now)
+    precondition(elapsed < .seconds(2))
+    print("PASS stop offline repair during \(mode) in \(elapsed)")
 }

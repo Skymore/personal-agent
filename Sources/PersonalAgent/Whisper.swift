@@ -79,6 +79,19 @@ final class WhisperSession {
         return cue
     }
 
+    func recognizeForRepair(_ chunk: AudioChunk) async throws -> Cue {
+        // A stopped repair must unblock both a full input pipe and a pending reply.
+        try await withTaskCancellationHandler {
+            do { return try recognize(chunk) }
+            catch {
+                try Task.checkCancellation()
+                throw error
+            }
+        } onCancel: { [process] in
+            if process.isRunning { process.terminate() }
+        }
+    }
+
     func close() {
         try? input.fileHandleForWriting.close()
         exited.wait()
@@ -197,7 +210,7 @@ enum OfflineCaptions {
                 } catch { skipped = true }
                 if let chunk, chunk.voiced {
                     if session == nil { session = try WhisperSession(whisper) }
-                    if let cue = try session?.recognize(chunk), !cue.text.isEmpty { result = cue }
+                    if let cue = try await session?.recognizeForRepair(chunk), !cue.text.isEmpty { result = cue }
                 }
             }
             try Task.checkCancellation()
